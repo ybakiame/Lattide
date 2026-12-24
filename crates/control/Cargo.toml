@@ -1,0 +1,10 @@
+[package]
+name = "nhwm-control"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+nhwm-config.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_System_LibraryLoader","Win32_System_Threading","Win32_Graphics_Gdi"]}

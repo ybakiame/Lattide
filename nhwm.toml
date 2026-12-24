@@ -1,0 +1,57 @@
+# NHWM · 原生窗口管理
+gap = 10
+column_width = 50
+bar = true
+bar_floating = false
+bar_margin = 8
+bar_radius = 16
+launcher_icons = false
+
+[effects]
+active = 96
+inactive = 86
+dim = 14
+corner_radius = 8
+backdrop = "acrylic"
+active_border = "#76DACC"
+inactive_border = "#414855"
+animation_ms = 175
+
+# active_backdrop 和 inactive_backdrop 分别覆盖聚焦和失焦材质。
+[[groups]]
+name = "代码编辑器"
+apps = ["Code.exe", "Cursor.exe", "idea64.exe", "devenv.exe"]
+active = 100
+
+[[groups]]
+name = "终端"
+apps = ["WindowsTerminal.exe", "wezterm-gui.exe", "alacritty.exe"]
+backdrop = "acrylic"
+active = 96
+inactive = 90
+
+[[groups]]
+name = "浏览器"
+apps = ["msedge.exe", "chrome.exe", "firefox.exe"]
+active = 98
+inactive = 95
+dim = 4
+
+[[groups]]
+name = "视频播放器"
+apps = ["vlc.exe", "mpv.exe", "PotPlayerMini64.exe"]
+enabled = false
+
+# 同一程序的规则按顺序叠加，使用可执行文件名。
+[[rules]]
+exe = "Taskmgr.exe"
+floating = true
+
+[[rules]]
+exe = "WindowsTerminal.exe"
+inactive = 92
+
+[shortcuts]
+# shortcuts = "Ctrl+Alt+/"
+# focus_left = "Alt+H"
+# quit = "Ctrl+Alt+Q"

@@ -1,0 +1,662 @@
+use super::*;
+use Action::*;
+use guard::Guard;
+use layers::Client;
+use std::collections::{HashMap, HashSet};
+
+use nhwm_control::{Command as Request, Server};
+// Adding a newly discovered window normally cancels Maximize. On desktop
+// return the original tile should remain expanded even if it was joined last.
+fn restore_selection(desk: &mut Desktop, focus: usize, expanded: bool) {
+    desk.focus(focus);
+    if expanded && desk.focused() == Some(focus) && !desk.expanded(focus) {
+        desk.command(Action::Maximize, false);
+    }
+}
+struct Manager {
+    config: Config,
+    desk: Desktop,
+    desktops: virtual_desktops::Desktops,
+    restoring: Option<Instant>,
+    clients: HashMap<usize, Client>,
+    life: lifecycle::Lifecycle,
+    bar: Option<bar::Bar>,
+    guard: Guard,
+    last_fg: usize,
+    warning: bool,
+    paused: bool,
+    animate: bool,
+    drag: Option<(usize, Rect, Instant)>,
+}
+impl Manager {
+    fn detach(&mut self, id: usize) {
+        if self.drag.is_some_and(|d| d.0 == id) {
+            self.drag = None;
+        }
+        if let Some(c) = self.clients.remove(&id) {
+            self.desktops.forget(id);
+            self.life.forget(id, &mut self.desk, !c.original.valid());
+            self.guard.release(c.original);
+        }
+    }
+    fn reconcile(&mut self, ids: Vec<usize>, fg: usize) {
+        let restoring = self
+            .restoring
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+        let live: HashSet<_> = ids.iter().copied().collect();
+        self.life
+            .recent
+            .retain(|(t, _, _)| t.elapsed() < Duration::from_secs(2));
+        for id in self.clients.keys().copied().collect::<Vec<_>>() {
+            let c = self.clients.get_mut(&id).unwrap();
+            if !live.contains(&id) || !c.original.valid() || self.config.resolve(&c.name).0 {
+                self.detach(id);
+            } else if self.life.identity.contains_key(&id) {
+                // Explorer can cloak the outgoing windows before the desktop ID changes.
+                // Keep their slots in place throughout this interval.
+                let h = id as HWND;
+                if (restoring && !eligible(h))
+                    || (attr(h, DWMWA_CLOAKED).is_some_and(|flags| flags & DWM_CLOAKED_SHELL != 0)
+                        && self.desktops.switching_away(id))
+                {
+                    c.suspend();
+                    continue;
+                }
+                self.life.update(id, &mut self.desk, c);
+            }
+        }
+        let mut added = false;
+        let previous = self.desk.focused();
+        let expanded = previous.is_some_and(|id| self.desk.expanded(id));
+        for id in ids {
+            let h = id as HWND;
+            if self.life.identity.contains_key(&id) || !eligible(h) || fullscreen(h) {
+                continue;
+            }
+            // A window may have been moved in Task View or its desktop closed.
+            // Keep its original recovery cookie and never attach a second time.
+            if self.clients.contains_key(&id) {
+                if self.desktops.belongs_here(id) {
+                    self.desktops.forget(id);
+                    self.life.join(id, &mut self.desk, self.config.column_width);
+                    added = true;
+                }
+                continue;
+            }
+            if !primary(h) || !self.desktops.belongs_here(id) {
+                continue;
+            }
+            let Some(name) = exe(h) else { continue };
+            if name.eq_ignore_ascii_case("nhwm-settings.exe") || self.config.resolve(&name).0 {
+                continue;
+            }
+            if let Ok(o) = self.guard.attach(id) {
+                self.clients.insert(id, Client::new(o, name));
+                self.life.join(id, &mut self.desk, self.config.column_width);
+                added = true;
+            }
+        }
+        // Explorer may briefly foreground a different column while uncloaking.
+        // Never let that transient choice collapse an expanded tile or scroll the strip.
+        if restoring && let Some(focus) = previous {
+            if added {
+                restore_selection(&mut self.desk, focus, expanded);
+            }
+            self.last_fg = fg;
+            return;
+        }
+        if added {
+            if self.clients.contains_key(&fg) {
+                self.desk.focus(fg)
+            } else if let Some(id) = previous {
+                self.desk.focus(id)
+            }
+        }
+        if let Some(a) = self.life.away.get(&fg) {
+            if !a.suspended && fg != self.last_fg {
+                self.desk.current = a.slot.workspace;
+            }
+        } else if self.clients.contains_key(&fg) && self.last_fg != fg {
+            self.desk.focus(fg);
+        }
+        self.last_fg = fg;
+    }
+    fn refresh(
+        &mut self,
+        src: &mut String,
+        ids: Vec<usize>,
+        server: &mut Server,
+    ) -> Result<(), String> {
+        if !self.guard.alive() {
+            return Err("恢复进程已退出".into());
+        }
+        match std::fs::read_to_string(nhwm_config::path()) {
+            Ok(s) if s != *src => {
+                *src = s;
+                match Config::parse(src).and_then(|c| {
+                    if self.config.shortcuts != c.shortcuts {
+                        server.apply(&c.shortcuts)?;
+                    }
+                    Ok(c)
+                }) {
+                    Ok(c) => {
+                        if c.column_width != self.config.column_width {
+                            self.desktops.set_width(c.column_width);
+                            self.desk.set_width(c.column_width)
+                        }
+                        self.config = c;
+                        self.warning = false;
+                    }
+                    Err(e) => {
+                        self.warning = true;
+                        eprintln!("{e}")
+                    }
+                }
+            }
+            Err(e) => {
+                if !self.warning {
+                    eprintln!("{e}")
+                }
+                self.warning = true;
+                src.clear();
+            }
+            _ => {}
+        }
+        let foreground = unsafe { GetForegroundWindow() } as usize;
+        let switched = self
+            .desktops
+            .detect(foreground, &ids)
+            .is_some_and(|next| self.desktops.switch(next, &mut self.desk, &mut self.life));
+        if switched {
+            self.drag = None;
+            self.bar = None;
+            self.last_fg = 0;
+            self.restoring = Some(Instant::now());
+            for client in self.clients.values_mut() {
+                if client.original.valid() {
+                    client.desktop_resumed(Instant::now());
+                }
+            }
+            for away in self.life.away.values_mut() {
+                if away.floating.is_some() {
+                    away.parked = true;
+                }
+            }
+        }
+        let show = self.config.bar && !fullscreen(unsafe { GetForegroundWindow() });
+        if show
+            && self
+                .bar
+                .as_ref()
+                .is_none_or(|b| b.floating() != self.config.bar_floating)
+        {
+            self.bar = Some(bar::Bar::new(self.config.bar_floating)?)
+        }
+        if !show {
+            self.bar = None
+        }
+        self.animate = !switched && motion();
+        self.reconcile(ids, unsafe { GetForegroundWindow() } as usize);
+        Ok(())
+    }
+    fn area(&self) -> Rect {
+        let mut area = work();
+        if self.bar.is_some() {
+            let reserve = bar::reserved(&self.config);
+            area[1] += reserve;
+            area[3] -= reserve;
+        }
+        area
+    }
+    fn moving(&self, id: usize) -> bool {
+        self.drag.is_some_and(|d| d.0 == id)
+    }
+    fn handle_drag(&mut self, id: usize, begin: bool) {
+        let area = self.area();
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        if !self.life.identity.contains_key(&id) || !c.original.valid() {
+            return;
+        }
+        if begin {
+            if self.drag.is_none() {
+                self.drag = Some((id, c.bounds(), Instant::now()));
+                c.suspend();
+            }
+        } else if let Some((owner, start, _)) = self.drag
+            && owner == id
+        {
+            self.drag = None;
+            if let Some(end) = rect(id as HWND)
+                && eligible(id as HWND)
+            {
+                c.finish_drag(end);
+                if let Some(a) = self.life.away.get_mut(&id) {
+                    if start != end {
+                        a.finish_drag(end);
+                    }
+                } else {
+                    self.desk.commit_drag(id, start, end, area, self.config.gap);
+                }
+            }
+        }
+    }
+    fn render(&mut self, now: Instant, refresh: bool) -> bool {
+        let area = self.area();
+        if let Some(bar) = &self.bar
+            && refresh
+        {
+            bar.update(
+                work(),
+                &self.config,
+                self.desk.current,
+                self.desk.counts(),
+                self.desk
+                    .focused()
+                    .map(|i| title(i as HWND))
+                    .unwrap_or_default(),
+                self.warning,
+            );
+        }
+        let mut busy = false;
+        if refresh {
+            for (&id, a) in &mut self.life.away {
+                if self.drag.is_some_and(|d| d.0 == id)
+                    || !eligible(id as HWND)
+                    || fullscreen(id as HWND)
+                {
+                    continue;
+                }
+                busy |= a.render(
+                    (self.desk.current, area),
+                    self.clients.get_mut(&id).unwrap(),
+                    &self.config,
+                    self.last_fg,
+                    self.paused,
+                    now,
+                );
+            }
+        }
+        let single = unsafe { GetSystemMetrics(SM_CMONITORS) == 1 };
+        for t in self.desk.layout(area, self.config.gap) {
+            if self.moving(t.id) {
+                continue;
+            }
+            let c = self.clients.get_mut(&t.id).unwrap();
+            if !eligible(t.id as HWND) || fullscreen(t.id as HWND) {
+                continue;
+            }
+            let (_, mut e) = self.config.resolve(&c.name);
+            e.enabled &= !self.paused;
+            let mut cap = c.caps;
+            cap.motion = self.animate;
+            let mut plan = e.plan(t.rect, self.last_fg == t.id, cap);
+            // Let outgoing columns slide just beyond the edge they leave through.
+            // Only park instantly when changing workspace or crossing a display boundary.
+            let slide = t.hidden && t.on_workspace && single;
+            if slide {
+                plan.frame.rect[0] = if t.rect[0] < area[0] {
+                    -t.rect[2] - 32
+                } else {
+                    unsafe { GetSystemMetrics(SM_CXSCREEN) + 32 }
+                };
+            }
+            busy |= c.render(now, plan, t.hidden && !slide, refresh, slide);
+        }
+        busy
+    }
+    fn dispatch(&mut self, cmd: Request) {
+        let mode = match cmd {
+            Request::Launcher => "launcher",
+            Request::Center => "center",
+            Request::Settings => "settings",
+            Request::Shortcuts => "shortcuts",
+            Request::ToggleEffects => {
+                self.paused = !self.paused;
+                return;
+            }
+            Request::Workspace(n) => {
+                self.key((b'1' + n) as usize);
+                return;
+            }
+            Request::Width => {
+                self.key(b'R' as usize);
+                return;
+            }
+        };
+        if let Err(e) = settings(mode) {
+            eprintln!("{e}")
+        }
+    }
+    fn key(&mut self, id: usize) -> bool {
+        let key = id as u8;
+        let action = match key {
+            b'Q' => return false,
+            b'P' | b'/' | 13 | b'C' => {
+                self.dispatch(match key {
+                    13 => Request::Launcher,
+                    b'C' => Request::Center,
+                    b'/' => Request::Shortcuts,
+                    _ => Request::Settings,
+                });
+                return true;
+            }
+            b' ' => {
+                let id = unsafe { GetForegroundWindow() } as usize;
+                if self.life.identity.contains_key(&id)
+                    && let Some(c) = self.clients.get_mut(&id)
+                {
+                    self.life.toggle(id, &mut self.desk, c);
+                }
+                return true;
+            }
+            b'H' => Left,
+            b'L' => Right,
+            b'K' => Up,
+            b'J' => Down,
+            b'R' => Width,
+            b'M' => {
+                let id = unsafe { GetForegroundWindow() } as usize;
+                if let Some(a) = self.life.away.get_mut(&id)
+                    && !a.suspended
+                {
+                    a.toggle_expand(id);
+                    return true;
+                }
+                Maximize
+            }
+            b',' => Consume,
+            b'.' => Expel,
+            b'1'..=b'9' => Workspace((key - b'1') as usize),
+            _ => return true,
+        };
+        if let Workspace(n) = action
+            && id >= 256
+            && let Some(a) = self.life.away.get_mut(&self.last_fg)
+            && !a.suspended
+        {
+            a.slot.workspace = n;
+            self.desk.current = n;
+            return true;
+        }
+        self.desk.command(action, id >= 256);
+        self.render(Instant::now(), true);
+        if let Some(i) = self.desk.focused().or_else(|| {
+            self.life.away.iter().find_map(|(&id, a)| {
+                (!a.suspended && a.slot.workspace == self.desk.current).then_some(id)
+            })
+        }) {
+            unsafe {
+                SetForegroundWindow(i as HWND);
+            }
+        } else if self
+            .clients
+            .contains_key(&(unsafe { GetForegroundWindow() } as usize))
+        {
+            unsafe {
+                SetForegroundWindow(GetShellWindow());
+            }
+        }
+        self.last_fg = unsafe { GetForegroundWindow() } as usize;
+        true
+    }
+}
+impl Drop for Manager {
+    fn drop(&mut self) {
+        for id in self.clients.keys().copied().collect::<Vec<_>>() {
+            self.detach(id);
+        }
+    }
+}
+pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
+    let mut src = nhwm_config::open(&nhwm_config::path())?;
+    let config = Config::parse(&src)?;
+    let mut server = Server::new(&config.shortcuts)?;
+    if matches!(scope, scope::Scope::Desktop)
+        && let Err(e) = recovery::recover()
+    {
+        eprintln!("{e}");
+    }
+    let mut m = Manager {
+        config,
+        desk: Desktop::default(),
+        desktops: if matches!(scope, scope::Scope::Desktop) {
+            virtual_desktops::Desktops::connect()
+        } else {
+            Default::default()
+        },
+        restoring: None,
+        clients: HashMap::new(),
+        life: Default::default(),
+        bar: None,
+        guard: Guard::start()?,
+        last_fg: 0,
+        warning: false,
+        paused: false,
+        drag: None,
+        animate: true,
+    };
+    let mut events = events::Events::new();
+    let mut health = if matches!(scope, scope::Scope::Desktop) {
+        health::Health::new()
+    } else {
+        None
+    };
+    let mut busy = false;
+    let mut due = Instant::now();
+
+    loop {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    return Ok(());
+                }
+                if let Some(cmd) = server.request(&msg) {
+                    m.dispatch(cmd);
+                    due = Instant::now();
+                } else if msg.message == WM_HOTKEY {
+                    if let Some(action) = server.action(msg.wParam)
+                        && !m.key(action)
+                    {
+                        return Ok(());
+                    }
+                    due = Instant::now();
+                } else {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+        for (id, start) in events::moves() {
+            m.handle_drag(id, start);
+            due = Instant::now();
+        }
+        if let Some(id) = events::moving() {
+            if !m.moving(id) {
+                m.handle_drag(id, true);
+            }
+        } else if let Some((id, _, since)) = m.drag
+            && since.elapsed() > Duration::from_secs(2)
+            && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) } >= 0
+        {
+            m.handle_drag(id, false);
+            due = Instant::now();
+        }
+        if let Some(n) = bar::click() {
+            m.dispatch(n);
+            due = Instant::now();
+        }
+        let now = Instant::now();
+        let refresh = now >= due
+            || events.changed()
+            || m.last_fg != unsafe { GetForegroundWindow() } as usize;
+        if refresh {
+            let resumed = events.resume();
+            if events.sleeping {
+                std::thread::sleep(Duration::from_millis(250));
+                due = now;
+                continue;
+            }
+            if resumed {
+                for c in m.clients.values_mut() {
+                    if c.original.valid() {
+                        c.desktop_resumed(now);
+                    }
+                }
+                m.bar = None;
+            }
+            let Some(ids) = scope.collect() else {
+                return Ok(());
+            };
+            m.refresh(&mut src, ids, &mut server)?;
+            if resumed {
+                m.animate = false
+            }
+            if let Some(h) = &mut health {
+                h.sample(m.clients.len(), if resumed { "resume" } else { "sample" });
+            }
+            server.publish(
+                m.desk.current,
+                m.paused,
+                m.warning,
+                m.desk.focused().map_or(0, |i| pid(i as HWND)),
+            );
+            due = now + Duration::from_millis(250);
+        }
+        if busy || refresh {
+            busy = m.render(now, refresh);
+        }
+        unsafe {
+            MsgWaitForMultipleObjects(0, null(), 0, if busy { 12 } else { 50 }, QS_ALLINPUT);
+        }
+    }
+}
+
+/// Exercise the runtime without registering global keys or enumerating the user's windows.
+pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
+    let config = Config::parse(nhwm_config::DEFAULT)?;
+    let mut m = Manager {
+        config,
+        desk: Desktop::default(),
+        desktops: Default::default(),
+        restoring: None,
+        clients: HashMap::new(),
+        life: Default::default(),
+        bar: Some(bar::Bar::new(false)?),
+        guard: Guard::start()?,
+        last_fg: 0,
+        warning: false,
+        paused: false,
+        drag: None,
+        animate: false,
+    };
+    m.reconcile(ids.to_vec(), ids[2]);
+    if m.clients.len() != 3 {
+        return Err("discovery".into());
+    }
+    m.render(Instant::now(), true);
+    pump();
+    let left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let parked = |id: usize| rect(id as HWND).is_some_and(|r| r[0] + r[2] <= left);
+    probe::until("scroll past first", || parked(ids[0]) && !parked(ids[2]))?;
+    m.key(b'H' as usize);
+    m.key(b',' as usize);
+    probe::until("stack", || {
+        let Some(a) = rect(ids[1] as HWND) else {
+            return false;
+        };
+        let Some(b) = rect(ids[2] as HWND) else {
+            return false;
+        };
+        a[0] == b[0]
+            && a[1] + a[3] + m.config.gap == b[1]
+            && a[1] == work()[1] + bar::height() + m.config.gap
+    })?;
+    m.key(b'J' as usize);
+    m.key(b'.' as usize);
+    m.key(256 + b'2' as usize);
+    probe::until("workspace", || {
+        parked(ids[0]) && parked(ids[1]) && !parked(ids[2])
+    })?;
+    if m.desk.counts()[..2] != [2, 1] {
+        return Err("workspace counts".into());
+    }
+    m.bar.as_ref().unwrap().probe_click();
+    if bar::click() != Some(Request::Workspace(0)) {
+        return Err("bar hit test".into());
+    }
+    m.key(b'1' as usize);
+    probe::until("return", || {
+        !parked(ids[0]) && !parked(ids[1]) && parked(ids[2])
+    })?;
+    let resources = || unsafe {
+        let p = GetCurrentProcess();
+        let mut n = 0;
+        GetProcessHandleCount(p, &mut n);
+        [
+            n,
+            GetGuiResources(p, GR_GDIOBJECTS),
+            GetGuiResources(p, GR_USEROBJECTS),
+        ]
+    };
+    let mut baseline = [0; 3];
+    for i in 0..=100 {
+        m.paused = true;
+        m.render(Instant::now(), true);
+        m.desk.command(Workspace(1), false);
+        m.render(Instant::now(), true);
+        m.paused = false;
+        m.desk.command(Workspace(0), false);
+        m.render(Instant::now(), true);
+        pump();
+        if i == 0 {
+            baseline = resources();
+        }
+    }
+    let after = resources();
+    println!("100 workspace and effect cycles [handles,GDI,USER] {baseline:?} -> {after:?}");
+    if after.iter().zip(baseline).any(|(n, b)| *n > b + 5) {
+        return Err("resource growth".into());
+    }
+    m.config.rules[0].exe = m.clients[&ids[0]].name.clone();
+    m.reconcile(ids.to_vec(), 0);
+    if !m.clients.is_empty() {
+        return Err("floating rule".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn desktop_return_with_late_window_keeps_expanded_tile_until_next_toggle() {
+    let mut desk = Desktop::default();
+    let mut pool = virtual_desktops::Desktops::default();
+    let mut life = lifecycle::Lifecycle::default();
+    let area = [0, 48, 2560, 1392];
+    let a = windows::core::GUID::from_u128(1);
+    let b = windows::core::GUID::from_u128(2);
+    pool.switch(a, &mut desk, &mut life);
+    life.join(21, &mut desk, 50);
+    life.join(22, &mut desk, 50);
+    desk.command(Maximize, false);
+    assert!(desk.expanded(22));
+    pool.switch(b, &mut desk, &mut life);
+    life.join(23, &mut desk, 50);
+    pool.switch(a, &mut desk, &mut life);
+    let focus = desk.focused().unwrap();
+    let expanded = desk.expanded(focus);
+    life.join(24, &mut desk, 50);
+    restore_selection(&mut desk, focus, expanded);
+    let layout = desk.layout(area, 6);
+    let visible = layout
+        .iter()
+        .filter(|tile| !tile.hidden)
+        .collect::<Vec<_>>();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, 22);
+    assert_eq!(visible[0].rect, nhwm_workspace::expanded_rect(area, 6));
+    desk.command(Maximize, false);
+    assert!(!desk.expanded(22));
+    assert_eq!(desk.counts()[0], 3);
+}

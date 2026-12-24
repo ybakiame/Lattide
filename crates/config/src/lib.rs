@@ -1,0 +1,491 @@
+#![forbid(unsafe_code)]
+pub mod shortcuts;
+use serde::Deserialize;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+pub use visual_effects::{Backdrop, Effects};
+pub const DEFAULT: &str = include_str!("../../../nhwm.toml");
+
+fn bar_margin() -> u8 {
+    8
+}
+fn bar_radius() -> u8 {
+    16
+}
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub gap: i32,
+    pub column_width: u8,
+    pub bar: bool,
+    #[serde(default)]
+    pub bar_floating: bool,
+    #[serde(default = "bar_margin")]
+    pub bar_margin: u8,
+    #[serde(default = "bar_radius")]
+    pub bar_radius: u8,
+    #[serde(default)]
+    pub launcher_icons: bool,
+    #[serde(default)]
+    pub effects: Effects,
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(default)]
+    pub rules: Vec<Rule>,
+    #[serde(default)]
+    pub shortcuts: shortcuts::Overrides,
+}
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub exe: String,
+    #[serde(flatten)]
+    pub style: Style,
+}
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    pub name: String,
+    pub apps: Vec<String>,
+    #[serde(flatten)]
+    pub style: Style,
+}
+impl Group {
+    pub fn matches(&self, exe: &str) -> bool {
+        self.apps.iter().any(|a| a.eq_ignore_ascii_case(exe))
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Style {
+    pub enabled: Option<bool>,
+    pub active_backdrop: Option<Backdrop>,
+    pub inactive_backdrop: Option<Backdrop>,
+    pub floating: Option<bool>,
+    pub active: Option<u8>,
+    pub inactive: Option<u8>,
+    pub dim: Option<u8>,
+    pub corner_radius: Option<u8>,
+    pub caption_compat: Option<bool>,
+    pub backdrop: Option<Backdrop>,
+    pub active_border: Option<String>,
+    pub inactive_border: Option<String>,
+    pub animation_ms: Option<u16>,
+}
+impl Style {
+    fn apply(&self, e: &mut Effects) {
+        macro_rules! set {
+            ($($field:ident),*) => {
+                $(if let Some(value) = &self.$field {
+                    e.$field = value.clone();
+                })*
+            }
+        }
+        if self.backdrop.is_some() {
+            e.active_backdrop = None;
+            e.inactive_backdrop = None;
+        }
+        if self.active_backdrop.is_some() {
+            e.active_backdrop = self.active_backdrop;
+        }
+        if self.inactive_backdrop.is_some() {
+            e.inactive_backdrop = self.inactive_backdrop;
+        }
+        set!(
+            enabled,
+            active,
+            inactive,
+            dim,
+            corner_radius,
+            caption_compat,
+            backdrop,
+            active_border,
+            inactive_border,
+            animation_ms
+        );
+    }
+}
+impl Config {
+    pub fn group(&self, exe: &str) -> Option<&Group> {
+        self.groups.iter().find(|g| g.matches(exe))
+    }
+    pub fn group_scope(&self, i: usize) -> (bool, Effects) {
+        let mut e = self.effects.clone();
+        if let Some(g) = self.groups.get(i) {
+            g.style.apply(&mut e);
+            return (g.style.floating.unwrap_or(false), e);
+        }
+        (false, e)
+    }
+    pub fn resolve(&self, exe: &str) -> (bool, Effects) {
+        self.resolve_rules(exe, &self.rules)
+    }
+    fn resolve_rules(&self, exe: &str, rules: &[Rule]) -> (bool, Effects) {
+        let mut effects = self.effects.clone();
+        // Built-in compatibility defaults still yield to group and app rules.
+        effects.caption_compat |= ["explorer.exe", "notepad.exe"]
+            .iter()
+            .any(|name| exe.eq_ignore_ascii_case(name));
+        let mut floating = false;
+        for rule in self.group(exe).map(|g| &g.style).into_iter().chain(
+            rules
+                .iter()
+                .filter(|r| r.exe.eq_ignore_ascii_case(exe))
+                .map(|r| &r.style),
+        ) {
+            floating = rule.floating.unwrap_or(floating);
+            rule.apply(&mut effects);
+        }
+        (floating, effects)
+    }
+    /// Values visible when editing one rule, before any subsequent overrides.
+    pub fn scope(&self, index: Option<usize>) -> (bool, Effects) {
+        if let Some(i) = index
+            && let Some(rule) = self.rules.get(i)
+        {
+            self.resolve_rules(&rule.exe, &self.rules[..=i])
+        } else {
+            (false, self.effects.clone())
+        }
+    }
+    pub fn parse(src: &str) -> Result<Self, String> {
+        let c: Self = toml::from_str(src).map_err(|e| e.to_string())?;
+        if !(0..=64).contains(&c.gap) || !(20..=100).contains(&c.column_width) {
+            return Err("间距需为 0–64，列宽为 20–100".into());
+        }
+        if !(2..=32).contains(&c.bar_margin) || !(2..=18).contains(&c.bar_radius) {
+            return Err("状态栏外边距需为 2–32，圆角需为 2–18".into());
+        }
+        c.effects.validate()?;
+        shortcuts::resolve(&c.shortcuts)?;
+        let mut names = std::collections::HashSet::new();
+        let mut apps = std::collections::HashSet::new();
+        for (i, g) in c.groups.iter().enumerate() {
+            if g.name.trim().is_empty() || !names.insert(g.name.trim().to_lowercase()) {
+                return Err("分组名不能为空或重复".into());
+            }
+            for a in &g.apps {
+                if a.is_empty()
+                    || a.trim() != a
+                    || a.contains([',', '，', '/', '\\'])
+                    || !apps.insert(a.to_ascii_lowercase())
+                {
+                    return Err(format!("无效或重复的分组成员 {a}"));
+                }
+            }
+            c.group_scope(i).1.validate()?;
+        }
+        for r in &c.rules {
+            if r.exe.trim().is_empty() {
+                return Err("exe 不能为空".into());
+            }
+            let mut e = c.effects.clone();
+            r.style.apply(&mut e);
+            e.validate()?;
+        }
+        Ok(c)
+    }
+    pub fn edit(&self, src: &str) -> Result<String, String> {
+        use toml_edit::{DocumentMut, value};
+        let mut d = src.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+        let old = Self::parse(src)?;
+        if self.bar != old.bar {
+            d["bar"] = value(self.bar);
+        }
+        if self.bar_floating != old.bar_floating {
+            d["bar_floating"] = value(self.bar_floating);
+        }
+        if self.bar_margin != old.bar_margin {
+            d["bar_margin"] = value(i64::from(self.bar_margin));
+        }
+        if self.bar_radius != old.bar_radius {
+            d["bar_radius"] = value(i64::from(self.bar_radius));
+        }
+        if self.launcher_icons != old.launcher_icons {
+            d["launcher_icons"] = value(self.launcher_icons);
+        }
+        if self.gap != old.gap {
+            d["gap"] = value(i64::from(self.gap));
+        }
+        if self.column_width != old.column_width {
+            d["column_width"] = value(i64::from(self.column_width));
+        }
+        if self.effects != old.effects {
+            if !d.contains_key("effects") {
+                d["effects"] = toml_edit::Item::Table(Default::default());
+            }
+            let before = toml::Table::try_from(&old.effects).map_err(|e| e.to_string())?;
+            let after = toml::Table::try_from(&self.effects).map_err(|e| e.to_string())?;
+            for name in before.keys().filter(|k| !after.contains_key(*k)) {
+                d["effects"]
+                    .as_table_like_mut()
+                    .ok_or("效果表格式错误")?
+                    .remove(name);
+            }
+            for (name, field) in after {
+                if before.get(&name) == Some(&field) {
+                    continue;
+                }
+                let next = match field {
+                    toml::Value::Boolean(v) => value(v),
+                    toml::Value::String(v) => value(v),
+                    toml::Value::Integer(v) => value(v),
+                    _ => return Err(format!("不支持的效果字段 {name}")),
+                };
+                d["effects"][&name] = next;
+            }
+        }
+        if self.shortcuts != old.shortcuts {
+            if !d.contains_key("shortcuts") {
+                d["shortcuts"] = toml_edit::Item::Table(Default::default());
+            }
+            let table = d["shortcuts"]
+                .as_table_like_mut()
+                .ok_or("快捷键表格式错误")?;
+            for key in old.shortcuts.keys() {
+                if !self.shortcuts.contains_key(key) {
+                    table.remove(key);
+                }
+            }
+            for (key, v) in &self.shortcuts {
+                if old.shortcuts.get(key) != Some(v) {
+                    table.insert(key, value(v));
+                }
+            }
+        }
+        macro_rules! update_tables {
+            ($key:ident) => {{
+                let key = stringify!($key);
+                if self.$key != old.$key {
+                    if self.$key.is_empty() {
+                        d.remove(key);
+                    } else {
+                        let mut tables = toml_edit::ArrayOfTables::new();
+                        for (i, rule) in self.$key.iter().enumerate() {
+                            if old.$key.get(i) == Some(rule)
+                                && let Some(table) = d
+                                    .get(key)
+                                    .and_then(|v| v.as_array_of_tables())
+                                    .and_then(|a| a.get(i))
+                            {
+                                tables.push(table.clone());
+                            } else {
+                                let text = toml::to_string(rule).map_err(|e| e.to_string())?;
+                                tables.push(
+                                    text.parse::<DocumentMut>()
+                                        .map_err(|e| e.to_string())?
+                                        .into_table(),
+                                );
+                            }
+                        }
+                        d[key] = toml_edit::Item::ArrayOfTables(tables);
+                    }
+                }
+            }};
+        }
+        update_tables!(groups);
+        update_tables!(rules);
+        let result = d.to_string();
+        if Self::parse(&result)? != *self {
+            return Err("无法无损写入当前配置".into());
+        }
+        Ok(result)
+    }
+}
+pub fn path() -> PathBuf {
+    std::env::var_os("NHWM_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into()))
+                .join("nhwm/nhwm.toml")
+        })
+}
+fn parent(p: &Path) -> &Path {
+    p.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+pub fn open(p: &Path) -> Result<String, String> {
+    if !p.try_exists().map_err(err)? {
+        fs::create_dir_all(parent(p)).map_err(err)?;
+        let mut t = tempfile::NamedTempFile::new_in(parent(p)).map_err(err)?;
+        t.write_all(DEFAULT.as_bytes()).map_err(err)?;
+        if let Err(e) = t.persist_noclobber(p)
+            && !p.exists()
+        {
+            return Err(e.to_string());
+        }
+    }
+    fs::read_to_string(p).map_err(err)
+}
+fn err(e: std::io::Error) -> String {
+    e.to_string()
+}
+pub fn save(p: &Path, src: &str, c: &Config) -> Result<String, String> {
+    let updated = c.edit(src)?;
+    let mut t = tempfile::NamedTempFile::new_in(parent(p)).map_err(err)?;
+    t.write_all(updated.as_bytes()).map_err(err)?;
+    t.as_file().sync_all().map_err(err)?;
+    if fs::read_to_string(p).map_err(err)? != src {
+        return Err("文件已更改，请重新加载".into());
+    }
+    t.persist(p).map_err(|e| e.to_string())?;
+    Ok(updated)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rules() {
+        let c = Config::parse(DEFAULT).unwrap();
+        assert!(c.resolve("taskmgr.exe").0);
+        assert_eq!(c.resolve("WINDOWSTERMINAL.EXE").1.inactive, 92);
+        for s in [
+            "dim = 90",
+            "corner_radius=33",
+            "inactive = 0",
+            "active_border = 'red'",
+            "typo = 1",
+        ] {
+            assert!(Config::parse(&format!("{DEFAULT}\n[[rules]]\nexe='x'\n{s}")).is_err());
+        }
+    }
+    #[test]
+    fn ordered_overrides_and_edits() {
+        let src = format!("{DEFAULT}\n[[rules]]\nexe='windowsterminal.exe'\nactive=80\ndim=25\n");
+        let mut c = Config::parse(&src).unwrap();
+        assert_eq!(c.scope(Some(1)).1.active, 96);
+        let e = c.resolve("WindowsTerminal.exe").1;
+        assert_eq!((e.active, e.inactive, e.dim), (80, 92, 25));
+        c.rules.remove(0);
+        c.effects.active_border = "#ffffff".into();
+        c.effects.animation_ms = 0;
+        let text = c.edit(&src).unwrap();
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        c.rules.clear();
+        assert!(!c.edit(&text).unwrap().contains("[[rules]]"));
+    }
+    #[test]
+    fn default_effects_and_inline_table() {
+        for table in ["", "effects={active=100}"] {
+            let src = format!("gap=1\nbar=false\ncolumn_width=40\n{table}\n");
+            let mut c = Config::parse(&src).unwrap();
+            c.effects.dim = 19;
+            assert_eq!(Config::parse(&c.edit(&src).unwrap()).unwrap(), c);
+        }
+    }
+    #[test]
+    fn upgrade_legacy_file() {
+        let src = DEFAULT.split("[shortcuts]").next().unwrap();
+        let mut c = Config::parse(src).unwrap();
+        c.shortcuts
+            .insert("focus_left".into(), "Ctrl+Shift+F9".into());
+        let text = c.edit(src).unwrap();
+        assert!(text.starts_with(src.trim_end()));
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        c.shortcuts.clear();
+        assert_eq!(Config::parse(&c.edit(&text).unwrap()).unwrap(), c);
+    }
+    #[test]
+    fn concurrent_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("test.toml");
+        let s = open(&p).unwrap();
+        let mut c = Config::parse(&s).unwrap();
+        c.gap = 25;
+        c.effects.active = 100;
+        c.effects.backdrop = Backdrop::Off;
+        let updated = save(&p, &s, &c).unwrap();
+        assert!(updated.contains("# 同一程序"));
+        assert!(save(&p, &s, &c).is_err());
+        assert_eq!(Config::parse(&open(&p).unwrap()).unwrap(), c);
+    }
+}
+
+#[test]
+fn inheritance_and_legacy_material() {
+    let src = r#"gap=10
+column_width=50
+bar=true
+[effects]
+backdrop="mica"
+inactive_backdrop="off"
+[[groups]]
+name="Team"
+apps=["a.exe","b.exe","c.exe"]
+active=78
+inactive_backdrop="acrylic"
+enabled=false
+[[rules]]
+exe="A.exe"
+active_backdrop="off"
+enabled=true
+[[rules]]
+exe="B.exe"
+backdrop="mica"
+"#;
+    let mut c = Config::parse(src).unwrap();
+    let (_, e) = c.resolve("a.exe");
+    assert!(e.enabled);
+    assert_eq!(
+        (e.active, e.material(true), e.material(false)),
+        (78, Backdrop::Off, Backdrop::Acrylic)
+    );
+    let (_, b) = c.resolve("b.exe");
+    assert!(!b.enabled);
+    assert_eq!(b.material(false), Backdrop::Mica);
+    assert_eq!(c.resolve("other").1.material(false), Backdrop::Off);
+    c.groups[0].style.active = Some(100);
+    c.effects.inactive_backdrop = None;
+    c.effects.enabled = false;
+    let output = c.edit(src).unwrap();
+    assert_eq!(Config::parse(&output).unwrap(), c);
+    assert!(Config::parse(&src.replace("c.exe", "A.EXE")).is_err());
+    assert!(Config::parse(&src.replace("active=78", "typo=78")).is_err());
+    assert!(Config::parse(&src.replace("active=78", "active=0")).is_err());
+}
+
+#[test]
+fn legacy_shell_preferences() {
+    let src = "gap=6
+column_width=50
+bar=true
+# keep
+[effects]
+active=92
+";
+    let mut c = Config::parse(src).unwrap();
+    assert!(!c.launcher_icons && !c.bar_floating);
+    assert_eq!(c.edit(src).unwrap(), src);
+    c.bar_floating = true;
+    c.bar_radius = 18;
+    c.bar_margin = 12;
+    c.launcher_icons = true;
+    let edited = c.edit(src).unwrap();
+    assert!(edited.contains("# keep"));
+    assert_eq!(Config::parse(&edited).unwrap(), c);
+    for line in [
+        "bar_margin=0",
+        "bar_margin=33",
+        "bar_radius=1",
+        "bar_radius=19",
+    ] {
+        assert!(Config::parse(&format!("{line}\n{src}")).is_err());
+    }
+}
+
+#[test]
+fn caption_compatibility_is_scoped_and_overridable() {
+    let c = Config::parse(DEFAULT).unwrap();
+    assert!(c.resolve("EXPLORER.exe").1.caption_compat);
+    assert!(c.resolve("Notepad.exe").1.caption_compat);
+    assert!(!c.resolve("chrome.exe").1.caption_compat);
+    let c = Config::parse(&format!(
+        "{DEFAULT}\n[[rules]]\nexe='explorer.exe'\ncaption_compat=false\n"
+    ))
+    .unwrap();
+    assert!(!c.resolve("explorer.exe").1.caption_compat);
+}

@@ -1,0 +1,275 @@
+use super::*;
+use nhwm_config::shortcuts::{Overrides, catalog, resolve};
+use std::ptr::{null, null_mut};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::w,
+};
+
+const CLASS: *const u16 = w!("NHWM.Manager.1");
+fn manager() -> HWND {
+    unsafe { FindWindowExW(HWND_MESSAGE, null_mut(), CLASS, null()) }
+}
+fn property(id: usize) -> Vec<u16> {
+    format!("nhwm.key.{id}").encode_utf16().chain([0]).collect()
+}
+pub fn status() -> Option<Active> {
+    let h = manager();
+    if h.is_null() {
+        return None;
+    }
+    let mut active = Active::new();
+    for binding in catalog() {
+        let packed = unsafe { GetPropW(h, property(binding.id).as_ptr()) } as u32;
+        if packed != 0 {
+            active.insert(
+                binding.id,
+                Chord {
+                    mods: packed >> 16,
+                    vk: packed & 65535,
+                },
+            );
+        }
+    }
+    Some(active)
+}
+pub fn quit() -> Result<(), String> {
+    let h = manager();
+    if h.is_null() {
+        return Err("NHWM 未运行".into());
+    }
+    if unsafe { PostMessageW(h, WM_CLOSE, 0, 0) } == 0 {
+        return Err("无法通知 NHWM，请检查进程权限".into());
+    }
+    Ok(())
+}
+fn register(id: i32, c: Chord) -> bool {
+    unsafe { RegisterHotKey(null_mut(), id, c.mods | MOD_NOREPEAT, c.vk) != 0 }
+}
+fn unregister(id: i32) {
+    unsafe {
+        UnregisterHotKey(null_mut(), id);
+    }
+}
+pub fn available(c: Chord) -> bool {
+    const PROBE: i32 = 0x3ffe;
+    if !register(PROBE, c) {
+        return false;
+    }
+    unregister(PROBE);
+    true
+}
+unsafe extern "system" fn handler(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_CLOSE {
+        unsafe { PostQuitMessage(0) };
+        return 0;
+    }
+    unsafe { DefWindowProcW(h, msg, wp, lp) }
+}
+
+/// Lives on the thread pumping WM_HOTKEY. Retain registrations during edits
+/// so that a rejected draft never removes a working quit shortcut.
+pub struct Server {
+    h: HWND,
+    slots: BTreeMap<Chord, i32>,
+    actions: BTreeMap<i32, usize>,
+}
+impl Server {
+    pub fn new(keys: &Overrides) -> Result<Self, String> {
+        if !manager().is_null() {
+            return Err("NHWM 已运行".into());
+        }
+        let h = unsafe {
+            let instance = GetModuleHandleW(null());
+            let class = WNDCLASSW {
+                lpszClassName: CLASS,
+                lpfnWndProc: Some(handler),
+                hInstance: instance,
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            CreateWindowExW(
+                0,
+                CLASS,
+                null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                null_mut(),
+                instance,
+                null(),
+            )
+        };
+        if h.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let mut s = Self {
+            h,
+            slots: Default::default(),
+            actions: Default::default(),
+        };
+        s.apply(keys)?;
+        Ok(s)
+    }
+    pub fn action(&self, slot: usize) -> Option<usize> {
+        self.actions.get(&(slot as i32)).copied()
+    }
+    pub fn apply(&mut self, keys: &Overrides) -> Result<(), String> {
+        let list = resolve(keys)?;
+        let mut next = BTreeMap::new();
+        let mut actions = BTreeMap::new();
+        let mut added = vec![];
+        for b in &list {
+            let mut registered = false;
+            for chord in std::iter::once(b.requested).chain(b.fallback) {
+                if next.contains_key(&chord)
+                    || (chord != b.requested && list.iter().any(|other| other.requested == chord))
+                {
+                    continue;
+                }
+                let slot = if let Some(slot) = self.slots.get(&chord) {
+                    *slot
+                } else {
+                    let preferred = b.id as i32;
+                    let free =
+                        |id: &i32| !self.actions.contains_key(id) && !actions.contains_key(id);
+                    let slot = if free(&preferred) {
+                        preferred
+                    } else {
+                        (512..1024).find(free).unwrap()
+                    };
+                    if !register(slot, chord) {
+                        continue;
+                    }
+                    added.push(slot);
+                    slot
+                };
+                next.insert(chord, slot);
+                actions.insert(slot, b.id);
+                registered = true;
+                break;
+            }
+            if !registered
+                && (b.id == b'Q' as usize || (!self.slots.is_empty() && keys.contains_key(&b.name)))
+            {
+                for slot in added {
+                    unregister(slot);
+                }
+                return Err(format!(
+                    "{} 的快捷键 {} 已被占用",
+                    b.title,
+                    b.requested.label()
+                ));
+            }
+        }
+        for (&chord, &slot) in &self.slots {
+            if !next.contains_key(&chord) {
+                unregister(slot);
+            }
+        }
+        for b in &list {
+            let prop = property(b.id);
+            if let Some((chord, _)) = next.iter().find(|(_, slot)| actions[slot] == b.id) {
+                let packed = (chord.mods << 16) | chord.vk;
+                unsafe {
+                    SetPropW(self.h, prop.as_ptr(), packed as HANDLE);
+                }
+            } else {
+                unsafe {
+                    RemovePropW(self.h, prop.as_ptr());
+                }
+            }
+        }
+        self.slots = next;
+        self.actions = actions;
+        Ok(())
+    }
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        for &slot in self.slots.values() {
+            unregister(slot);
+        }
+        unsafe {
+            DestroyWindow(self.h);
+        }
+    }
+}
+
+const REQUEST: u32 = WM_APP + 0x148;
+const STATE: *const u16 = w!("nhwm.state.v1");
+const PID: *const u16 = w!("nhwm.pid.v1");
+impl Server {
+    pub fn publish(&self, current: usize, paused: bool, warning: bool, pid: u32) {
+        let state = (current + 1) | ((paused as usize) << 4) | ((warning as usize) << 5);
+        unsafe {
+            SetPropW(self.h, PID, pid as HANDLE);
+            SetPropW(self.h, STATE, state as HANDLE);
+        }
+    }
+    pub fn request(&self, msg: &MSG) -> Option<Command> {
+        if msg.hwnd == self.h && msg.message == REQUEST && msg.lParam == 1 {
+            Command::decode(msg.wParam)
+        } else {
+            None
+        }
+    }
+}
+pub fn snapshot() -> Option<Snapshot> {
+    let h = manager();
+    if h.is_null() {
+        return None;
+    }
+    let state = unsafe { GetPropW(h, STATE) } as usize;
+    let pid = unsafe { GetPropW(h, PID) } as u32;
+    if !(1..=9).contains(&(state & 15)) {
+        return None;
+    }
+    Some(Snapshot {
+        current: (state & 15) - 1,
+        paused: state & 16 != 0,
+        warning: state & 32 != 0,
+        exe: executable(pid),
+    })
+}
+pub fn send(cmd: Command) -> Result<(), String> {
+    let h = manager();
+    if h.is_null() || unsafe { GetPropW(h, STATE) }.is_null() {
+        return Err("管理器未运行或版本不兼容".into());
+    }
+    if Command::decode(cmd.code()) != Some(cmd)
+        || unsafe { PostMessageW(h, REQUEST, cmd.code(), 1) } == 0
+    {
+        return Err("无法发送桌面命令".into());
+    }
+    Ok(())
+}
+pub fn executable(id: u32) -> Option<String> {
+    use windows_sys::Win32::System::Threading::*;
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if p.is_null() {
+            return None;
+        }
+        let mut path = [0; 4096];
+        let mut len = 4096;
+        let ok = QueryFullProcessImageNameW(p, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(p);
+        if ok == 0 {
+            return None;
+        }
+        Some(
+            String::from_utf16_lossy(&path[..len as usize])
+                .rsplit('\\')
+                .next()?
+                .into(),
+        )
+    }
+}
