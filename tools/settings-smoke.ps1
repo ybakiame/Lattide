@@ -1,0 +1,107 @@
+﻿param([Parameter(Mandatory=$true)][string]$Bin,[string]$Screenshots)
+$ErrorActionPreference="Stop"
+$Bin=(Resolve-Path $Bin).Path
+. "$PSScriptRoot/test-ui.ps1"
+function Check-Hit([int]$x,[int]$y,[int]$expected){
+    $point=[IntPtr](($y -shl 16) -bor ($x -band 65535))
+    $actual=[Shot]::SendMessage($h,0x84,[IntPtr]::Zero,$point).ToInt32()
+    if($actual -ne $expected){throw "hit ($x,$y) expected $expected got $actual"}
+    return $point
+}
+function Check-Chrome {
+    $r=New-Object Drawing.Rectangle
+    [Shot]::GetWindowRect($h,[ref]$r)|Out-Null
+    $scale=[Shot]::GetDpiForWindow($h)/96.0
+    $y=$r.Y+18*$scale
+    $drag=Check-Hit ($r.X+70*$scale) $y 2
+    Check-Hit ($r.Width-22*$scale) $y 20|Out-Null
+    Check-Hit ($r.Width-66*$scale) $y 9|Out-Null
+    Check-Hit ($r.Width-110*$scale) $y 8|Out-Null
+    Check-Hit ($r.Width-170*$scale) $y 2|Out-Null
+    Check-Hit ($r.Width-2) ($r.Height-2) 17|Out-Null
+    [Shot]::SendMessage($h,0xa3,[IntPtr]2,$drag)|Out-Null
+    Start-Sleep -Milliseconds 450
+    if(![Shot]::IsZoomed($h)){throw 'double click'}
+    Press-Button '还原'
+    if([Shot]::IsZoomed($h)){throw 'restore'}
+    Press-Button '最大化'
+    if(![Shot]::IsZoomed($h)){throw 'maximize'}
+    Press-Button '还原'
+    Press-Button '最小化'
+    if(![Shot]::IsIconic($h)){throw 'minimize'}
+    [Shot]::ShowWindowAsync($h,9)|Out-Null
+    Start-Sleep -Milliseconds 450
+    Press-Button '关闭窗口'
+    if(!$p.WaitForExit(3000)){throw 'close'}
+    Write-Output "PASS hit zones, double click, restore, maximize, minimize, close"
+}
+$oldConfig=$env:NHWM_CONFIG
+$oldTheme=$env:NHWM_THEME
+try{
+ foreach($theme in "light","dark"){
+    $env:NHWM_THEME=$theme
+    $env:NHWM_CONFIG=Join-Path $env:TEMP ("nhwm-"+[guid]::NewGuid()+".toml")
+    $p=Start-Process "$Bin\nhwm-settings.exe" -WorkingDirectory $Bin -PassThru
+    try{
+        $timer=[Diagnostics.Stopwatch]::StartNew()
+        do{
+            Start-Sleep -Milliseconds 100
+            $p.Refresh()
+            $h=$p.MainWindowHandle
+            if($timer.Elapsed.TotalSeconds -gt 10){throw "no window"}
+        }until($h -ne [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 850
+        $root=[Windows.Automation.AutomationElement]::FromHandle($h)
+        Find-Control Slider '聚焦不透明度'|Out-Null
+        Find-Control Edit '失焦边框'|Out-Null
+        Save-Window "global-$theme"
+        Press-Button '状态栏'
+        Press-Button '悬浮圆角'
+        Find-Control Slider '外边距' |Out-Null
+        Find-Control Slider '状态栏圆角' |Out-Null
+        Save-Window "bar-$theme"
+        Press-Button '启动器'
+        $toggle=Find-Control Button '显示应用图标'
+        $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Start-Sleep -Milliseconds 350
+        Save-Window "launcher-settings-$theme"
+        Press-Button '窗口'
+        Press-Button '保存'
+        $shell=[IO.File]::ReadAllText($env:NHWM_CONFIG)
+        if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
+
+        $radius=Find-Control Slider '窗口圆角'
+        $range=$radius.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+        # The NSH slider may advance a single step per UIA request.
+        for($i=0;$i -lt 15 -and $range.Current.Value -ne 19;$i++){
+            $range.SetValue(19)
+            Start-Sleep -Milliseconds 90
+        }
+        Start-Sleep -Milliseconds 300
+        if($range.Current.Value -ne 19){throw 'radius slider'}
+        Find-Control Text '圆角 19 px · 材质示意' | Out-Null
+        if((Test-Path $env:NHWM_CONFIG) -and ([IO.File]::ReadAllText($env:NHWM_CONFIG) -match 'corner_radius = 19')){throw 'preview wrote config'}
+        Save-Window "radius-$theme"
+        Press-Button '重新加载'
+        Press-Button '应用分组'
+        Find-Control Edit '程序列表'|Out-Null
+        Save-Window "groups-$theme"
+        Press-Button '失焦云母'
+        Press-Button '应用规则'
+        Find-Control Edit '程序文件名'|Out-Null
+        Save-Window "rules-$theme"
+        Press-Button '下一条'
+        Press-Button '聚焦云母'
+        Press-Button '保存'
+        if(!([IO.File]::ReadAllText($env:NHWM_CONFIG) -match '(?s)inactive_backdrop = "mica".*WindowsTerminal.exe.*active_backdrop = "mica"')){throw "save"}
+        Write-Output "PASS $theme settings and per-app save"
+        Check-Chrome
+    }finally{
+        if(!$p.HasExited){$p.CloseMainWindow()|Out-Null; if(!$p.WaitForExit(2500)){$p.Kill()}}
+        Remove-Item -LiteralPath $env:NHWM_CONFIG -ErrorAction SilentlyContinue
+    }
+ }
+}finally{
+ $env:NHWM_CONFIG=$oldConfig
+ $env:NHWM_THEME=$oldTheme
+}

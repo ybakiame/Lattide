@@ -1,0 +1,41 @@
+﻿Add-Type -AssemblyName System.Drawing,UIAutomationClient,UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public class Shot {
+ [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr h,int index);
+ [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,uint msg,IntPtr code,IntPtr p);
+ [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int command);
+ [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out System.Drawing.Rectangle r);
+ [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+'@ -ReferencedAssemblies System.Drawing
+[Shot]::SetProcessDPIAware()|Out-Null
+function Save-Window([string]$name){
+ if(!$Screenshots){return}
+ $r=New-Object Drawing.Rectangle
+ if(![Shot]::GetWindowRect($h,[ref]$r)){throw "window"}
+ $bmp=New-Object Drawing.Bitmap(($r.Width-$r.X),($r.Height-$r.Y))
+ $g=[Drawing.Graphics]::FromImage($bmp)
+ try {
+    $dc=$g.GetHdc()
+    try{if(![Shot]::PrintWindow($h,$dc,2)){throw "capture"}}
+    finally{$g.ReleaseHdc($dc)}
+    $bmp.Save((Join-Path $Screenshots "$name.png"),[Drawing.Imaging.ImageFormat]::Png)
+ }finally{$g.Dispose();$bmp.Dispose()}
+}
+function Find-Control([string]$type,[string]$label){
+    $list=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+    $target=$list | Where-Object {$_.Current.Name -eq $label -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.$type"} | Select-Object -First 1
+    if(!$target){throw "missing $type $label"}
+    return $target
+}
+function Press-Button([string]$label){
+    $button=Find-Control Button $label
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 350
+}
