@@ -167,6 +167,16 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             move || draft.update(|c| c.bar_floating = f),
         )
     };
+    let title_option = move |action, id, label| {
+        option_button(
+            palette,
+            id,
+            label,
+            move || draft.with(|c| c.title_action == action),
+            move || draft.update(|c| c.title_action = action),
+        )
+    };
+    use lattide_config::TitleAction;
     let toggle = switch(
         palette,
         || "顶部状态栏".into(),
@@ -301,6 +311,30 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                                     .test_id("key-echo"),
                                 )
                                 .help("在状态栏短暂显示 Lattide 快捷键和动作")
+                                .divided(true),
+                            )
+                            .child(
+                                setting_row(
+                                    palette,
+                                    "点击窗口标题",
+                                    option_group(palette)
+                                        .child(title_option(
+                                            TitleAction::Switcher,
+                                            "title-switcher",
+                                            "弹窗",
+                                        ))
+                                        .child(title_option(
+                                            TitleAction::Sidebar,
+                                            "title-sidebar",
+                                            "侧栏",
+                                        ))
+                                        .child(title_option(
+                                            TitleAction::Overview,
+                                            "title-overview",
+                                            "概览",
+                                        )),
+                                )
+                                .help("弹窗和侧栏显示当前工作区，概览显示全部工作区")
                                 .divided(true),
                             )
                             .child(when(floating, move || {

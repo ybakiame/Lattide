@@ -102,6 +102,7 @@ try{
             Start-Sleep -Milliseconds 200
         }
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'theme = "yunagi"'){throw 'Preview wrote theme before save'}
+        Invoke-ControlId 'title-sidebar'
         Press-Button '悬浮圆角'
         Find-Control Slider '外边距' |Out-Null
         Find-Control Slider '状态栏圆角' |Out-Null
@@ -145,6 +146,7 @@ try{
         Press-Button '保存'
         $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
         if($shell -notmatch 'active_border = "#A78BFA"' -or $shell -match '#FB7185'){throw 'saved colors'}
+        if($shell -notmatch 'title_action = "sidebar"'){throw 'Missing title click behavior'}
         if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#414855"'){throw 'Widget edits missing'}
         if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
