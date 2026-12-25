@@ -54,12 +54,6 @@ pub(super) fn default_widths() -> Vec<u8> {
     vec![33, 50, 67, 100]
 }
 
-pub const WIDGETS: [&str; 5] = ["media", "center", "clock", "cpu", "memory"];
-
-pub(super) fn default_widgets() -> Vec<String> {
-    ["media", "center", "clock"].map(String::from).into()
-}
-
 pub(super) fn names<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<[String; 9], D::Error> {
@@ -199,11 +193,7 @@ impl Config {
         {
             return Err("列宽预设至少一档，范围为 20–100%，不能重复".into());
         }
-        for (i, widget) in self.widgets.iter().enumerate() {
-            if !WIDGETS.contains(&widget.as_str()) || self.widgets[..i].contains(widget) {
-                return Err(format!("未知或重复的状态栏组件 {widget}"));
-            }
-        }
+        self.validate_widgets()?;
         if [self.scroll_ms, self.focus_ms, self.resize_ms]
             .into_iter()
             .flatten()
@@ -262,9 +252,7 @@ impl Config {
                     .collect::<Array>(),
             );
         }
-        if self.widgets != old.widgets {
-            d["widgets"] = value(self.widgets.iter().map(String::as_str).collect::<Array>());
-        }
+        self.edit_widgets(old, d);
         for (k, prev, next) in [
             ("scroll_ms", old.scroll_ms, self.scroll_ms),
             ("resize_ms", old.resize_ms, self.resize_ms),
@@ -293,7 +281,7 @@ mod tests {
         assert_eq!(c.workspace_count(0, &[0; 9]), 9);
         assert_eq!(c.edit(SRC).unwrap(), SRC);
         c.width_presets = vec![67, 33, 50];
-        c.widgets = vec!["cpu".into(), "clock".into()];
+        c.widgets = vec![crate::Widget::Cpu, crate::Widget::Clock];
         c.center = Center::OnOverflow;
         c.center_single = true;
         c.scroll_ms = Some(0);

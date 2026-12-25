@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
+mod bar;
+pub use bar::{Widget, WidgetStyle, Zone};
 mod layout;
-pub use layout::{Center, Placement, ResolvedWindow, WIDGETS, WorkspaceLayout};
+pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout};
 pub mod shortcuts;
 mod tabs;
 pub use lattide_visual_effects::{Backdrop, Effects};
@@ -63,8 +65,14 @@ pub struct Config {
     pub scroll_ms: Option<u16>,
     pub focus_ms: Option<u16>,
     pub resize_ms: Option<u16>,
-    #[serde(default = "layout::default_widgets")]
-    pub widgets: Vec<String>,
+    #[serde(default = "bar::left")]
+    pub widgets_left: Vec<Widget>,
+    #[serde(default = "bar::middle")]
+    pub widgets_middle: Vec<Widget>,
+    #[serde(default = "bar::right")]
+    pub widgets: Vec<Widget>,
+    #[serde(default)]
+    pub widget_styles: std::collections::BTreeMap<Widget, WidgetStyle>,
     pub bar: bool,
     #[serde(default)]
     pub page_columns: bool,
