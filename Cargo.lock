@@ -1182,6 +1182,7 @@ version = "0.1.0"
 dependencies = [
  "lattide-config",
  "lattide-control",
+ "nsh-ui-palette",
  "tempfile",
  "windows",
  "windows-sys 0.61.2",

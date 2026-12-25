@@ -57,8 +57,9 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let index = signal(rules::Scope::Global);
     let error = signal(initial.as_ref().err().cloned().unwrap_or_default());
     let draft = signal(initial.unwrap_or_else(|_| Config::parse(lattide_config::DEFAULT).unwrap()));
-    effect(move || set_theme(draft.with(|c| c.theme)));
+    effect(move || set_theme(draft.with(|c| c.appearance())));
     let saved = signal(draft.get());
+    let undo_theme = signal(None);
     let status = signal(SharedString::from(""));
     let path = std::rc::Rc::new(path);
     let reload = path.clone();
@@ -93,6 +94,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                     source.set(s);
                     draft.set(c.clone());
                     saved.set(c);
+                    undo_theme.set(None);
                     error.set(String::new());
                     status.set("已加载".into());
                 }
@@ -170,6 +172,9 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                     pages::Page::Windows => {
                         // Initial control values must not subscribe the page switch to edits.
                         untracked(|| window_page::page(draft, index).into_element())
+                    }
+                    pages::Page::Theme => {
+                        untracked(|| pages::themes::page(draft, saved, undo_theme).into_element())
                     }
                     pages::Page::Bar => untracked(|| pages::bar(draft).into_element()),
                     pages::Page::Launcher => pages::launcher(draft).into_element(),

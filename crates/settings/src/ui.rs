@@ -11,8 +11,8 @@ pub use ::ui::{
     },
     switch::switch,
 };
+use lattide_config::Appearance as DesktopAppearance;
 use nsh_core::prelude::*;
-use nsh_ui_palette::operator::ThemeId;
 
 // The desktop dimming layer is black in both themes.
 pub fn preview_shade() -> AdaptiveColor {
@@ -26,32 +26,55 @@ pub fn preview_foreground(dim: u8) -> AdaptiveColor {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActiveTheme(pub lattide_config::Theme);
+#[derive(Clone, Copy)]
+struct ActiveTheme(DesktopAppearance, SurfacePalette);
+impl Default for ActiveTheme {
+    fn default() -> Self {
+        resolve(Default::default())
+    }
+}
+fn resolve(theme: DesktopAppearance) -> ActiveTheme {
+    let [l, d] = [false, true].map(|dark| lattide_desktop_shell::panel_colors(theme, dark));
+    ActiveTheme(
+        theme,
+        match std::env::var("LATTIDE_APPEARANCE").as_deref() {
+            Ok("light") => operator_palette(&l),
+            Ok("dark") => operator_palette(&d),
+            _ => operator_palette_pair(&l, &d),
+        },
+    )
+}
 
-pub fn set_theme(theme: lattide_config::Theme) {
-    global::<ActiveTheme>().set(ActiveTheme(theme));
+pub fn set_theme(theme: DesktopAppearance) {
+    let current = global::<ActiveTheme>();
+    if untracked(|| current.get().0) != theme {
+        current.set(resolve(theme));
+    }
 }
 
 pub fn load_theme() {
-    if let Ok(src) = std::fs::read_to_string(lattide_config::path())
-        && let Ok(c) = lattide_config::Config::parse(&src)
-    {
-        set_theme(c.theme);
-    }
+    // Independent panels may stay open across saves. Only reparse changed files,
+    // and leave the editor itself on its unsaved preview.
+    let path = lattide_config::path();
+    let stamp = stored(None);
+    let refresh = move || {
+        let Ok(meta) = path.metadata() else { return };
+        let key = Some((meta.modified().ok(), meta.len()));
+        if stamp.replace(key) == key {
+            return;
+        }
+        if let Ok(src) = std::fs::read_to_string(&path)
+            && let Ok(c) = lattide_config::Config::parse(&src)
+        {
+            set_theme(c.appearance());
+        }
+    };
+    refresh();
+    set_interval(std::time::Duration::from_secs(1), refresh);
 }
 
 pub fn palette() -> SurfacePalette {
-    let id = match global::<ActiveTheme>().get().0 {
-        lattide_config::Theme::Minamo => ThemeId::Teal,
-        lattide_config::Theme::Yunagi => ThemeId::Graphite,
-    };
-    let [l, d] = [false, true].map(|dark| id.colors(&Default::default(), dark, false));
-    match std::env::var("LATTIDE_APPEARANCE").as_deref() {
-        Ok("light") => operator_palette(&l),
-        Ok("dark") => operator_palette(&d),
-        _ => operator_palette_pair(&l, &d),
-    }
+    global::<ActiveTheme>().get().1
 }
 
 pub fn button(

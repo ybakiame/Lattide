@@ -205,7 +205,7 @@ impl Host {
             255
         };
         let model = paint::Model {
-            theme: config.theme,
+            theme: config.appearance(),
             strip,
             text,
             radius,

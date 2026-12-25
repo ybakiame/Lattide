@@ -99,7 +99,8 @@ impl Manager {
         let next = self.candidate(drag, end, p);
         if next != drag.preview.as_ref().map(|(c, _)| *c) {
             drag.preview = next.and_then(|c| {
-                layers::DropHint::show(c.tile.rect, c.mode, self.config.theme).map(|hint| (c, hint))
+                layers::DropHint::show(c.tile.rect, c.mode, self.config.appearance())
+                    .map(|hint| (c, hint))
             });
         }
     }

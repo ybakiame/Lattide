@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(PartialEq)]
 pub(super) struct Model {
-    pub theme: lattide_config::Theme,
+    pub theme: lattide_config::Appearance,
     pub strip: Strip,
     pub text: Vec<String>,
     pub radius: i32,

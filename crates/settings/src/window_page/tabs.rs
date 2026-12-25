@@ -5,7 +5,7 @@ use ::ui::{icon, scaled_text};
 use lattide_config::{Backdrop, Config, TabMode, TabSettings};
 use nsh_core::prelude::*;
 
-fn sample(t: TabSettings, single: bool, theme: lattide_config::Theme) -> impl IntoElement {
+fn sample(t: TabSettings, single: bool, theme: lattide_config::Appearance) -> impl IntoElement {
     let colors = lattide_desktop_shell::bar_palette(theme);
     let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
     let hidden = t.mode == TabMode::Hidden || (single && t.hide_single);
@@ -187,7 +187,7 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
                 .divided(true),
         )
         .child(view().px_5().pb_4().child(dynamic(move || {
-            sample(tabs.get(), single.get(), draft.with(|c| c.theme))
+            sample(tabs.get(), single.get(), draft.with(|c| c.appearance()))
         })))
         .child(when(visible, move || {
             view()

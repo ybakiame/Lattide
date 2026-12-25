@@ -1,12 +1,14 @@
 mod bar_editor;
+pub mod themes;
 use crate::ui::*;
-use ::ui::{button::surface_button, icon, nav::nav_group_header, scaled_text};
-use lattide_config::{Config, Theme};
+use ::ui::{icon, nav::nav_group_header, scaled_text};
+use lattide_config::Config;
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Windows,
+    Theme,
     Bar,
     Launcher,
 }
@@ -43,6 +45,14 @@ pub fn sidebar(
                         .gap_1()
                         .child(nav_group_header(palette, "桌面设置"))
                         .child(dest("窗口", icon::icons::COLUMNS, Page::Windows))
+                        .child(::ui::button::nav_button_named(
+                            palette,
+                            "nav-theme",
+                            "主题",
+                            icon::icons::PALETTE,
+                            move || page.get() == Page::Theme,
+                            move || page.set(Page::Theme),
+                        ))
                         .child(dest("状态栏", icon::icons::SLIDERS, Page::Bar))
                         .child(dest("启动器", icon::icons::SEARCH, Page::Launcher)),
                 )
@@ -75,119 +85,66 @@ pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoEle
         .border_color(move || palette().hairline)
         .bg(move || palette().sidebar)
         .child(tab("窗口", Page::Windows))
+        .child(labelled_button(
+            "主题",
+            "nav-theme",
+            "主题",
+            move || page.get() == Page::Theme,
+            move || page.set(Page::Theme),
+        ))
         .child(tab("状态栏", Page::Bar))
         .child(tab("启动器", Page::Launcher))
         .child(view().flex_1())
         .child(button("快捷键", || false, keys))
 }
 
-fn theme_card(
-    draft: Signal<Config>,
-    id: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
-    theme: Theme,
-) -> impl IntoElement {
-    let selected = move || draft.with(|c| c.theme == theme);
-    let colors = lattide_desktop_shell::bar_palette(theme);
-    let swatch = |rgb| AdaptiveColor::rgb(rgb, rgb);
-    surface_button(palette)
-        .test_id(id)
-        .spoken(move || format!("{title}，{subtitle}").into())
-        .selected(selected)
-        .flex_1()
-        .column()
-        .padding(16., 16.)
-        .radius(12.)
-        .border_width(move || if selected() { 2. } else { 1. })
-        .border_color(move || {
-            let p = palette();
-            if selected() { p.primary } else { p.hairline }
-        })
-        .fill(move || {
-            let p = palette();
-            if selected() {
-                p.tinted(p.primary)
-            } else {
-                p.inset.opacity(0.65)
-            }
-        })
-        .child(
-            view()
-                .w_full()
-                .gap_2()
-                .items_start()
-                .child(
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            view()
-                                .size(px(16.))
-                                .rounded_full()
-                                .bg(swatch(colors.accent))
-                                .border_1()
-                                .border_color(swatch(colors.base)),
-                        )
-                        .child(
-                            view()
-                                .size(px(16.))
-                                .rounded_full()
-                                .bg(swatch(colors.base))
-                                .border_1()
-                                .border_color(move || palette().border),
-                        )
-                        .child(
-                            text(title)
-                                .text_size(scaled_text(15.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || palette().text),
-                        ),
-                )
-                .child(
-                    text(subtitle)
-                        .text_size(scaled_text(13.5))
-                        .text_color(move || palette().muted),
-                ),
-        )
-        .on_press(move || draft.update(|c| c.set_theme(theme)))
-}
-
-pub fn bar(draft: Signal<Config>) -> impl IntoElement {
+fn desktop_preview(draft: Signal<Config>) -> impl IntoElement {
     let enabled = move || draft.with(|c| c.bar);
     let floating = move || draft.with(|c| c.bar_floating);
-    let mode = move |label, f| {
-        option_button(
-            palette,
-            label,
-            label,
-            move || floating() == f,
-            move || draft.update(|c| c.bar_floating = f),
-        )
-    };
-    let title_option = move |action, id, label| {
-        option_button(
-            palette,
-            id,
-            label,
-            move || draft.with(|c| c.title_action == action),
-            move || draft.update(|c| c.title_action = action),
-        )
-    };
-    use lattide_config::TitleAction;
-    let toggle = switch(
-        palette,
-        || "顶部状态栏".into(),
-        enabled,
-        || false,
-        move |v| draft.update(|c| c.bar = v),
-    )
-    .test_id("bar");
-    let colors = move || draft.with(|c| lattide_desktop_shell::bar_palette(c.theme));
+    let colors = move || draft.with(|c| lattide_desktop_shell::bar_palette(c.appearance()));
     let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
-    let preview = view()
+    let tile = move |focused: bool| {
+        view()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .items_center()
+            .justify_center()
+            .rounded(move || px(draft.with(|c| c.effects.corner_radius.min(20) as f32)))
+            .border(px(2.))
+            .border_color(move || {
+                draft.with(|c| {
+                    if !c.effects.enabled {
+                        return palette().hairline;
+                    }
+                    let hex = if focused {
+                        &c.effects.active_border
+                    } else {
+                        &c.effects.inactive_border
+                    };
+                    color(nsh_ui_palette::operator::oklch::parse_hex(hex).unwrap_or_default())
+                })
+            })
+            .bg(move || {
+                color(if focused {
+                    colors().tab_active
+                } else {
+                    colors().base
+                })
+            })
+            .child(
+                text(if focused { "聚焦" } else { "失焦" })
+                    .text_size(scaled_text(13.))
+                    .text_color(move || {
+                        color(if focused {
+                            colors().text
+                        } else {
+                            colors().muted
+                        })
+                    }),
+            )
+    };
+    view()
         .rounded_xl()
         .border_1()
         .border_color(move || palette().hairline)
@@ -226,21 +183,42 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                 .flex_1()
                 .gap_3()
                 .p_3()
-                .child(
-                    view()
-                        .flex_1()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(move || color(colors().accent).opacity(0.45))
-                        .bg(move || palette().panel.opacity(0.76)),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .rounded_lg()
-                        .bg(move || palette().panel.opacity(0.48)),
-                ),
-        );
+                .child(tile(true))
+                .child(tile(false)),
+        )
+}
+
+pub fn bar(draft: Signal<Config>) -> impl IntoElement {
+    let enabled = move || draft.with(|c| c.bar);
+    let floating = move || draft.with(|c| c.bar_floating);
+    let mode = move |label, f| {
+        option_button(
+            palette,
+            label,
+            label,
+            move || floating() == f,
+            move || draft.update(|c| c.bar_floating = f),
+        )
+    };
+    let title_option = move |action, id, label| {
+        option_button(
+            palette,
+            id,
+            label,
+            move || draft.with(|c| c.title_action == action),
+            move || draft.update(|c| c.title_action = action),
+        )
+    };
+    use lattide_config::TitleAction;
+    let toggle = switch(
+        palette,
+        || "顶部状态栏".into(),
+        enabled,
+        || false,
+        move |v| draft.update(|c| c.bar = v),
+    )
+    .test_id("bar");
+    let preview = desktop_preview(draft);
     scroll().flex_1().min_h_0().child(
         view()
             .px_7()
@@ -249,35 +227,10 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             .max_w(px(760.))
             .child(::ui::chrome::page_header(
                 palette,
-                "状态栏与主题",
-                "切换桌面预设，调整状态栏样式和组件位置",
+                "状态栏",
+                "调整状态栏样式、组件位置与点击行为",
             ))
             .child(preview)
-            .child(
-                section("桌面预设")
-                    .description("联动状态栏、列标签、界面配色与默认描边色，保留布局和应用规则")
-                    .child(
-                        view()
-                            .flex_row()
-                            .gap_3()
-                            .px_5()
-                            .pb_4()
-                            .child(theme_card(
-                                draft,
-                                "theme-minamo",
-                                "Minamo · 水面",
-                                "青绿色点缀，保留流畅过渡",
-                                Theme::Minamo,
-                            ))
-                            .child(theme_card(
-                                draft,
-                                "theme-yunagi",
-                                "Yunagi · 夕凪",
-                                "静谧暗色与淡紫点缀，关闭过渡",
-                                Theme::Yunagi,
-                            )),
-                    ),
-            )
             .child(
                 section("显示与布局")
                     .child(

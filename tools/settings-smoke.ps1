@@ -95,13 +95,25 @@ try{
         $scroll.SetScrollPercent(-1,0)
         Start-Sleep -Milliseconds 400
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'mode = "stacked"'){throw 'Preview wrote tabs before save'}
-        Press-Button '状态栏'
+        Invoke-ControlId 'nav-theme'
         foreach($id in 'theme-yunagi','theme-minamo','theme-yunagi'){
             $choice=Find-StaticControl Button $id
             $choice.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             Start-Sleep -Milliseconds 200
         }
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'theme = "yunagi"'){throw 'Preview wrote theme before save'}
+        Save-Window "themes-$theme"
+        Invoke-ControlId 'theme-background'
+        Invoke-ControlId 'color-picker-swatch-1'
+        Invoke-ControlId 'color-picker-cancel'
+        if((Find-StaticControl Button 'theme-background').Current.Name -notmatch '#101117'){throw 'theme cancel'}
+        Invoke-ControlId 'theme-restore'
+        if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#76DACC'){throw 'restore saved theme'}
+        Invoke-ControlId 'theme-undo'
+        if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#B7B9DF'){throw 'undo theme'}
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'theme wrote before save'}
+        Write-Output "PASS $theme preview, cancel, restore and undo"
+        Press-Button '状态栏'
         Invoke-ControlId 'title-sidebar'
         Press-Button '悬浮圆角'
         Find-Control Slider '外边距' |Out-Null

@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+nsh-ui-palette = { path = "../../vendor/nsh-ui/crates/palette" }
 lattide-control.workspace = true
 lattide-config.workspace = true
 

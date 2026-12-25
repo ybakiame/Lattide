@@ -41,6 +41,17 @@ try {
   if(($rect -ne (Get-Rect $first | ConvertTo-Json)) -or ($before -ne (& $ctl watch --once))){throw "unexpected layout change"}
   Write-Output "PASS $name bar colour, geometry and layout"
  }
+ $custom=$cfg+"`n[theme_colors]`n"+'background = "#501010"'+"`n"+'accent = "#FABC20"'+"`n"
+ [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$custom)
+ Wait-Condition { [LattideBarProbe]::Read($bar) -notin @(0x221b16,0x171110,0xffffffff) } "custom surface"
+ $surface=[LattideBarProbe]::Read($bar)
+ if(($rect -ne (Get-Rect $first | ConvertTo-Json)) -or ($before -ne (& $ctl watch --once))){throw "custom theme changed layout"}
+ [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$custom.Replace('#501010','bad'))
+ Wait-Condition { (& $ctl status|ConvertFrom-Json).warning } 'invalid theme seed'
+ if([LattideBarProbe]::Read($bar) -ne $surface){throw 'invalid seed changed bar'}
+ [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$cfg)
+ Wait-Condition { !(& $ctl status|ConvertFrom-Json).warning -and [LattideBarProbe]::Read($bar) -eq 0x221b16 } 'restore preset'
+ Write-Output 'PASS custom colors, unchanged layout and invalid theme fallback'
  $bounds=Get-Rect $bar
  $mid=[int](($bounds.x2-$bounds.x)/2)
  $clock=$cfg.Replace('widgets_middle = ["title"]','widgets_middle = ["clock"]').Replace('widgets = ["media", "center", "clock"]','widgets = ["title", "center"]')

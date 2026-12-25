@@ -642,7 +642,7 @@ impl DropHint {
     pub(super) fn show(
         area: Rect,
         mode: lattide_workspace::DropMode,
-        theme: lattide_config::Theme,
+        theme: lattide_config::Appearance,
     ) -> Option<Self> {
         let [x, y, w, h] = area;
         let dpi = unsafe { GetDpiForSystem() }.max(96) as i32;

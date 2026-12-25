@@ -32,7 +32,7 @@ use std::cell::RefCell;
 const CLASS: *const u16 = w!("Lattide.Bar");
 #[derive(Default, PartialEq)]
 struct Model {
-    theme: lattide_config::Theme,
+    theme: lattide_config::Appearance,
     title: String,
     echo: Option<String>,
     track: Option<Track>,
@@ -190,7 +190,7 @@ impl Bar {
         }
         .slots();
         let m = Model {
-            theme: config.theme,
+            theme: config.appearance(),
             volume: volume::label(slots.iter().any(|s| s.widget == Widget::Volume)),
             slots,
             workspace_names: config.workspace_names.clone(),

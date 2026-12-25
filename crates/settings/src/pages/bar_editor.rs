@@ -33,7 +33,7 @@ fn sample(
     preview: impl Fn() -> Option<(bool, u32)> + Copy + 'static,
 ) -> impl IntoElement {
     let skin = move || draft.with(|c| WidgetSkin::new(c, widget(), 36));
-    let colors = move || draft.with(|c| bar_palette(c.theme));
+    let colors = move || draft.with(|c| bar_palette(c.appearance()));
     let rgb = |v| AdaptiveColor::rgb(v, v);
     let color = move |fg| {
         preview()
@@ -189,7 +189,7 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                 style().background
             };
             custom.unwrap_or_else(|| {
-                let p = draft.with(|c| bar_palette(c.theme));
+                let p = draft.with(|c| bar_palette(c.appearance()));
                 let rgb = if !fg {
                     p.base
                 } else if matches!(selected.get(), Launcher | Center) {
@@ -275,7 +275,7 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                 .justify_center()
                 .px_2()
                 .bg(move || {
-                    let base = draft.with(|c| bar_palette(c.theme)).base;
+                    let base = draft.with(|c| bar_palette(c.appearance())).base;
                     AdaptiveColor::rgb(base, base)
                 })
                 .child(preview(draft)),
@@ -317,7 +317,7 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
         .px_3()
         .rounded_lg()
         .bg(move || {
-            let v = draft.with(|c| bar_palette(c.theme)).base;
+            let v = draft.with(|c| bar_palette(c.appearance())).base;
             AdaptiveColor::rgb(v, v)
         })
         .child(sample(

@@ -12,8 +12,9 @@ pub mod layered;
 #[cfg(windows)]
 mod media;
 pub mod switcher;
-use lattide_config::Config;
+use lattide_config::{Appearance, Config, Rgb, Theme, ThemeColors};
 use lattide_control::Snapshot;
+use nsh_ui_palette::operator::{Colors, ThemeId};
 use std::path::{Path, PathBuf};
 
 /// RGB colours shared by the native status bar and its settings preview.
@@ -26,8 +27,59 @@ pub struct BarPalette {
     pub muted: u32,
 }
 
-pub fn bar_palette(theme: lattide_config::Theme) -> BarPalette {
-    use lattide_config::Theme;
+pub fn panel_colors(theme: Appearance, dark: bool) -> Colors {
+    let id = match theme.preset {
+        Theme::Minamo => ThemeId::Teal,
+        Theme::Yunagi => ThemeId::Graphite,
+    };
+    id.tinted(
+        dark,
+        false,
+        theme.colors.accent.map(Rgb::value),
+        theme.colors.background.map(Rgb::value),
+    )
+}
+
+pub fn bar_palette(theme: Appearance) -> BarPalette {
+    if theme.colors == ThemeColors::default() {
+        return preset_bar(theme.preset);
+    }
+    // Keep OKLCH derivation out of the native repaint loop.
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(Appearance, BarPalette)>> = const { std::cell::Cell::new(None) };
+    }
+    LAST.with(|cache| {
+        if let Some((key, value)) = cache.get()
+            && key == theme
+        {
+            return value;
+        }
+        let value = if theme.colors.background.is_some() {
+            let p = panel_colors(theme, true);
+            BarPalette {
+                base: p.background,
+                tab_active: p.inset,
+                accent: p.accent,
+                text: p.text,
+                muted: p.muted,
+            }
+        } else {
+            let mut p = preset_bar(theme.preset);
+            if let Some(accent) = theme.colors.accent {
+                p.accent = nsh_ui_palette::operator::oklch::legible(
+                    accent.value(),
+                    &[p.base, p.tab_active],
+                    4.5,
+                    true,
+                );
+            }
+            p
+        };
+        cache.set(Some((theme, value)));
+        value
+    })
+}
+fn preset_bar(theme: Theme) -> BarPalette {
     match theme {
         Theme::Minamo => BarPalette {
             base: 0x161b22,
@@ -45,6 +97,22 @@ pub fn bar_palette(theme: lattide_config::Theme) -> BarPalette {
         },
     }
 }
+
+#[test]
+fn accent_only_keeps_native_surfaces_and_remains_readable() {
+    let mut a = Appearance::default();
+    let base = bar_palette(a);
+    a.colors.accent = Some(Rgb::from_rgb(base.base));
+    let colors = bar_palette(a);
+    assert_eq!(base.base, colors.base);
+    for surface in [colors.base, colors.tab_active] {
+        assert!(nsh_ui_palette::operator::oklch::ratio(colors.accent, surface) >= 4.5);
+    }
+    a.colors.background = Some(Rgb::from_rgb(0x7d3219));
+    assert_eq!(bar_palette(a).base, panel_colors(a, true).background);
+    assert_eq!(bar_palette(Default::default()), base);
+}
+
 /// Per-widget overrides shared by the live bar and the editor sample, in RGB.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidgetSkin {
