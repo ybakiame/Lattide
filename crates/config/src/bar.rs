@@ -16,6 +16,24 @@ pub enum Widget {
 }
 use Widget::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleAction {
+    #[default]
+    Switcher,
+    Sidebar,
+    Overview,
+}
+impl TitleAction {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Switcher => "switcher",
+            Self::Sidebar => "sidebar",
+            Self::Overview => "overview",
+        }
+    }
+}
+
 impl Widget {
     pub const ALL: [Self; 8] = [
         Launcher, Workspaces, Title, Media, Center, Clock, Cpu, Memory,
@@ -126,6 +144,9 @@ impl Config {
         Ok(())
     }
     pub(super) fn edit_widgets(&self, old: &Self, d: &mut DocumentMut) {
+        if self.title_action != old.title_action {
+            d["title_action"] = value(self.title_action.key());
+        }
         for (zone, key) in Zone::ALL
             .into_iter()
             .zip(["widgets_left", "widgets_middle", "widgets"])
@@ -215,4 +236,19 @@ mod tests {
             assert!(Config::parse(&src).is_err(), "{entry}");
         }
     }
+}
+
+#[test]
+fn title_action_is_optional_and_roundtrips() {
+    let src = "bar = true\ngap = 8\ncolumn_width = 50\n";
+    let mut c = Config::parse(src).unwrap();
+    assert_eq!(c.title_action, TitleAction::Switcher);
+    for action in [TitleAction::Sidebar, TitleAction::Overview] {
+        c.title_action = action;
+        assert_eq!(
+            Config::parse(&c.edit(src).unwrap()).unwrap().title_action,
+            action
+        );
+    }
+    assert!(Config::parse(&format!("{src}title_action = 'other'")).is_err());
 }

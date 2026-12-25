@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 mod bar;
-pub use bar::{Widget, WidgetStyle, Zone};
+pub use bar::{TitleAction, Widget, WidgetStyle, Zone};
 mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout};
 pub mod shortcuts;
@@ -73,6 +73,8 @@ pub struct Config {
     pub widgets: Vec<Widget>,
     #[serde(default)]
     pub widget_styles: std::collections::BTreeMap<Widget, WidgetStyle>,
+    #[serde(default)]
+    pub title_action: TitleAction,
     pub bar: bool,
     #[serde(default)]
     pub page_columns: bool,
