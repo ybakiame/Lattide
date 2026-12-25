@@ -18,6 +18,13 @@ impl Scope {
             App(i) => c.scope(Some(i)),
         }
     }
+    pub fn style_ref(self, c: &Config) -> Option<&Style> {
+        match self {
+            Global => None,
+            Group(i) => c.groups.get(i).map(|g| &g.style),
+            App(i) => c.rules.get(i).map(|r| &r.style),
+        }
+    }
     pub fn style(self, c: &mut Config) -> Option<&mut Style> {
         match self {
             Global => None,
@@ -176,8 +183,39 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
                             })
                         },
                     );
+                    let filter = move |id, label, title: bool| {
+                        let input = field(
+                            id,
+                            label,
+                            move || {
+                                draft.with(|c| {
+                                    c.rules
+                                        .get(current())
+                                        .and_then(|r| {
+                                            if title {
+                                                r.title.clone()
+                                            } else {
+                                                r.class.clone()
+                                            }
+                                        })
+                                        .unwrap_or_default()
+                                })
+                            },
+                            move |s| {
+                                draft.update(|c| {
+                                    if let Some(r) = c.rules.get_mut(current()) {
+                                        let field = if title { &mut r.title } else { &mut r.class };
+                                        *field = (!s.is_empty()).then(|| s.into())
+                                    }
+                                })
+                            },
+                        );
+                        setting_row(palette, label, input).divided(true)
+                    };
                     view()
                         .child(setting_row(palette, "程序文件名", exe).divided(true))
+                        .child(filter("rule-title", "标题包含", true).help("留空匹配所有标题"))
+                        .child(filter("rule-class", "窗口类名", false).help("精确匹配，留空不限"))
                         .child(
                             text(move || {
                                 draft.with(|c| {

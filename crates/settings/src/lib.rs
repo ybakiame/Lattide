@@ -5,6 +5,7 @@ mod rules;
 pub mod shell;
 mod shortcuts;
 mod window_page;
+pub mod windows;
 pub use shortcuts::overview;
 mod ui;
 use ::ui::scaled_text;
@@ -204,7 +205,10 @@ mod tests {
         app.press("id:聚焦云母").unwrap();
         app.wait_for_within("云母 · 96%", wait).unwrap();
         app.wait_for_within("有未保存的修改", wait).unwrap();
+        app.press("id:page-columns").unwrap();
         app.press("id:状态栏").unwrap();
+        app.press("id:key-echo").unwrap();
+        app.press("id:bar-media").unwrap();
         app.press("id:悬浮圆角").unwrap();
         app.press("id:bar").unwrap();
         app.press("id:启动器").unwrap();
@@ -214,6 +218,7 @@ mod tests {
         let c = Config::parse(&open(&path).unwrap()).unwrap();
         assert_eq!(c.effects.material(true), Backdrop::Mica);
         assert!(!c.bar && c.bar_floating && c.launcher_icons);
+        assert!(c.page_columns && !c.key_echo && !c.bar_media);
         app.press("id:窗口").unwrap();
         std::fs::write(&path, nhwm_config::DEFAULT).unwrap();
         app.press("id:保存").unwrap();

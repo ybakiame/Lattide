@@ -197,14 +197,16 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
                             .gap_3()
                             .child(m.group("聚焦与移动", 0..8))
                             .child(m.group("布局", 8..13))
+                            .child(m.group("整页切换", 18..20))
                             .child(m.group("管理器", 13..18)),
                     )
                     .child(
                         view()
                             .flex_1()
                             .gap_3()
-                            .child(m.group("切换工作区", 18..27))
-                            .child(m.group("移动窗口到工作区", 27..36)),
+                            .child(m.group("切换工作区", 20..29))
+                            .child(m.group("移动窗口到工作区", 29..38))
+                            .child(m.group("导航与标签", 38..43)),
                     ),
             ),
         )

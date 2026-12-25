@@ -9,6 +9,8 @@ fn Settings() -> impl IntoElement {
         .content(|| {
             if mode() == "--launcher" {
                 nhwm_settings::shell::launcher().into_element()
+            } else if mode() == "--overview" {
+                nhwm_settings::windows::panel().into_element()
             } else if mode() == "--center" {
                 nhwm_settings::shell::center().into_element()
             } else if mode() == "--shortcuts" {
@@ -28,6 +30,8 @@ fn main() -> impl std::process::Termination {
     use nsh_platform_windows as platform;
     let (title, size, min) = if mode() == "--launcher" {
         ("NHWM · 应用启动器", (560, 572), 500)
+    } else if mode() == "--overview" {
+        ("NHWM · 窗口概览", (760, 628), 600)
     } else if mode() == "--center" {
         ("NHWM · 控制中心", (530, 480), 470)
     } else if mode() == "--shortcuts" {

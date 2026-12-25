@@ -39,11 +39,21 @@ pub fn named_button(
     selected: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    labelled_button(label, id, id, selected, press)
+}
+pub fn labelled_button(
+    label: &'static str,
+    id: &'static str,
+    name: impl Into<SharedString>,
+    selected: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let name = name.into();
     let p = palette();
     let fill = move || if selected() { p.primary } else { p.inset };
     nsh_base::button()
         .test_id(id)
-        .accessibility_label(move || Some(id.into()))
+        .accessibility_label(move || Some(name.clone()))
         .rounded_md()
         .h(px(34.))
         .px_3()

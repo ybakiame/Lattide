@@ -12,6 +12,7 @@ pub fn center() -> impl IntoElement {
     let state = signal(snapshot());
     let error = signal(String::new());
     let label = signal(String::new());
+    let visible = signal(9usize);
     let refresh = move || {
         let next = snapshot();
         let line = match &next {
@@ -20,7 +21,21 @@ pub fn center() -> impl IntoElement {
                 let c = std::fs::read_to_string(nhwm_config::path())
                     .ok()
                     .and_then(|s| nhwm_config::Config::parse(&s).ok());
-                focus_label(s, c.as_ref())
+                let mut line = focus_label(s, c.as_ref());
+                if let Some(config) = c {
+                    let name = &config.workspace_names[s.current];
+                    if !name.is_empty() {
+                        line = format!("{name}  ·  {line}");
+                    }
+                    let mut counts = [0; 9];
+                    if let Some(layout) = nhwm_control::layout() {
+                        for row in layout.windows {
+                            counts[row.workspace] += 1;
+                        }
+                        visible.set(config.workspace_count(s.current, &counts));
+                    }
+                }
+                line
             }
             None => "请先启动 NHWM 管理器".into(),
         };
@@ -39,10 +54,28 @@ pub fn center() -> impl IntoElement {
         .into_iter()
         .enumerate()
     {
-        workspaces = workspaces.child(button(
-            key,
-            move || state.with(|s| s.as_ref().is_some_and(|s| s.current == i)),
-            move || run(Command::Workspace(i as u8)),
+        const IDS: [&str; 9] = [
+            "center-ws-one",
+            "center-ws-two",
+            "center-ws-three",
+            "center-ws-four",
+            "center-ws-five",
+            "center-ws-six",
+            "center-ws-seven",
+            "center-ws-eight",
+            "center-ws-nine",
+        ];
+        workspaces = workspaces.child(when(
+            move || i < visible.get(),
+            move || {
+                labelled_button(
+                    key,
+                    IDS[i],
+                    key,
+                    move || state.with(|s| s.as_ref().is_some_and(|s| s.current == i)),
+                    move || run(Command::Workspace(i as u8)),
+                )
+            },
         ));
     }
     let paused = move || state.with(|s| s.as_ref().is_some_and(|s| s.paused));
@@ -96,6 +129,7 @@ pub fn center() -> impl IntoElement {
                         view()
                             .flex_row()
                             .gap_2()
+                            .child(action("窗口概览", Command::Overview))
                             .child(action("应用启动器", Command::Launcher))
                             .child(action("快捷键总览", Command::Shortcuts))
                             .child(action("桌面设置", Command::Settings)),

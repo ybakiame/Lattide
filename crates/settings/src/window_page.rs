@@ -1,3 +1,5 @@
+mod layout;
+mod tabs;
 use crate::{preview, rules, ui::*};
 use nhwm_config::{Backdrop, Config};
 use nsh_core::prelude::*;
@@ -142,6 +144,23 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
         ));
     let layout = section("滚动平铺")
         .style_when(move || index.get() != rules::Scope::Global, |s| s.hidden())
+        .child(
+            setting_row(
+                palette,
+                "按页排列",
+                switch(
+                    palette,
+                    || "按页排列".into(),
+                    move || draft.with(|c| c.page_columns),
+                    || false,
+                    move |v| draft.update(|c| c.page_columns = v),
+                )
+                .test_id("page-columns"),
+            )
+            .help("按列宽自动分页。默认列宽 50% 时，每页显示两列。")
+            .divided(true),
+        )
+        .child(layout::centering(draft))
         .child(number!("默认列宽", 20., 100., 1., "%", column_width))
         .child(number!("窗口间距", 0., 64., 1., " px", gap));
     view()
@@ -157,7 +176,143 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
                     .pb_3()
                     .child(rules::controls(draft, index))
                     .child(visuals)
-                    .child(layout),
+                    .child(layout)
+                    .child(when(
+                        move || index.get() == rules::Scope::Global,
+                        move || {
+                            view()
+                                .gap_4()
+                                .child(tabs::settings(draft))
+                                .child(layout::presets(draft))
+                                .child(layout::workspaces(draft))
+                                .child(layout::timing(draft))
+                        },
+                    ))
+                    .child(when(
+                        move || {
+                            draft.with(|c| {
+                                index.get().style_ref(c).is_some() && !index.get().values(c).0
+                            })
+                        },
+                        move || layout::opening(draft, index),
+                    )),
             ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nhwm_config::{Center, Placement, TabMode, WorkspaceLayout};
+    use std::{path::PathBuf, sync::OnceLock, time::Duration};
+
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+
+    #[component]
+    fn RulesHarness() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("main")
+            .content(|| crate::editor(PATH.get().unwrap().clone()))
+            .into_element()
+    }
+
+    #[test]
+    fn edit_layout_and_opening_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.toml");
+        PATH.set(path.clone()).unwrap();
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<RulesHarness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(530.), px(2600.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let wait = Duration::from_secs(3);
+        app.wait_for_within("id:center-overflow", wait).unwrap();
+        for selector in [
+            "id:center-overflow",
+            "id:center-single",
+            "id:preset-add",
+            "id:preset-earlier",
+            "id:dynamic-workspaces",
+            "id:workspace-layout-paged",
+            "id:workspace-layout-inherit",
+            "id:workspace-layout-scroll",
+            "id:workspace-layout-adaptive",
+            "id:scroll-timing",
+            "id:resize-timing",
+            "id:focus-timing",
+        ] {
+            app.press(selector).unwrap();
+        }
+        app.type_text("id:workspace-name", "Editing").unwrap();
+        app.press("id:tabs-preview-one").unwrap();
+        app.wait_for_within("编辑器 · 标签已隐藏", wait).unwrap();
+        app.press("id:tabs-hide-single").unwrap();
+        app.wait_for_gone("编辑器 · 标签已隐藏", wait).unwrap();
+        app.press("id:tabs-preview-many").unwrap();
+        app.press("id:tabs-indicator").unwrap();
+        app.wait_for_gone("id:tabs-icons", wait).unwrap();
+        app.press("id:tabs-hidden").unwrap();
+        app.wait_for_gone("id:tabs-gap", wait).unwrap();
+        app.wait_for_within("编辑器 · 标签已隐藏", wait).unwrap();
+        for selector in [
+            "id:tabs-tabbed",
+            "id:tabs-icons",
+            "id:tabs-stacked",
+            "id:tabs-mica",
+            "id:tabs-solid",
+            "id:tabs-acrylic",
+        ] {
+            app.press(selector).unwrap();
+        }
+        assert_eq!(
+            Config::parse(&nhwm_config::open(&path).unwrap())
+                .unwrap()
+                .tabs,
+            nhwm_config::TabSettings::default()
+        );
+        app.press("id:应用规则").unwrap();
+        app.press("id:新增规则").unwrap();
+        app.type_text("id:exe", "edit.exe").unwrap();
+        app.type_text("id:rule-title", "README").unwrap();
+        app.type_text("id:rule-class", "Editor").unwrap();
+        for selector in [
+            "id:rule-workspace-enabled",
+            "id:rule-width-enabled",
+            "id:open-tab",
+            "id:focus-no",
+        ] {
+            app.press(selector).unwrap();
+        }
+        app.press("id:保存").unwrap();
+        app.wait_for_within("已保存", wait).unwrap();
+        let c = Config::parse(&nhwm_config::open(&path).unwrap()).unwrap();
+        assert_eq!(c.tabs.mode, TabMode::Stacked);
+        assert_eq!(c.tabs.backdrop, Backdrop::Acrylic);
+        assert!(!c.tabs.hide_single && !c.tabs.icons);
+        assert_eq!(c.center, Center::OnOverflow);
+        assert!(c.center_single && c.dynamic_workspaces);
+        assert_eq!(c.workspace_names[0], "Editing");
+        assert_eq!(c.workspace_layout(0), WorkspaceLayout::Adaptive);
+        assert_eq!(c.workspace_layout(1), WorkspaceLayout::Scroll);
+        assert_eq!(c.width_presets, [33, 50, 67, 20, 100]);
+        assert_eq!(
+            [c.scroll_ms, c.resize_ms, c.focus_ms],
+            [Some(c.effects.animation_ms); 3]
+        );
+        let r = c.resolve_window("edit.exe", "README.md", "Editor");
+        assert_eq!(
+            (r.workspace, r.placement, r.focus_on_open),
+            (Some(0), Placement::Tab, Some(false))
+        );
+        assert_eq!(
+            c.rules.last().unwrap().style.column_width,
+            Some(c.column_width)
+        );
+        assert_eq!(
+            c.resolve_window("edit.exe", "unrelated", "Editor")
+                .workspace,
+            None
+        );
+    }
 }
