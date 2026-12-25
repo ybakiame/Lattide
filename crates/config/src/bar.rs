@@ -13,6 +13,7 @@ pub enum Widget {
     Clock,
     Cpu,
     Memory,
+    Volume,
 }
 use Widget::*;
 
@@ -35,8 +36,8 @@ impl TitleAction {
 }
 
 impl Widget {
-    pub const ALL: [Self; 8] = [
-        Launcher, Workspaces, Title, Media, Center, Clock, Cpu, Memory,
+    pub const ALL: [Self; 9] = [
+        Launcher, Workspaces, Title, Media, Center, Clock, Cpu, Memory, Volume,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -48,6 +49,7 @@ impl Widget {
             Clock => "clock",
             Cpu => "cpu",
             Memory => "memory",
+            Volume => "volume",
         }
     }
 }
@@ -215,6 +217,15 @@ mod tests {
         let reset = next.edit(&saved).unwrap();
         assert!(reset.contains("# end") && !reset.contains("widget_styles"));
         assert_eq!(Config::parse(&reset).unwrap().bar_zones()[1], [Media]);
+    }
+    #[test]
+    fn volume_is_optional_and_roundtrips() {
+        let mut c = Config::parse(crate::DEFAULT).unwrap();
+        assert!(!c.bar_zones().concat().contains(&Volume));
+        c.place_widget(Volume, Some(Zone::Left), 0);
+        let saved = c.edit(crate::DEFAULT).unwrap();
+        assert_eq!(Config::parse(&saved).unwrap().bar_zones()[0][0], Volume);
+        assert!(Config::parse("widgets=['volume','volume']").is_err());
     }
     #[test]
     fn reject_conflicts_and_invalid_styles() {
