@@ -35,6 +35,11 @@ function Check-Chrome {
     if(!$p.WaitForExit(3000)){throw 'close'}
     Write-Output "PASS hit zones, double click, restore, maximize, minimize, close"
 }
+function Invoke-ControlId([string]$id){
+    $control=Find-StaticControl Button $id
+    $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 250
+}
 $oldConfig=$env:LATTIDE_CONFIG
 $oldTheme=$env:LATTIDE_APPEARANCE
 try{
@@ -53,8 +58,8 @@ try{
         Start-Sleep -Milliseconds 850
         $root=[Windows.Automation.AutomationElement]::FromHandle($h)
         Find-Control Slider '聚焦不透明度'|Out-Null
-        Find-StaticControl Edit 'border-inactive'|Out-Null
-        Find-StaticControl Edit 'border-active'|Out-Null
+        Find-StaticControl Button 'border-inactive'|Out-Null
+        Find-StaticControl Button 'border-active'|Out-Null
         Save-Window "global-$theme"
         # Off-screen sections only join the accessibility tree near the viewport.
         $condition=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Pane)
@@ -68,6 +73,25 @@ try{
             Start-Sleep -Milliseconds 220
         }
         Save-Window "column-tabs-$theme"
+        $scroll.SetScrollPercent(-1,28)
+        Start-Sleep -Milliseconds 400
+        $before=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+        $original=(Find-StaticControl Button 'border-inactive').Current.Name
+        Invoke-ControlId 'border-inactive'
+        Invoke-ControlId 'color-picker-swatch-3'
+        Start-Sleep -Milliseconds 650
+        Find-StaticControl Button 'color-picker-confirm' | Out-Null
+        if((Find-StaticControl Text 'color-picker-value').Current.Name -ne '#FB7185'){throw 'preset preview'}
+        Invoke-ControlId 'color-picker-cancel'
+        if((Find-StaticControl Button 'border-inactive').Current.Name -ne $original){throw 'cancel changed draft'}
+        Invoke-ControlId 'border-active'
+        Invoke-ControlId 'color-picker-swatch-2'
+        Invoke-ControlId 'color-picker-confirm'
+        if((Find-StaticControl Button 'border-active').Current.Name -notmatch '#A78BFA'){throw 'confirm did not update draft'}
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'picker wrote before save'}
+        Write-Output "PASS $theme border color preview, cancel and confirm"
+        $pane=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+        $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
         $scroll.SetScrollPercent(-1,0)
         Start-Sleep -Milliseconds 400
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'mode = "stacked"'){throw 'Preview wrote tabs before save'}
@@ -93,17 +117,19 @@ try{
         Press-Button '窗口'
         Press-Button '保存'
         $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+        if($shell -notmatch 'active_border = "#A78BFA"' -or $shell -match '#FB7185'){throw 'saved colors'}
         if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
 
         if($shell -notmatch '(?s)\[tabs\].*mode = "stacked"' -or $shell -notmatch 'backdrop = "mica"'){throw 'Missing column style'}
         Write-Output "PASS $theme tab preview and saved layout"
-        $radius=Find-Control Slider '窗口圆角'
-        $range=$radius.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
-        # The NSH slider may advance a single step per UIA request.
-        for($i=0;$i -lt 15 -and $range.Current.Value -ne 19;$i++){
+        # A change can invalidate the UIA element before the next single step.
+        for($i=0;$i -lt 15;$i++){
+            $radius=Find-Control Slider '窗口圆角'
+            $range=$radius.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+            if($range.Current.Value -eq 19){break}
             $range.SetValue(19)
-            Start-Sleep -Milliseconds 90
+            Start-Sleep -Milliseconds 120
         }
         Start-Sleep -Milliseconds 300
         if($range.Current.Value -ne 19){throw 'radius slider'}

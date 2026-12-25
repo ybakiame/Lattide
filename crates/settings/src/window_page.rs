@@ -89,6 +89,31 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
         move |v| assign!(enabled, v),
     )
     .test_id("effects");
+    let preview_border = signal(None);
+    let labels = ::ui::picker::ColorLabels {
+        channel: |key| {
+            use ::ui::picker::Label;
+            match key {
+                Label::Area => "饱和度与亮度",
+                Label::Lightness => "明度",
+                Label::Chroma => "彩度",
+                Label::Hue => "色相",
+            }
+            .into()
+        },
+        presets: &[
+            (0x76DACC, "水绿"),
+            (0x60A5FA, "天蓝"),
+            (0xA78BFA, "紫罗兰"),
+            (0xFB7185, "玫红"),
+            (0xFBBF24, "琥珀"),
+            (0xF8FAFC, "雪白"),
+            (0x94A3B8, "蓝灰"),
+            (0x414855, "深灰"),
+        ],
+        cancel: "取消",
+        confirm: "确定",
+    };
     let visuals = section("窗口效果")
         .hidden_when(move || {
             draft.with(|c| match index.get() {
@@ -133,12 +158,14 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
             setting_row(
                 palette,
                 "聚焦边框",
-                ::ui::input::hex_color(
+                ::ui::picker::color_button(
                     palette,
                     "border-active",
                     "聚焦边框",
+                    labels,
                     move || scoped().active_border,
-                    move |s| assign!(active_border, s.into()),
+                    move |color| preview_border.set(color.map(|rgb| (true, rgb))),
+                    move |s| assign!(active_border, s),
                 ),
             )
             .divided(true),
@@ -147,12 +174,14 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
             setting_row(
                 palette,
                 "失焦边框",
-                ::ui::input::hex_color(
+                ::ui::picker::color_button(
                     palette,
                     "border-inactive",
                     "失焦边框",
+                    labels,
                     move || scoped().inactive_border,
-                    move |s| assign!(inactive_border, s.into()),
+                    move |color| preview_border.set(color.map(|rgb| (false, rgb))),
+                    move |s| assign!(inactive_border, s),
                 ),
             )
             .divided(true),
@@ -190,7 +219,7 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
                 "配置材质、圆角、滚动平铺、列标签与应用规则",
             ))
             .child(rules::controls(draft, index))
-            .child(preview::preview(draft, index))
+            .child(preview::preview(draft, index, preview_border))
             .child(visuals)
             .child(layout)
             .child(when(

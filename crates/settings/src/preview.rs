@@ -3,7 +3,11 @@ use ::ui::scaled_text;
 use lattide_config::{Backdrop, Config};
 use nsh_core::prelude::*;
 
-pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement {
+pub fn preview(
+    draft: Signal<Config>,
+    index: Signal<Scope>,
+    preview_border: Signal<Option<(bool, u32)>>,
+) -> impl IntoElement {
     let values = move || draft.with(|c| index.get().values(c));
     let enabled = move || {
         let (excluded, e) = values();
@@ -66,6 +70,11 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                     return p.hairline;
                 }
                 let e = values().1;
+                if let Some((active, rgb)) = preview_border.get()
+                    && focused == active
+                {
+                    return AdaptiveColor::rgb(rgb, rgb);
+                }
                 let raw = if focused {
                     e.active_border
                 } else {
