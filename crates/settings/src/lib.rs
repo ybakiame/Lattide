@@ -8,10 +8,7 @@ mod window_page;
 pub mod windows;
 pub use shortcuts::overview;
 mod ui;
-use ::ui::{
-    scaled_text,
-    status::{StatusTone, status_dot},
-};
+use ::ui::scaled_text;
 use lattide_config::{Config, open, save};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
@@ -65,10 +62,6 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let path = std::rc::Rc::new(path);
     let reload = path.clone();
     let save_path = path.clone();
-    let running = signal(lattide_control::status().is_some());
-    set_interval(std::time::Duration::from_secs(1), move || {
-        running.set(lattide_control::status().is_some())
-    });
     let compact = || window().width.0 < 700.;
     let quit_action = move || {
         if lattide_control::status().is_some()
@@ -128,20 +121,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         if !status.get().is_empty() {
             return status.get();
         }
-        if compact() {
-            format!(
-                "{} 条应用规则 · {}",
-                draft.with(|c| c.rules.len()),
-                if running.get() {
-                    "管理器运行中"
-                } else {
-                    "管理器未运行"
-                }
-            )
-            .into()
-        } else {
-            format!("{} 条应用规则", draft.with(|c| c.rules.len())).into()
-        }
+        format!("{} 条应用规则", draft.with(|c| c.rules.len())).into()
     })
     .text_color(move || {
         let p = palette();
@@ -155,43 +135,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
 
     let page = signal(pages::Page::Windows);
 
-    let sidebar_footer = move || {
-        view()
-            .gap_3()
-            .pt_3()
-            .border_t_1()
-            .border_color(move || palette().hairline)
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .child(status_dot(
-                        move || {
-                            if running.get() {
-                                StatusTone::Live
-                            } else {
-                                StatusTone::Idle
-                            }
-                        },
-                        palette,
-                        reduce_motion,
-                    ))
-                    .child(
-                        text(move || {
-                            if running.get() {
-                                "管理器运行中"
-                            } else {
-                                "管理器未运行"
-                            }
-                        })
-                        .text_size(scaled_text(13.5))
-                        .text_color(move || palette().muted),
-                    ),
-            )
-            .child(danger_button("退出 Lattide", quit_action))
-    };
+    let quit = move || danger_button("退出 Lattide", quit_action);
 
     let footer = view()
         .flex_shrink_0()
@@ -203,9 +147,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap_3()
-        .child(when(compact, move || {
-            danger_button("退出 Lattide", quit_action)
-        }))
+        .child(when(compact, quit))
         .child(view().flex_1().min_w_0().child(status_line))
         .child(actions);
 
@@ -215,7 +157,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         .style_when(move || !compact(), |s| s.flex_row())
         .child(when(
             move || !compact(),
-            move || pages::sidebar(page, open_keys, sidebar_footer()),
+            move || pages::sidebar(page, open_keys, quit()),
         ))
         .child(when(compact, move || pages::navigation(page, open_keys)))
         .child(
