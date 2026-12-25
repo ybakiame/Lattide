@@ -111,6 +111,8 @@ try{
         $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
         $scroll.SetScrollPercent(-1,100)
         Start-Sleep -Milliseconds 450
+        Invoke-ControlId 'bar-volume'
+        Invoke-ControlId 'widget-right'
         Invoke-ControlId 'bar-clock'
         Invoke-ControlId 'widget-middle'
         Invoke-ControlId 'widget-earlier'
@@ -147,6 +149,7 @@ try{
         $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
         if($shell -notmatch 'active_border = "#A78BFA"' -or $shell -match '#FB7185'){throw 'saved colors'}
         if($shell -notmatch 'title_action = "sidebar"'){throw 'Missing title click behavior'}
+        if($shell -notmatch '(?m)^widgets = \[[^\]]*"volume"'){throw 'Missing right-side volume widget'}
         if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#414855"'){throw 'Widget edits missing'}
         if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}

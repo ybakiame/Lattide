@@ -44,11 +44,18 @@ try {
     Send-Command 306
     Start-Sleep -Milliseconds 400
     function Wait-Overview {
+        $callSite=$MyInvocation.ScriptLineNumber
         Wait-Condition { $script:ui=Get-Process lattide-settings -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq "$Bin\lattide-settings.exe" -and $_.MainWindowHandle -ne [IntPtr]::Zero} | Select-Object -First 1; $null -ne $script:ui } "overview"
         $script:h=$ui.MainWindowHandle
-        Start-Sleep -Milliseconds 1100
-        $script:root=[Windows.Automation.AutomationElement]::FromHandle($h)
-        Find-StaticControl Edit 'overview-query' | Out-Null
+        Wait-Condition {
+            if($ui.HasExited){throw "Panel exited while loading at $($callSite)"}
+            try {
+                $script:root=[Windows.Automation.AutomationElement]::FromHandle($h)
+                Find-StaticControl Edit 'overview-query' | Out-Null
+                return $true
+            } catch {return $false}
+        } "overview query at $callSite"
+        Start-Sleep -Milliseconds 400
     }
     function Focus-Panel {
         # UIA InvokePattern does not bring the overview to the foreground.
