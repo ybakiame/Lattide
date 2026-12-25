@@ -40,8 +40,8 @@ impl Anchor {
     pub fn place(self, panel: Panel, pinned: bool) -> [f32; 4] {
         match panel {
             Panel::Switcher => self.bounds(pinned),
-            Panel::Calendar => self.fit(364., 384., false),
-            Panel::Volume => self.fit(360., 156., false),
+            Panel::Calendar => self.fit(364., 336., false),
+            Panel::Volume => self.fit(360., 96., false),
         }
     }
     fn fit(self, w: f32, h: f32, pinned: bool) -> [f32; 4] {
@@ -80,8 +80,8 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
     assert_eq!(a.bounds(true), [1192., 68., 420., 864.]);
     a.center = 1610.;
     assert_eq!(a.bounds(false)[0], 1192.);
-    assert_eq!(a.place(Panel::Calendar, false), [1248., 68., 364., 384.]);
-    assert_eq!(a.place(Panel::Volume, false), [1252., 68., 360., 156.]);
+    assert_eq!(a.place(Panel::Calendar, false), [1248., 68., 364., 336.]);
+    assert_eq!(a.place(Panel::Volume, false), [1252., 68., 360., 96.]);
     a.right = 340.;
     a.bottom = 370.;
     assert_eq!(a.bounds(false), [28., 68., 304., 294.]);

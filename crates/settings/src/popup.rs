@@ -73,8 +73,7 @@ use ::ui::{
 
 pub fn utility(dock: Dock) -> impl IntoElement {
     load_theme();
-    let win = nsh_core::element::desktop::current_window();
-    let dismiss = win.clone();
+    let dismiss = nsh_core::element::desktop::current_window();
     on_key_with(
         "escape",
         KeyOptions {
@@ -84,50 +83,13 @@ pub fn utility(dock: Dock) -> impl IntoElement {
         move |_| dismiss.close(),
     );
     dock.follow(signal(false), || true, || f32::INFINITY);
-    let (glyph, title, body) = match dock.kind {
-        Panel::Calendar => (
-            Lucide::CalendarDays,
-            "日历",
-            calendar::month().into_element(),
-        ),
-        Panel::Volume => (
-            Lucide::Volume2,
-            "音量",
-            volume::controls(true).into_element(),
-        ),
+    let body = match dock.kind {
+        Panel::Calendar => calendar::month().into_element(),
+        Panel::Volume => volume::controls(true).into_element(),
         Panel::Switcher => unreachable!(),
     };
     view()
         .size_full()
         .bg(move || palette().background)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .px_4()
-                .py_2()
-                .gap_2()
-                .border_b_1()
-                .border_color(move || palette().hairline)
-                .child(
-                    view()
-                        .text_color(move || palette().primary)
-                        .child(icon::symbol(glyph, 18.)),
-                )
-                .child(
-                    text(title)
-                        .flex_1()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(scaled_text(15.))
-                        .text_color(move || palette().text),
-                )
-                .child(icon::action(
-                    palette,
-                    "utility-close",
-                    "关闭",
-                    Lucide::X,
-                    move || win.close(),
-                )),
-        )
         .child(scroll().flex_1().child(body))
 }

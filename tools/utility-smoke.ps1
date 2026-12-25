@@ -26,6 +26,13 @@ function Await-Panel([string]$name) {
     Start-Sleep -Milliseconds 800
     if(!([Shot]::GetWindowLongW($h,-20) -band 8)){throw "not topmost $name"}
 }
+function Assert-Compact([int]$height) {
+    $rect=Get-Rect $h
+    $actual=($rect.y2-$rect.y)*96/[Shot]::GetDpiForWindow($h)
+    if($actual -gt $height+2){throw "Unexpected popup height $actual"}
+    $byId=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'utility-close')
+    if($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$byId)){throw 'Unexpected close action'}
+}
 function Invoke-Action([string]$id) {
     (Find-StaticControl Button $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 200
@@ -79,6 +86,7 @@ try {
     $pinned=$ui
     Hit 12
     Await-Panel '日历'
+    Assert-Compact 336
     $calendar=Get-Rect $h
     if($calendar.x -ge ($bounds.x+50) -or $calendar.y -lt $bounds.y2){throw 'calendar anchor'}
     Assert-Month 0
@@ -99,6 +107,7 @@ try {
     if(!$previous.WaitForExit(3000) -or $pinned.HasExited){throw 'wrong panel replaced'}
     if((Get-Rect $h).x2 -lt ($bounds.x2-50)){throw 'volume anchor'}
     Check-Output
+    Assert-Compact 96
     Save-Window "volume-$Theme"
     Send-Key 27
     if(!$ui.WaitForExit(3000)){throw 'escape'}
