@@ -373,6 +373,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         ["overview-prev", "overview-next"],
     );
     let input = ui_input(palette, "查找窗口")
+        .auto_correct(false)
         .test_id("overview-query")
         .auto_focus(true)
         .placeholder(if compact {

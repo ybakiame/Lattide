@@ -112,6 +112,7 @@ pub fn field(
     change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
     ui_input(palette, label)
+        .auto_correct(false)
         .test_id(id)
         .value(value)
         .width(260.)
@@ -237,6 +238,7 @@ mod tests {
                 view()
                     .child(
                         ui_input(palette, "查找")
+                            .auto_correct(false)
                             .test_id("pager-query")
                             .auto_focus(true)
                             .on_change(|_: &str| {}),

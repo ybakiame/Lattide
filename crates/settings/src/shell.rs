@@ -306,6 +306,7 @@ pub fn launcher() -> impl IntoElement {
     };
     let pages = page_controls(selected, count, || PAGE, ["launcher-prev", "launcher-next"]);
     let input = ui_input(palette, "搜索应用")
+        .auto_correct(false)
         .test_id("launcher-query")
         .auto_focus(true)
         .placeholder("搜索开始菜单")
