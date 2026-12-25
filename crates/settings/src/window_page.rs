@@ -319,6 +319,12 @@ mod tests {
         app.type_text("id:rule-title", "README").unwrap();
         app.type_text("id:rule-class", "Editor").unwrap();
         for selector in [
+            "id:border-inactive",
+            "id:color-picker-swatch-3",
+            "id:color-picker-cancel",
+            "id:border-active",
+            "id:color-picker-swatch-1",
+            "id:color-picker-confirm",
             "id:rule-workspace-enabled",
             "id:rule-width-enabled",
             "id:open-tab",
@@ -342,6 +348,10 @@ mod tests {
             [c.scroll_ms, c.resize_ms, c.focus_ms],
             [Some(c.effects.animation_ms); 3]
         );
+        let style = &c.rules.last().unwrap().style;
+        assert_eq!(style.inactive_border, None);
+        assert_eq!(style.active_border.as_deref(), Some("#60A5FA"));
+        assert_ne!(c.effects.active_border, "#60A5FA");
         let r = c.resolve_window("edit.exe", "README.md", "Editor");
         assert_eq!(
             (r.workspace, r.placement, r.focus_on_open),

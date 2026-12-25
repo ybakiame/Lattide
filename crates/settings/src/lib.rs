@@ -166,7 +166,10 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 .min_w_0()
                 .min_h_0()
                 .child(dynamic(move || match page.get() {
-                    pages::Page::Windows => window_page::page(draft, index).into_element(),
+                    pages::Page::Windows => {
+                        // Initial control values must not subscribe the page switch to edits.
+                        untracked(|| window_page::page(draft, index).into_element())
+                    }
                     pages::Page::Bar => pages::bar(draft).into_element(),
                     pages::Page::Launcher => pages::launcher(draft).into_element(),
                 }))
