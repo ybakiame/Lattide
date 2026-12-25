@@ -243,6 +243,18 @@ pub fn nav_button<P: Palette>(
     selected: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    nav_button_named(palette, label, label, glyph_path, selected, press)
+}
+
+/// Give the navigation item a stable automation id independent of its localized label.
+pub fn nav_button_named<P: Palette>(
+    palette: P,
+    id: &'static str,
+    label: &'static str,
+    glyph_path: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
     let fill = move || {
         let p = palette();
         if selected() {
@@ -252,7 +264,7 @@ pub fn nav_button<P: Palette>(
         }
     };
     nsh_base::button()
-        .test_id(label)
+        .test_id(id)
         .accessibility_label(move || Some(label.into()))
         .selected(selected)
         .w_full()

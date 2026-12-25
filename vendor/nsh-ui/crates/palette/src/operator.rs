@@ -66,6 +66,42 @@ impl ThemeId {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.id() == id)
     }
+    /// Resolve optional host overrides, preserving the preset when none are set.
+    /// An accent alone keeps the original surfaces. A floor seed rebuilds the
+    /// surface hierarchy for this appearance. High contrast always wins.
+    pub fn tinted(
+        self,
+        dark: bool,
+        contrast: bool,
+        accent: Option<u32>,
+        background: Option<u32>,
+    ) -> Colors {
+        let mut base = self.colors(&CustomTheme::default(), dark, contrast);
+        if contrast {
+            return base;
+        }
+        if let Some(background) = background {
+            return CustomTheme {
+                accent: accent.unwrap_or(base.accent),
+                background,
+                text: base.text,
+                support: None,
+            }
+            .colors(dark);
+        }
+        if let Some(color) = accent {
+            let surfaces = [
+                base.background,
+                base.sidebar,
+                base.panel,
+                base.raised,
+                base.inset,
+            ];
+            base.accent = oklch::legible(color, &surfaces, 4.5, dark);
+            base.on_accent = oklch::ink_on(base.accent);
+        }
+        base
+    }
     /// This theme's colors; `custom` holds the seeds [`ThemeId::Custom`] derives from.
     pub fn colors(self, custom: &CustomTheme, dark: bool, contrast: bool) -> Colors {
         if contrast {
@@ -324,5 +360,35 @@ fn from_spec(spec: crate::assemble::PaletteSpec, dark: bool) -> Colors {
         success: fit(status.success, 4.5),
         danger,
         danger_foreground: oklch::ink_on(danger),
+    }
+}
+
+#[test]
+fn preset_overrides_preserve_the_floor_and_accessible_ink() {
+    for id in ThemeId::PRESETS {
+        for dark in [true, false] {
+            let base = id.colors(&Default::default(), dark, false);
+            assert_eq!(id.tinted(dark, false, None, None), base);
+            for seed in [0, 0xffffff, 0xfeba11] {
+                let c = id.tinted(dark, false, Some(seed), None);
+                assert_eq!(c.background, base.background);
+                assert_eq!(
+                    id.tinted(dark, true, Some(seed), Some(seed)),
+                    id.colors(&Default::default(), dark, true)
+                );
+                for p in [c, id.tinted(dark, false, Some(seed), Some(seed))] {
+                    for floor in [
+                        p.background,
+                        p.sidebar,
+                        p.panel,
+                        p.raised,
+                        p.inset,
+                        p.on_accent,
+                    ] {
+                        assert!(oklch::ratio(p.accent, floor) >= 4.5);
+                    }
+                }
+            }
+        }
     }
 }
