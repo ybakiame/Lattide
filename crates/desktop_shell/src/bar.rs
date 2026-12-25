@@ -45,16 +45,12 @@ impl Model {
         let Some(&slot) = self.slots.iter().find(|slot| slot.contains(x)) else {
             return;
         };
-        match slot.part {
-            Part::Launcher => CLICK.set(Some(Command::Launcher)),
-            Part::Workspace(index, _) => CLICK.set(Some(Command::Workspace(index as u8))),
-            Part::Right(Widget::Center | Widget::Clock) => CLICK.set(Some(Command::Center)),
-            Part::Right(Widget::Media) => {
-                if let Some(track) = &self.track {
-                    MediaSlot::new(slot, self.height).click(track, x, self.height);
-                }
-            }
-            _ => {}
+        if let Some(cmd) = slot.part.command() {
+            CLICK.set(Some(cmd));
+        } else if slot.part == Part::Right(Widget::Media)
+            && let Some(track) = &self.track
+        {
+            MediaSlot::new(slot, self.height).click(track, x, self.height);
         }
     }
 }

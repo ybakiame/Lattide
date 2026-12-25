@@ -37,11 +37,32 @@ try {
     Start-Sleep -Milliseconds 400
     Send-Command 306
     Start-Sleep -Milliseconds 400
+    function Wait-Overview {
+        Wait-Condition { $script:ui=Get-Process lattide-settings -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq "$Bin\lattide-settings.exe" -and $_.MainWindowHandle -ne [IntPtr]::Zero} | Select-Object -First 1; $null -ne $script:ui } "overview"
+        $script:h=$ui.MainWindowHandle
+        Start-Sleep -Milliseconds 1100
+        $script:root=[Windows.Automation.AutomationElement]::FromHandle($h)
+        Find-StaticControl Edit 'overview-query' | Out-Null
+    }
+    function Close-Overview {
+        [void]$ui.CloseMainWindow()
+        if(!$ui.WaitForExit(4000)){throw 'overview close'}
+    }
+    function Get-Columns {
+        $layout=& $ctl watch --once |ConvertFrom-Json
+        if($LASTEXITCODE -ne 0 -or $layout.windows.Count -ne 3){throw 'Missing demo windows'}
+        $layout.windows |Select-Object id,workspace,column,row,rows,width,tabbed,selected |ConvertTo-Json -Compress
+    }
+    $original=Get-Columns
     & $ctl overview
-    Wait-Condition { $script:ui=Get-Process lattide-settings -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq "$Bin\lattide-settings.exe" -and $_.MainWindowHandle -ne [IntPtr]::Zero} | Select-Object -First 1; $null -ne $script:ui } "overview"
-    $h=$ui.MainWindowHandle
-    Start-Sleep -Milliseconds 1100
-    $root=[Windows.Automation.AutomationElement]::FromHandle($h)
+    Wait-Overview
+    Close-Overview
+    # The native bar has no UIA children. Deliver the title hit only to this demo.
+    $bounds=Get-Rect $bar
+    $mid=[int](($bounds.x2-$bounds.x)/2)
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
+    Wait-Overview
+    if($original -ne (Get-Columns)){throw 'Opening overview changed layout'}
     Save-Window "overview"
     $code=Find-StaticControl Text "group-first"
     $chat=Find-StaticControl Text "group-third"
@@ -56,6 +77,18 @@ try {
     $row.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     if(!$ui.WaitForExit(4000)){throw "overview did not close"}
     Start-Sleep -Milliseconds 600
+    $beforeReload=Get-Columns
+    $config=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$config.Replace('bar = true','bar = false'))
+    Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -eq [IntPtr]::Zero } "hide bar"
+    Send-Command 79
+    Wait-Overview
+    Find-StaticControl Button "window-second"|Out-Null
+    Close-Overview
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$config)
+    Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero } "recreate bar"
+    if($beforeReload -ne (Get-Columns)){throw 'Recreating bar changed layout'}
+    Write-Output "PASS CLI, title hit, keyboard without bar and column preservation"
     & $ctl quit
     if(!$p.WaitForExit(5000) -or !$watch.WaitForExit(4000)){throw "exit"}
     $states=@(Get-Content -LiteralPath $events|ForEach-Object {$_|ConvertFrom-Json})

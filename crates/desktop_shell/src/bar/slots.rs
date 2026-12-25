@@ -1,4 +1,6 @@
 //! One geometry snapshot drives both rendering and pointer input.
+use lattide_control::Command;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Widget {
     Media,
@@ -34,6 +36,19 @@ pub(super) struct Slot {
     pub left: i32,
     pub right: i32,
     pub part: Part,
+}
+
+impl Part {
+    /// Media buttons use a sub-region of the slot and are handled by the player.
+    pub fn command(self) -> Option<Command> {
+        match self {
+            Self::Launcher => Some(Command::Launcher),
+            Self::Workspace(i, _) => Some(Command::Workspace(i as u8)),
+            Self::Title => Some(Command::Overview),
+            Self::Right(Widget::Center | Widget::Clock) => Some(Command::Center),
+            Self::Right(Widget::Cpu | Widget::Memory | Widget::Media) => None,
+        }
+    }
 }
 
 impl Slot {
@@ -163,6 +178,34 @@ mod tests {
                     assert_eq!(right, widgets);
                 }
             }
+        }
+    }
+    #[test]
+    fn title_hit_region_follows_dynamic_neighbours() {
+        for count in [1, 4, 9] {
+            let names = vec!["Code".to_owned(); count];
+            let slots = Layout {
+                width: 1600,
+                height: 36,
+                names: &names,
+                widgets: &[Clock, Media],
+            }
+            .slots();
+            let title = slots.iter().find(|s| s.part == Part::Title).unwrap();
+            let click = |x| {
+                slots
+                    .iter()
+                    .find(|s| s.contains(x))
+                    .and_then(|s| s.part.command())
+            };
+            assert_eq!(
+                click(title.left - 1),
+                Some(Command::Workspace(count as u8 - 1))
+            );
+            assert_eq!(click(title.left), Some(Command::Overview));
+            assert_eq!(click(title.right - 1), Some(Command::Overview));
+            assert_eq!(click(title.right), Some(Command::Center));
+            assert_eq!(click(1599), None);
         }
     }
     #[test]
