@@ -1,4 +1,5 @@
 //! Desktop shell. Only start-menu entries discovered on disk can be launched.
+pub mod audio;
 #[cfg(windows)]
 pub mod bar;
 #[cfg(all(test, not(windows)))]
