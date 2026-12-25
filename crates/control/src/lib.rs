@@ -125,6 +125,24 @@ pub fn window_label(_: usize) -> String {
     String::new()
 }
 #[cfg(not(windows))]
-pub fn activate(_: usize) -> Result<(), String> {
-    Err("管理器未运行".into())
+pub struct LayoutSubscription;
+#[cfg(not(windows))]
+pub struct Activation;
+#[cfg(not(windows))]
+impl LayoutSubscription {
+    pub fn connect() -> Result<Self, String> {
+        Err("管理器未运行".into())
+    }
+    pub fn poll(&mut self) -> Result<Option<Layout>, String> {
+        Err("管理器未运行".into())
+    }
+    pub fn activate(&self, _: usize) -> Result<Activation, String> {
+        Err("管理器未运行".into())
+    }
+}
+#[cfg(not(windows))]
+impl Activation {
+    pub fn finished(&self, _: &Layout) -> Result<bool, String> {
+        Err("管理器未运行".into())
+    }
 }

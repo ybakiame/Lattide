@@ -1,5 +1,7 @@
 //! Snapshot + invalidation protocol. Only scalar values cross process boundaries.
 use super::*;
+use std::time::{Duration, Instant};
+
 const REV: *const u16 = w!("lattide.layout.rev.1");
 const HEADER: *const u16 = w!("lattide.layout.header.1");
 const LISTENER: *const u16 = w!("Lattide.Listener.1");
@@ -126,15 +128,15 @@ impl Server {
         if msg.hwnd != self.h || msg.message != ACTIVATE {
             return None;
         }
-        let mut pid = 0;
-        unsafe {
-            GetWindowThreadProcessId(msg.wParam as HWND, &mut pid);
-        }
+        let pid = owner(msg.wParam as HWND);
         (pid != 0 && pid == msg.lParam as u32).then_some(msg.wParam)
     }
 }
 pub fn layout() -> Option<Layout> {
-    let h = manager();
+    read_layout(manager()).map(|(_, state)| state)
+}
+
+fn read_layout(h: HWND) -> Option<(usize, Layout)> {
     if h.is_null() {
         return None;
     }
@@ -150,12 +152,15 @@ pub fn layout() -> Option<Layout> {
             .map(|i| Entry::unpack(get(key(2 * i).as_ptr()), get(key(2 * i + 1).as_ptr())))
             .collect::<Option<Vec<_>>>();
         if revision == get(REV) {
-            return Some(Layout {
-                current: (header & 15) - 1,
-                paused: header & 16 != 0,
-                warning: header & 32 != 0,
-                windows: rows?,
-            });
+            return Some((
+                revision,
+                Layout {
+                    current: (header & 15) - 1,
+                    paused: header & 16 != 0,
+                    warning: header & 32 != 0,
+                    windows: rows?,
+                },
+            ));
         }
     }
     None
@@ -167,97 +172,216 @@ pub fn window_label(id: usize) -> String {
     if n > 0 {
         return String::from_utf16_lossy(&buf[..n as usize]);
     }
-    let mut pid = 0;
-    unsafe {
-        GetWindowThreadProcessId(id as HWND, &mut pid);
-    }
-    executable(pid).unwrap_or_else(|| "无标题窗口".into())
+    executable(owner(id as HWND)).unwrap_or_else(|| "无标题窗口".into())
 }
 
-pub fn activate(id: usize) -> Result<(), String> {
-    let h = manager();
+fn owner(h: HWND) -> u32 {
     let mut pid = 0;
-    let mut owner = 0;
-    unsafe {
-        if h.is_null()
-            || GetWindowThreadProcessId(id as HWND, &mut pid) == 0
-            || GetWindowThreadProcessId(h, &mut owner) == 0
-        {
-            return Err("窗口已关闭".into());
-        }
-        AllowSetForegroundWindow(owner);
-        if PostMessageW(h, ACTIVATE, id, pid as isize) == 0 {
-            return Err("无法切换窗口".into());
-        }
-    }
-    Ok(())
+    unsafe { GetWindowThreadProcessId(h, &mut pid) };
+    pid
 }
 
-/// A subscriber gets the latest state on connection and on change, with no
-/// synchronous calls into either the publisher or other subscribers.
-pub fn watch(mut emit: impl FnMut(Layout) -> bool) -> Result<(), String> {
-    let h = manager();
-    if h.is_null() {
-        return Err("管理器未运行".into());
+// The host's message pump delivers invalidations. Coalesce bursts into one
+// bit and never call application code from the window procedure.
+unsafe extern "system" fn invalidate(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == CHANGED {
+        unsafe { SetWindowLongPtrW(h, GWLP_USERDATA, 1) };
+        return 0;
     }
-    unsafe {
-        let instance = GetModuleHandleW(null());
-        let class = WNDCLASSW {
-            lpszClassName: LISTENER,
-            lpfnWndProc: Some(DefWindowProcW),
-            hInstance: instance,
-            ..Default::default()
+    unsafe { DefWindowProcW(h, msg, wp, lp) }
+}
+
+/// One subscription belongs to one publisher and the calling message thread.
+pub struct LayoutSubscription {
+    server: HWND,
+    pid: u32,
+    client: HWND,
+    revision: usize,
+    check: Instant,
+    targets: BTreeMap<usize, u32>,
+}
+
+impl LayoutSubscription {
+    pub fn connect() -> Result<Self, String> {
+        Self::attach(manager())
+    }
+
+    fn attach(server: HWND) -> Result<Self, String> {
+        let pid = owner(server);
+        if pid == 0 {
+            return Err("管理器未运行".into());
+        }
+        let client = unsafe {
+            let instance = GetModuleHandleW(null());
+            let class = WNDCLASSW {
+                lpszClassName: LISTENER,
+                lpfnWndProc: Some(invalidate),
+                hInstance: instance,
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            CreateWindowExW(
+                0,
+                LISTENER,
+                null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                null_mut(),
+                instance,
+                null(),
+            )
         };
-        RegisterClassW(&class);
-        let client = CreateWindowExW(
-            0,
-            LISTENER,
-            null(),
-            0,
-            0,
-            0,
-            0,
-            0,
-            HWND_MESSAGE,
-            null_mut(),
-            instance,
-            null(),
-        );
         if client.is_null() {
             return Err("无法创建监听窗口".into());
         }
-        let result = (|| {
-            if PostMessageW(h, SUBSCRIBE, client as usize, 1) == 0 {
-                return Err("无法订阅".into());
-            }
-            let mut last = None;
-            let mut msg = MSG::default();
-            while manager() == h {
-                MsgWaitForMultipleObjects(0, null(), 0, 1200, QS_ALLINPUT);
-                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    if msg.message == WM_QUIT {
-                        return Ok(());
-                    }
-                    if msg.message != CHANGED {
-                        DispatchMessageW(&msg);
-                    }
-                }
-                let revision = GetPropW(h, REV) as usize;
-                if last != Some(revision)
-                    && let Some(state) = layout()
-                {
-                    if !emit(state) {
-                        break;
-                    }
-                    last = Some(revision);
-                }
-            }
-            Ok(())
-        })();
-        PostMessageW(h, SUBSCRIBE, client as usize, 0);
-        DestroyWindow(client);
-        result
+        let sub = Self {
+            server,
+            pid,
+            client,
+            revision: 0,
+            check: Instant::now(),
+            targets: BTreeMap::new(),
+        };
+        sub.subscribe()?;
+        Ok(sub)
     }
+
+    fn subscribe(&self) -> Result<(), String> {
+        if unsafe { PostMessageW(self.server, SUBSCRIBE, self.client as usize, 1) } == 0 {
+            return Err("无法订阅".into());
+        }
+        Ok(())
+    }
+
+    /// Read at most one coherent snapshot per UI tick. A missed notification
+    /// (e.g. a full message queue) also warrants renewing the subscription.
+    pub fn poll(&mut self) -> Result<Option<Layout>, String> {
+        if owner(self.server) != self.pid {
+            return Err("管理器已断开".into());
+        }
+        let notified = unsafe { GetWindowLongPtrW(self.client, GWLP_USERDATA) != 0 };
+        if !notified && Instant::now() < self.check {
+            return Ok(None);
+        }
+        if notified {
+            unsafe { SetWindowLongPtrW(self.client, GWLP_USERDATA, 0) };
+        }
+        self.check = Instant::now() + Duration::from_secs(1);
+        if self.revision != 0 {
+            let revision = unsafe { GetPropW(self.server, REV) as usize };
+            if revision == self.revision {
+                return Ok(None);
+            }
+            if !notified && revision != 0 {
+                self.subscribe()?;
+            }
+        }
+        let Some((revision, state)) = read_layout(self.server) else {
+            self.check = Instant::now() + Duration::from_millis(80);
+            return Ok(None);
+        };
+        self.revision = revision;
+        self.targets = state
+            .windows
+            .iter()
+            .map(|e| (e.id, owner(e.id as HWND)))
+            .collect();
+        Ok(Some(state))
+    }
+
+    pub fn activate(&self, id: usize) -> Result<Activation, String> {
+        if owner(self.server) != self.pid {
+            return Err("管理器已断开".into());
+        }
+        let pid = owner(id as HWND);
+        if pid == 0 || self.targets.get(&id) != Some(&pid) {
+            return Err("目标窗口已关闭".into());
+        }
+        unsafe {
+            AllowSetForegroundWindow(self.pid);
+            if PostMessageW(self.server, ACTIVATE, id, pid as isize) == 0 {
+                return Err("无法切换窗口".into());
+            }
+        }
+        Ok(Activation {
+            id,
+            pid,
+            deadline: Instant::now() + Duration::from_millis(1800),
+        })
+    }
+}
+
+impl Drop for LayoutSubscription {
+    fn drop(&mut self) {
+        unsafe {
+            if owner(self.server) == self.pid {
+                PostMessageW(self.server, SUBSCRIBE, self.client as usize, 0);
+            }
+            DestroyWindow(self.client);
+        }
+    }
+}
+
+pub struct Activation {
+    id: usize,
+    pid: u32,
+    deadline: Instant,
+}
+impl Activation {
+    /// A successful PostMessage is only a request. Verify actual foreground
+    /// ownership as well as the manager's selection, including restored tabs.
+    pub fn finished(&self, state: &Layout) -> Result<bool, String> {
+        let target = self.id as HWND;
+        let entry = state.windows.iter().find(|e| e.id == self.id);
+        if owner(target) != self.pid {
+            return Err("目标窗口已关闭".into());
+        }
+        if entry.is_some_and(|e| e.active && !e.minimized && e.workspace == state.current)
+            && unsafe { GetForegroundWindow() == target && IsIconic(target) == 0 }
+        {
+            return Ok(true);
+        }
+        if Instant::now() >= self.deadline {
+            return Err(if entry.is_some() {
+                "未能切换到目标窗口，请重试"
+            } else {
+                "目标窗口已离开布局"
+            }
+            .into());
+        }
+        Ok(false)
+    }
+}
+
+pub fn watch(mut emit: impl FnMut(Layout) -> bool) -> Result<(), String> {
+    let mut sub = LayoutSubscription::connect()?;
+    while owner(sub.server) == sub.pid {
+        match sub.poll() {
+            Ok(Some(state)) => {
+                if !emit(state) {
+                    break;
+                }
+            }
+            Ok(None) => (),
+            Err(_) if owner(sub.server) != sub.pid => break,
+            Err(err) => return Err(err),
+        }
+        unsafe {
+            MsgWaitForMultipleObjects(0, null(), 0, 1000, QS_ALLINPUT);
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    return Ok(());
+                }
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -290,4 +414,72 @@ fn active_float_has_no_selected_tab_or_column_size() {
         ..Entry::default()
     };
     assert_eq!(Entry::unpack(entry.id, entry.pack()), Some(entry));
+}
+
+#[test]
+fn subscription_coalesces_recovers_and_rejects_stale_targets() {
+    // A private message-only publisher avoids desktop windows and hotkeys.
+    let h = unsafe {
+        CreateWindowExW(
+            0,
+            w!("STATIC"),
+            null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        )
+    };
+    assert!(!h.is_null());
+    let mut server = Server {
+        h,
+        slots: Default::default(),
+        actions: Default::default(),
+        layout: Default::default(),
+    };
+    let mut sub = LayoutSubscription::attach(h).unwrap();
+    let mut msg = MSG::default();
+    assert_ne!(
+        unsafe { PeekMessageW(&mut msg, h, SUBSCRIBE, SUBSCRIBE, PM_REMOVE) },
+        0
+    );
+    assert!(server.subscribe(&msg));
+    let publish = |server: &mut Server, current| {
+        server.publish_layout(Layout {
+            current,
+            ..Layout::default()
+        })
+    };
+    publish(&mut server, 0);
+    assert_eq!(sub.poll().unwrap().unwrap().current, 0);
+    publish(&mut server, 1);
+    publish(&mut server, 2);
+    unsafe {
+        while PeekMessageW(&mut msg, sub.client, CHANGED, CHANGED, PM_REMOVE) != 0 {
+            DispatchMessageW(&msg);
+        }
+    }
+    assert_eq!(sub.poll().unwrap().unwrap().current, 2);
+    assert!(sub.poll().unwrap().is_none());
+    server.layout.listeners.clear();
+    publish(&mut server, 3);
+    sub.check = Instant::now();
+    assert_eq!(sub.poll().unwrap().unwrap().current, 3);
+    assert!(sub.activate(h as usize).is_err());
+    let mut request = Activation {
+        id: h as usize,
+        pid: owner(h),
+        deadline: Instant::now() + Duration::from_secs(1),
+    };
+    assert_eq!(request.finished(&Layout::default()), Ok(false));
+    request.deadline = Instant::now();
+    assert!(request.finished(&Layout::default()).is_err());
+    drop(server);
+    assert!(sub.poll().is_err());
+    assert!(sub.activate(h as usize).is_err());
 }

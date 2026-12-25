@@ -1,9 +1,9 @@
 //! Search across Lattide workspaces on the current Windows desktop.
 use crate::ui::*;
 use ::ui::{input::input as ui_input, scaled_text, search};
-use lattide_control::{Entry, layout, window_label};
+use lattide_control::{Activation, Entry, Layout, LayoutSubscription, window_label};
 use nsh_core::prelude::*;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq)]
 struct Item {
@@ -49,7 +49,7 @@ impl Item {
         let r = &self.entry;
         let mut parts = Vec::new();
         if r.active {
-            parts.push("已聚焦".into());
+            parts.push("布局焦点".into());
         }
         if r.expanded {
             parts.push("铺满".into());
@@ -144,7 +144,8 @@ fn window_list(
 pub fn panel() -> impl IntoElement {
     load_theme();
     let win = nsh_core::element::desktop::current_window();
-    on_key("escape", move |_| win.close());
+    let dismiss = win.clone();
+    on_key("escape", move |_| dismiss.close());
     let config = lattide_config::open(&lattide_config::path())
         .ok()
         .and_then(|s| lattide_config::Config::parse(&s).ok());
@@ -154,12 +155,63 @@ pub fn panel() -> impl IntoElement {
     let items = signal(Vec::<Item>::new());
     let selected = signal(0usize);
     let slots = signal(9usize);
+    let connected = signal(false);
+    let feed = stored(None::<LayoutSubscription>);
+    let snapshot = stored(Layout::default());
+    let pending = stored(None::<Activation>);
+    let retry = stored(Instant::now());
+    let next_title = stored(Instant::now());
     let refresh = move || {
-        let Some(s) = layout() else {
-            error.set("正在等待 Lattide 管理器".into());
-            items.set(Vec::new());
+        if Instant::now() < retry.get() {
             return;
+        }
+        let result = feed.with(|sub| {
+            if sub.is_none() {
+                *sub = Some(LayoutSubscription::connect()?);
+            }
+            sub.as_mut().unwrap().poll()
+        });
+        let changed = match result {
+            Err(_) => {
+                feed.replace(None);
+                retry.replace(Instant::now() + Duration::from_millis(500));
+                if connected.get_untracked() {
+                    connected.set(false);
+                    pending.replace(None);
+                    error.set(String::new());
+                    snapshot.replace(Layout::default());
+                    items.set(Vec::new());
+                }
+                return;
+            }
+            Ok(Some(state)) => {
+                snapshot.replace(state);
+                connected.set(true);
+                true
+            }
+            Ok(None) => false,
         };
+        if let Some(result) = pending.with(|p| p.as_ref().map(|a| snapshot.with(|s| a.finished(s))))
+        {
+            match result {
+                Ok(true) => {
+                    pending.replace(None);
+                    win.close();
+                    return;
+                }
+                Err(message) => {
+                    pending.replace(None);
+                    error.set(message);
+                }
+                Ok(false) => {}
+            }
+        }
+        // Title changes are local to the window and have no layout revision.
+        if !changed && (!connected.get_untracked() || Instant::now() < next_title.get()) {
+            return;
+        }
+        next_title.replace(Instant::now() + Duration::from_millis(900));
+        let s = snapshot.get();
         let mut totals = [0usize; 9];
         let next: Vec<_> = s
             .windows
@@ -195,12 +247,9 @@ pub fn panel() -> impl IntoElement {
         if items.with(|v| v != &next) {
             items.set(next);
         }
-        if error.with(|e| e.starts_with("正在等待")) {
-            error.set(String::new());
-        }
     };
     refresh();
-    set_interval(Duration::from_millis(700), refresh);
+    set_interval(Duration::from_millis(50), refresh);
     let hits = signal(Vec::<Item>::new());
     effect(move || {
         let q = query.get().trim().to_lowercase();
@@ -223,10 +272,17 @@ pub fn panel() -> impl IntoElement {
     });
     let count = move || hits.with(Vec::len);
     let open = move |i: usize| {
+        if pending.with(|p| p.is_some()) {
+            return;
+        }
         if let Some(id) = hits.with(|v| v.get(i).map(|r| r.entry.id)) {
-            match lattide_control::activate(id) {
-                Ok(()) => nsh_core::element::desktop::current_window().close(),
-                Err(message) => error.set(message),
+            match feed.with(|s| s.as_ref().map(|sub| sub.activate(id))) {
+                Some(Ok(request)) => {
+                    pending.replace(Some(request));
+                    error.set("正在切换窗口…".into());
+                }
+                Some(Err(message)) => error.set(message),
+                None => {}
             }
         }
     };
@@ -281,11 +337,18 @@ pub fn panel() -> impl IntoElement {
     let results = view().child(window_list(hits, selected, open)).child(when(
         move || count() == 0,
         move || {
-            text("没有匹配的窗口")
-                .px_4()
-                .py_6()
-                .text_size(scaled_text(15.))
-                .text_color(move || palette().muted)
+            text(move || {
+                if connected.get() {
+                    "没有匹配的窗口"
+                } else {
+                    "正在等待 Lattide 管理器"
+                }
+            })
+            .test_id("overview-empty")
+            .px_4()
+            .py_6()
+            .text_size(scaled_text(15.))
+            .text_color(move || palette().muted)
         },
     ));
     view()
@@ -300,7 +363,9 @@ pub fn panel() -> impl IntoElement {
         .child(search::footer(
             palette,
             move || {
-                if error.get().is_empty() {
+                if !connected.get() {
+                    "连接后会自动刷新".into()
+                } else if error.get().is_empty() {
                     format!("{} 个窗口  ·  ↑ ↓ 选择  ·  Enter 切换", count())
                 } else {
                     error.get()
@@ -413,7 +478,7 @@ mod tests {
         app.wait_for_within("id:group-third", wait).unwrap();
         app.wait_for_within("已选中   ·   标签 1/2", wait).unwrap();
         app.press("id:window-second").unwrap();
-        app.wait_for_within("已聚焦   ·   已选中   ·   标签 2/2", wait)
+        app.wait_for_within("布局焦点   ·   已选中   ·   标签 2/2", wait)
             .unwrap();
     }
 }
