@@ -62,7 +62,6 @@ fn body(
         on_key("up", move |_| update(value() + 2.));
         on_key("down", move |_| update(value() - 2.));
     }
-    let lines = wheel_lines();
     let wheel = stored(VolumeWheel::default());
     let slider = ::ui::slider(
         (0., 100., 1.),
@@ -82,7 +81,7 @@ fn body(
             if event.modifiers.ctrl || event.modifiers.shift || !ready() {
                 return;
             }
-            let delta = wheel.with(|w| w.push(units(event.delta, lines)));
+            let delta = wheel.with(|w| w.push(units(event.delta, wheel_lines())));
             if delta != 0 {
                 adjust(delta)
             }
