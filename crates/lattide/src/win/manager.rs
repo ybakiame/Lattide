@@ -835,10 +835,25 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         return Err("workspace counts".into());
     }
     m.bar.as_ref().unwrap().probe_click();
-    if bar::click() != Some(Request::Workspace(0)) {
-        return Err("bar hit test".into());
+    let hit = bar::click().ok_or("bar hit test")?;
+    if hit != Request::Workspace(0) || bar::click().is_some() || m.dispatch(hit) != Outcome::Applied
+    {
+        return Err("bar action count".into());
     }
+    let via_bar = m.layout_snapshot();
+    m.key(b'2' as usize);
     m.key(b'1' as usize);
+    if via_bar != m.layout_snapshot() {
+        return Err("hotkey vs bar".into());
+    }
+    m.key(b'2' as usize);
+    if m.execute(Operation::Command(Request::Workspace(0))) != Outcome::Applied
+        || m.execute(Operation::Command(Request::Workspace(0))) != Outcome::Unchanged
+        || via_bar != m.layout_snapshot()
+    {
+        return Err("IPC vs bar".into());
+    }
+    println!("PASS bar, keyboard and command agree on workspace and columns");
     probe::until("return", || {
         !parked(ids[0]) && !parked(ids[1]) && parked(ids[2])
     })?;

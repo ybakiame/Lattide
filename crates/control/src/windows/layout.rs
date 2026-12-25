@@ -476,17 +476,32 @@ fn subscription_coalesces_recovers_and_rejects_stale_targets() {
     };
     publish(&mut server, 0);
     assert_eq!(sub.poll().unwrap().unwrap().current, 0);
-    publish(&mut server, 1);
+    // Stall this real message-only consumer past the default Windows queue
+    // limit. If posting fails the publisher drops it; the reader resyncs.
+    for i in 0..16384 {
+        publish(&mut server, (i + 1) % 9);
+    }
     publish(&mut server, 2);
     // No external message pump. Even with the fallback far away, consume
     // notifications queued to this client.
     sub.check = Instant::now() + Duration::from_secs(60);
     assert_eq!(sub.poll().unwrap().unwrap().current, 2);
     assert!(sub.poll().unwrap().is_none());
+    // Also exercise the missed-notification path on hosts with larger queues.
     server.layout.listeners.clear();
     publish(&mut server, 3);
     sub.check = Instant::now();
     assert_eq!(sub.poll().unwrap().unwrap().current, 3);
+    assert_ne!(
+        unsafe { PeekMessageW(&mut msg, h, SUBSCRIBE, SUBSCRIBE, PM_REMOVE) },
+        0
+    );
+    assert!(server.subscribe(&msg));
+    assert_eq!(server.layout.listeners, vec![sub.client]);
+    publish(&mut server, 4);
+    sub.check = Instant::now() + Duration::from_secs(60);
+    assert_eq!(sub.poll().unwrap().unwrap().current, 4);
+    assert!(sub.poll().unwrap().is_none());
     assert!(sub.activate(h as usize, 1).is_err());
     let instance = ((std::process::id() as usize) << 32) | 10;
     let mut state = Layout {
