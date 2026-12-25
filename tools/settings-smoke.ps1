@@ -40,6 +40,18 @@ function Invoke-ControlId([string]$id){
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 250
 }
+function Set-SettingSlider([string]$id,[int]$target) {
+    # The native thumb advances a single step per UIA request.
+    for($i=0;$i -lt 12;$i++){
+        $group=Find-StaticControl Group $id
+        $slider=$group.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Slider)))
+        $range=$slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+        if($range.Current.Value -eq $target){break}
+        $range.SetValue($target)
+        Start-Sleep -Milliseconds 150
+    }
+    if($i -eq 12){throw "Failed to adjust $id"}
+}
 $oldConfig=$env:LATTIDE_CONFIG
 $oldTheme=$env:LATTIDE_APPEARANCE
 try{
@@ -114,6 +126,22 @@ try{
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'theme wrote before save'}
         Write-Output "PASS $theme preview, cancel, restore and undo"
         Press-Button '状态栏'
+        Invoke-ControlId 'bar-panels'
+        Invoke-ControlId 'panel-compact'
+        if((Find-StaticControl Text 'panel-sizes').Current.Name -notmatch '328 px'){throw 'compact volume width'}
+        Invoke-ControlId 'volume-mute'
+        Find-StaticControl Button 'volume-unmute' | Out-Null
+        Invoke-ControlId 'volume-unmute'
+        Invoke-ControlId 'panel-reset'
+        if((Find-StaticControl Text 'panel-sizes').Current.Name -notmatch '360 px'){throw 'default volume width'}
+        Invoke-ControlId 'panel-wide'
+        Set-SettingSlider 'panel-gap' 12
+        (Find-StaticControl Button 'panel-line').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Start-Sleep -Milliseconds 350
+        Save-Window "panels-$theme"
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'panel preview wrote before save'}
+        Write-Output "PASS $theme panel widths, preview, reset and local mute"
+        Invoke-ControlId 'bar-layout'
         Invoke-ControlId 'title-sidebar'
         Press-Button '悬浮圆角'
         Find-Control Slider '外边距' |Out-Null
@@ -128,18 +156,8 @@ try{
         Invoke-ControlId 'bar-clock'
         Invoke-ControlId 'widget-middle'
         Invoke-ControlId 'widget-earlier'
-        foreach($id in 'widget-gap','widget-radius'){
-            # The native thumb advances a single step per UIA request.
-            for($i=0;$i -lt 12;$i++){
-                $group=Find-StaticControl Group $id
-                $slider=$group.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Slider)))
-                $range=$slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
-                if($range.Current.Value -eq 8){break}
-                $range.SetValue(8)
-                Start-Sleep -Milliseconds 150
-            }
-            if($i -eq 12){throw "Failed to adjust $id"}
-        }
+        Set-SettingSlider 'widget-gap' 8
+        Set-SettingSlider 'widget-radius' 8
         Invoke-ControlId 'widget-background'
         Invoke-ControlId 'color-picker-swatch-7'
         Start-Sleep -Milliseconds 600
@@ -163,6 +181,7 @@ try{
         if($shell -notmatch 'title_action = "sidebar"'){throw 'Missing title click behavior'}
         if($shell -notmatch '(?m)^widgets = \[[^\]]*"volume"'){throw 'Missing right-side volume widget'}
         if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#414855"'){throw 'Widget edits missing'}
+        if($shell -notmatch '(?s)\[panels\].*width = "wide"' -or $shell -notmatch 'accent_line = true' -or $shell -notmatch 'gap = 12'){throw 'Missing panel settings'}
         if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
 

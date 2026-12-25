@@ -146,6 +146,40 @@ fn body(
         )
 }
 
+/// Interactive preview with local state only. Never opens an audio endpoint.
+pub(crate) fn sample(keys: bool) -> impl IntoElement {
+    let state = signal(Output::Ready {
+        level: 50,
+        muted: false,
+        failed: false,
+    });
+    body(
+        keys,
+        state,
+        move |v| {
+            state.update(|s| {
+                if let Output::Ready { level, .. } = s {
+                    *level = v
+                }
+            })
+        },
+        move |delta| {
+            state.update(|s| {
+                if let Output::Ready { level, .. } = s {
+                    *level = (i16::from(*level) + delta).clamp(0, 100) as u8;
+                }
+            })
+        },
+        move |v| {
+            state.update(|s| {
+                if let Output::Ready { muted, .. } = s {
+                    *muted = v
+                }
+            })
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,36 +205,7 @@ mod tests {
         nsh_core::element::desktop::window()
             .id("main")
             .content(|| {
-                let state = signal(Output::Ready {
-                    level: 50,
-                    muted: false,
-                    failed: false,
-                });
-                let controls = body(
-                    true,
-                    state,
-                    move |v| {
-                        state.update(|s| {
-                            if let Output::Ready { level, .. } = s {
-                                *level = v
-                            }
-                        })
-                    },
-                    move |delta| {
-                        state.update(|s| {
-                            if let Output::Ready { level, .. } = s {
-                                *level = (i16::from(*level) + delta).clamp(0, 100) as u8;
-                            }
-                        })
-                    },
-                    move |v| {
-                        state.update(|s| {
-                            if let Output::Ready { muted, .. } = s {
-                                *muted = v
-                            }
-                        })
-                    },
-                );
+                let controls = sample(true);
                 scroll().flex_1().child(controls).child(view().h(px(500.)))
             })
             .into_element()
