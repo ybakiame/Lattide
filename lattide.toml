@@ -2,6 +2,7 @@
 theme = "minamo" # minamo / yunagi
 gap = 10
 column_width = 50
+lock_tiled_size = true
 width_presets = [33, 50, 67, 100]
 center = "never" # never / on-overflow / always
 center_single = false

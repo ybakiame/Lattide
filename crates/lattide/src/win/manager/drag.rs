@@ -136,7 +136,17 @@ impl Manager {
 
     fn finish_move(&mut self, drag: Drag, end: Rect, p: Pointer) {
         let Drag { id, start, .. } = drag;
-        self.clients.get_mut(&id).unwrap().finish_drag(end);
+        let client = self.clients.get_mut(&id).unwrap();
+        if self.config.lock_tiled_size
+            && !self.life.away.contains_key(&id)
+            && start[2..] != end[2..]
+        {
+            // Keep the model and animation anchored at the original tile. The
+            // forced refresh on release corrects the HWND, including tab insets.
+            client.finish_drag(start);
+            return;
+        }
+        client.finish_drag(end);
         if let Some(a) = self.life.away.get_mut(&id) {
             if start != end {
                 a.finish_drag(end);

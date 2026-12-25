@@ -204,6 +204,22 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
             .help("按列宽自动分页。默认列宽 50% 时，每页显示两列。")
             .divided(true),
         )
+        .child(
+            setting_row(
+                palette,
+                "锁定平铺尺寸",
+                switch(
+                    palette,
+                    || "锁定平铺尺寸".into(),
+                    move || draft.with(|c| c.lock_tiled_size),
+                    || false,
+                    move |on| draft.update(|c| c.lock_tiled_size = on),
+                )
+                .test_id("lock-tiled-size"),
+            )
+            .help("拖动边框后松手恢复布局。浮动窗口仍可自由缩放。")
+            .divided(true),
+        )
         .child(layout::centering(draft))
         .child(number!("默认列宽", 20., 100., 1., "%", column_width))
         .child(number!("窗口间距", 0., 64., 1., " px", gap));

@@ -69,6 +69,8 @@ pub struct Config {
     #[serde(default)]
     pub page_columns: bool,
     #[serde(default = "enabled")]
+    pub lock_tiled_size: bool,
+    #[serde(default = "enabled")]
     pub key_echo: bool,
     #[serde(default = "enabled")]
     pub bar_media: bool,
@@ -283,6 +285,7 @@ impl Config {
                 self.dynamic_workspaces,
                 old.dynamic_workspaces,
             ),
+            ("lock_tiled_size", self.lock_tiled_size, old.lock_tiled_size),
             ("page_columns", self.page_columns, old.page_columns),
             ("key_echo", self.key_echo, old.key_echo),
             ("bar_media", self.bar_media, old.bar_media),

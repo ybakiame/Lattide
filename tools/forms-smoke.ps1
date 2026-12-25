@@ -31,7 +31,8 @@ function Wait-Forms([scriptblock]$test,[string]$name){
  }until((& $test))
 }
 if([Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero){throw "Exit the running Lattide instance first."}
-function Simulate-Drag($form,[int]$dx,[int]$dw){
+function Simulate-Drag($form,[int]$dx,[int]$dw,[bool]$locked=$false){
+ $before=$form.Bounds
  $h=$form.Handle
  [Demo]::NotifyWinEvent(10,$h,0,0)
  $timerDrag=[Diagnostics.Stopwatch]::StartNew()
@@ -42,6 +43,7 @@ function Simulate-Drag($form,[int]$dx,[int]$dw){
  if($form.Bounds -ne $requested){throw "snapped during drag $requested -> $($form.Bounds)"}
  [Demo]::NotifyWinEvent(11,$h,0,0)
  Wait-Forms { $timerDrag.ElapsedMilliseconds -gt 1300 } "release"
+ if($locked){$requested=$before}
  if($form.Bounds -ne $requested){throw "unexpected geometry after drag $requested -> $($form.Bounds)"}
 }
 $previous=$env:LATTIDE_CONFIG
@@ -80,12 +82,21 @@ try{
  Wait-Forms { $a.Right -eq $screen.Right-$gap } "align right"
  Send-Command 328
  Wait-Forms { $a.Left -eq $gap } "align left"
+ Simulate-Drag $a 0 -90 $true
+ Simulate-Drag $a 90 -90 $true
+ $unlocked=$floating.Replace('bar = true',"bar = true`nlock_tiled_size = false")
+ Set-Content -LiteralPath $env:LATTIDE_CONFIG -Value $unlocked -Encoding ASCII
+ Start-Sleep -Milliseconds 500
  Simulate-Drag $a 0 -90
+ Set-Content -LiteralPath $env:LATTIDE_CONFIG -Value $floating -Encoding ASCII
+ Start-Sleep -Milliseconds 500
+ Write-Output "PASS locked edges restore and unlocked column resize"
  $sized=$a.Bounds
  $barBounds=Get-Rect $bar
  $expanded=New-Object Drawing.Rectangle(($screen.Left+$gap),($barBounds.y2+$gap),($screen.Width-2*$gap),($screen.Bottom-$barBounds.y2-2*$gap))
  Send-Command 77
  Wait-Forms { $a.Bounds -eq $expanded } "expand"
+ Simulate-Drag $a 0 -80 $true
  Send-Command 77
  Wait-Forms { $a.Bounds -eq $sized } "unexpand"
  Write-Output "PASS gap=$gap right/left, tiled resize hold and maximize toggle"
