@@ -10,10 +10,12 @@ publish = false
 unsafe_code = "forbid"
 
 [features]
+lucide = ["dep:nsh-icon-lucide"]
 default = []
 rich-editor = ["nsh-base/rich-editor"]
 
 [dependencies]
+nsh-icon-lucide = { version = "=0.2.4", optional = true }
 nsh-core.workspace = true
 nsh-ui-color = { path = "../color" }
 nsh-ui-theme = { path = "../theme" }

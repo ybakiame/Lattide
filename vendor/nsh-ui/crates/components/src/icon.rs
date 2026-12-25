@@ -3,6 +3,46 @@ use nsh_core::{element::ImageSrc, prelude::*};
 
 pub mod icons;
 
+#[cfg(feature = "lucide")]
+pub use nsh_icon_lucide::{Icon, Lucide};
+
+/// Typed Lucide outlines, inheriting the parent text color. Only referenced
+/// constants are linked. Label the surrounding action for screen readers.
+#[cfg(feature = "lucide")]
+pub fn symbol(glyph: Icon, size: f32) -> AnyElement {
+    nsh_icon_lucide::icon(glyph).size(px(size)).into_element()
+}
+
+/// Compact toolbar action with a localized label and stable automation id.
+#[cfg(feature = "lucide")]
+pub fn action(
+    palette: impl crate::Palette,
+    id: &'static str,
+    label: &'static str,
+    glyph: Icon,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    crate::button::surface_button(palette)
+        .height(32.)
+        .padding(7., 0.)
+        .gap(5.)
+        .test_id(id)
+        .spoken(move || label.into())
+        .fill(move || palette().background.opacity(0.))
+        .border_width(|| 0.)
+        .child(
+            view()
+                .text_color(move || palette().muted)
+                .child(symbol(glyph, 16.)),
+        )
+        .child(
+            text(label)
+                .text_size(crate::scaled_text(13.))
+                .text_color(move || palette().text),
+        )
+        .on_press(press)
+}
+
 /// Wrap trusted SVG children or a bare path in the shared outline style.
 pub fn lucide_svg(body: &str) -> String {
     let mut svg = String::from(
