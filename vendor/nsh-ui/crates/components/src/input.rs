@@ -15,6 +15,7 @@ pub struct Input<P> {
     value: Option<ValueFn>,
     invalid: StateFn,
     auto_focus: bool,
+    auto_correct: bool,
     monospace: bool,
     large: bool,
     width: Option<f32>,
@@ -31,6 +32,7 @@ pub fn input<P: Palette>(palette: P, label: impl Into<SharedString>) -> Input<P>
         value: None,
         invalid: Rc::new(|| false),
         auto_focus: false,
+        auto_correct: true,
         monospace: false,
         large: false,
         width: None,
@@ -58,6 +60,11 @@ impl<P> Input<P> {
     }
     pub fn auto_focus(mut self, enabled: bool) -> Self {
         self.auto_focus = enabled;
+        self
+    }
+    /// Disable spelling corrections for literal values such as process names.
+    pub fn auto_correct(mut self, enabled: bool) -> Self {
+        self.auto_correct = enabled;
         self
     }
     pub fn monospace(mut self) -> Self {
@@ -89,6 +96,7 @@ impl<P: Palette> IntoElement for Input<P> {
         let invalid = self.invalid;
         let mut el = nsh_base::input()
             .label(move || label.clone())
+            .auto_correct(self.auto_correct)
             .bg(move || p().inset)
             .border_1()
             .border_color(move || {

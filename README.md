@@ -125,7 +125,7 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 
 ## 从源码构建
 
-设置程序使用 `nsh 0.9.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin`。
+设置程序使用 `nsh 0.11.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin`。
 
 测试前先正常退出正在运行的管理器，逐项运行桌面检查。
 

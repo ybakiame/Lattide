@@ -30,7 +30,7 @@ pub fn key_parts(keystroke: &str) -> Vec<String> {
     if apple {
         vec![label]
     } else {
-        // NSH 0.9 labels the "plus" key as "=", leaving "+" as the separator.
+        // NSH labels the "plus" key as "=", leaving "+" as the separator.
         label.split('+').map(String::from).collect()
     }
 }

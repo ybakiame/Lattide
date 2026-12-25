@@ -9,4 +9,4 @@ rust-version = "1.85"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-nsh-core = { version = "=0.9.0", default-features = false }
+nsh-core = { version = "=0.11.0", default-features = false }

@@ -8,16 +8,16 @@ license.workspace = true
 lattide-desktop-shell.workspace = true
 lattide-control.workspace = true
 lattide-config.workspace = true
-nsh-core = "=0.9.0"
+nsh-core = "=0.11.0"
 serde_json = "1"
 chrono = {version="0.4", default-features=false, features=["clock"]}
 ui = { package = "nsh-ui-components", features = ["lucide"], path = "../../vendor/nsh-ui/crates/components" }
 nsh-ui-palette = { path = "../../vendor/nsh-ui/crates/palette" }
 
 [target.'cfg(windows)'.dependencies]
-nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["svg"] }
+nsh-platform-windows = { version = "=0.11.0", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
-nsh-testing = { version = "=0.9.0", default-features = false }
-nsh-engine = { version = "=0.9.0", default-features = false }
+nsh-testing = { version = "=0.11.0", default-features = false }
+nsh-engine = { version = "=0.11.0", default-features = false }
 tempfile = "3"
