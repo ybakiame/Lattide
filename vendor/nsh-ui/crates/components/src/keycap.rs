@@ -55,8 +55,8 @@ pub fn keycap_parts(
         .gap_1()
         .children(parts.into_iter().map(move |part| {
             view()
-                .min_w(px(22.))
-                .px_1p5()
+                .min_w(px(26.))
+                .px_2()
                 .py_0p5()
                 .items_center()
                 .rounded(radius)
@@ -66,7 +66,8 @@ pub fn keycap_parts(
                 .child(
                     text(part)
                         .font_family("monospace")
-                        .text_size(px(12.))
+                        .text_size(crate::scaled_text(13.))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(move || colors().text),
                 )
         }))
