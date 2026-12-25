@@ -1,7 +1,7 @@
-//! Search across NHWM workspaces on the current Windows desktop.
+//! Search across Lattide workspaces on the current Windows desktop.
 use crate::ui::*;
 use ::ui::{motion, scaled_text};
-use nhwm_control::{Entry, layout, window_label};
+use lattide_control::{Entry, layout, window_label};
 use nsh_core::prelude::*;
 use std::time::Duration;
 
@@ -185,12 +185,13 @@ fn window_list(
 }
 
 pub fn panel() -> impl IntoElement {
+    load_theme();
     let p = palette();
     let win = nsh_core::element::desktop::current_window();
     on_key("escape", move |_| win.close());
-    let config = nhwm_config::open(&nhwm_config::path())
+    let config = lattide_config::open(&lattide_config::path())
         .ok()
-        .and_then(|s| nhwm_config::Config::parse(&s).ok());
+        .and_then(|s| lattide_config::Config::parse(&s).ok());
     let filter = signal(None::<usize>);
     let query = signal(String::new());
     let error = signal(String::new());
@@ -199,7 +200,7 @@ pub fn panel() -> impl IntoElement {
     let slots = signal(9usize);
     let refresh = move || {
         let Some(s) = layout() else {
-            error.set("正在等待 NHWM 管理器".into());
+            error.set("正在等待 Lattide 管理器".into());
             items.set(Vec::new());
             return;
         };
@@ -270,7 +271,7 @@ pub fn panel() -> impl IntoElement {
     };
     let open = move |i: usize| {
         if let Some(id) = hits.with(|v| v.get(i).map(|r| r.entry.id)) {
-            match nhwm_control::activate(id) {
+            match lattide_control::activate(id) {
                 Ok(()) => nsh_core::element::desktop::current_window().close(),
                 Err(message) => error.set(message),
             }

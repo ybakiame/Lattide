@@ -164,7 +164,7 @@ pub fn catalog() -> Vec<Binding> {
         (b'P', "settings", "桌面设置"),
         (13, "launcher", "应用启动器"),
         (b'C', "center", "控制中心"),
-        (b'Q', "quit", "退出 NHWM"),
+        (b'Q', "quit", "退出 Lattide"),
     ] {
         push(key, false, name.into(), title.into());
     }

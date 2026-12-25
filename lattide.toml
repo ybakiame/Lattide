@@ -1,4 +1,5 @@
-# NHWM · 原生窗口管理
+# Lattide · 原生窗口管理
+theme = "minamo" # minamo / yunagi
 gap = 10
 column_width = 50
 width_presets = [33, 50, 67, 100]
@@ -36,8 +37,9 @@ inactive = 86
 dim = 14
 corner_radius = 8
 backdrop = "acrylic"
-active_border = "#76DACC"
-inactive_border = "#414855"
+# 省略时跟随当前主题的默认描边色（Minamo: #76DACC / #414855，Yunagi: #B7B9DF / #3E4052）
+# active_border = "#76DACC"
+# inactive_border = "#414855"
 animation_ms = 175
 
 # active_backdrop 和 inactive_backdrop 分别覆盖聚焦和失焦材质。

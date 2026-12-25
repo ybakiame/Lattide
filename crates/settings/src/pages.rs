@@ -1,6 +1,6 @@
 use crate::ui::*;
 use ::ui::scaled_text;
-use nhwm_config::Config;
+use lattide_config::Config;
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -33,7 +33,6 @@ pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoEle
 }
 
 pub fn bar(draft: Signal<Config>) -> impl IntoElement {
-    let p = palette();
     let enabled = move || draft.with(|c| c.bar);
     let floating = move || draft.with(|c| c.bar_floating);
     let mode = move |label, f| {
@@ -51,11 +50,20 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
         move |v| draft.update(|c| c.bar = v),
     )
     .test_id("bar");
-    use nhwm_desktop_shell::bar_palette::*;
+    use lattide_config::Theme;
+    let colors = move || draft.with(|c| lattide_desktop_shell::bar_palette(c.theme));
+    let preset = move |id, label, theme| {
+        crate::window_page::layout::choice(
+            id,
+            label,
+            move || draft.with(|c| c.theme == theme),
+            move || draft.update(|c| c.set_theme(theme)),
+        )
+    };
     let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
     let preview = view()
         .rounded_lg()
-        .bg(p.primary.opacity(0.22))
+        .bg(move || palette().primary.opacity(0.22))
         .overflow_hidden()
         .h(px(126.))
         .child(when(enabled, move || {
@@ -70,7 +78,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                 .mt(inset)
                 .mx(inset)
                 .h(px(36.))
-                .bg(color(BASE))
+                .bg(move || color(colors().base))
                 .rounded(move || {
                     px(if floating() {
                         draft.with(|c| c.bar_radius as f32)
@@ -83,8 +91,8 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                 .px_4()
                 .gap_3()
                 .child(
-                    text("NH")
-                        .text_color(color(ACCENT))
+                    text("LT")
+                        .text_color(move || color(colors().accent))
                         .text_size(scaled_text(14.))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
@@ -94,16 +102,16 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                         .rounded_md()
                         .items_center()
                         .justify_center()
-                        .bg(color(ACCENT))
+                        .bg(move || color(colors().accent))
                         .child(
                             text("1")
-                                .text_color(color(BASE))
+                                .text_color(move || color(colors().base))
                                 .text_size(scaled_text(13.)),
                         ),
                 )
                 .child(
                     text("2    3")
-                        .text_color(color(MUTED))
+                        .text_color(move || color(colors().muted))
                         .text_size(scaled_text(13.)),
                 )
                 .child(
@@ -116,7 +124,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                             }
                         })
                         .truncate()
-                        .text_color(color(TEXT))
+                        .text_color(move || color(colors().text))
                         .text_size(scaled_text(13.)),
                     ),
                 )
@@ -130,7 +138,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                                 .join("   ")
                         })
                     })
-                    .text_color(color(ACCENT))
+                    .text_color(move || color(colors().accent))
                     .text_size(scaled_text(13.)),
                 )
         }))
@@ -140,8 +148,18 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                 .flex_1()
                 .gap_2()
                 .p_2()
-                .child(view().flex_1().rounded_md().bg(p.panel.opacity(0.72)))
-                .child(view().flex_1().rounded_md().bg(p.panel.opacity(0.48))),
+                .child(
+                    view()
+                        .flex_1()
+                        .rounded_md()
+                        .bg(move || palette().panel.opacity(0.72)),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .rounded_md()
+                        .bg(move || palette().panel.opacity(0.48)),
+                ),
         );
     scroll().flex_1().min_h_0().child(
         view()
@@ -149,6 +167,20 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             .py_3()
             .gap_4()
             .child(preview)
+            .child(
+                section("桌面预设").child(
+                    setting_row(
+                        palette,
+                        "主题",
+                        view()
+                            .flex_row()
+                            .gap_1()
+                            .child(preset("theme-minamo", "Minamo", Theme::Minamo))
+                            .child(preset("theme-yunagi", "Yunagi", Theme::Yunagi)),
+                    )
+                    .help("水面沿用窗口动效，夕凪使用暗色并关闭窗口过渡"),
+                ),
+            )
             .child(
                 section("显示与布局")
                     .child(
@@ -183,7 +215,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                                     )
                                     .test_id("key-echo"),
                                 )
-                                .help("在状态栏短暂显示 NHWM 快捷键和动作")
+                                .help("在状态栏短暂显示 Lattide 快捷键和动作")
                                 .divided(true),
                             )
                             .child(when(floating, move || {
@@ -247,7 +279,7 @@ fn visible(c: &Config) -> Vec<&'static str> {
     c.widgets
         .iter()
         .filter(|key| key.as_str() != "media" || c.bar_media)
-        .filter_map(|key| nhwm_config::WIDGETS.into_iter().find(|&k| k == key))
+        .filter_map(|key| lattide_config::WIDGETS.into_iter().find(|&k| k == key))
         .collect()
 }
 
@@ -277,7 +309,7 @@ fn widgets(draft: Signal<Config>) -> impl IntoElement {
         move || {
             draft.with(|c| {
                 let mut rows = visible(c);
-                for key in nhwm_config::WIDGETS {
+                for key in lattide_config::WIDGETS {
                     if !rows.contains(&key) {
                         rows.push(key);
                     }
@@ -337,7 +369,7 @@ fn widgets(draft: Signal<Config>) -> impl IntoElement {
 
 #[test]
 fn widget_order_and_visibility_roundtrip() {
-    let mut c = Config::parse(nhwm_config::DEFAULT).unwrap();
+    let mut c = Config::parse(lattide_config::DEFAULT).unwrap();
     toggle_widget(&mut c, "cpu", true);
     move_widget(&mut c, "cpu", -1);
     move_widget(&mut c, "media", -1);
@@ -348,7 +380,7 @@ fn widget_order_and_visibility_roundtrip() {
     toggle_widget(&mut c, "media", true);
     assert_eq!(visible(&c), ["center", "cpu", "clock", "media"]);
     assert!(c.bar_media);
-    let saved = c.edit(nhwm_config::DEFAULT).unwrap();
+    let saved = c.edit(lattide_config::DEFAULT).unwrap();
     assert_eq!(Config::parse(&saved).unwrap().widgets, c.widgets);
 }
 
@@ -362,13 +394,12 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
         move |v| draft.update(|c| c.launcher_icons = v),
     )
     .test_id("launcher-icons");
-    let p = palette();
     let samples = signal([None, None, None]);
     let started = std::cell::Cell::new(false);
     effect(move || {
         if icons() && !started.replace(true) {
             spawn(async move {
-                if let Ok(values) = blocking(nhwm_desktop_shell::preview_icons).await {
+                if let Ok(values) = blocking(lattide_desktop_shell::preview_icons).await {
                     samples.set(
                         values.map(|v| v.map(|buf| nsh_core::element::ImageSrc::rgba(32, 32, buf))),
                     );
@@ -376,7 +407,11 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
             });
         }
     });
-    let mut preview = view().gap_1().p_3().rounded_lg().bg(p.tinted(p.primary));
+    let mut preview = view()
+        .gap_1()
+        .p_3()
+        .rounded_lg()
+        .bg(move || palette().tinted(palette().primary));
     for (i, name) in ["记事本", "计算器", "命令提示符"].into_iter().enumerate() {
         let active = i == 0;
         preview = preview.child(
@@ -387,18 +422,20 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
                 .px_3()
                 .gap_3()
                 .rounded_md()
-                .bg(if active { p.primary } else { p.panel })
+                .bg(move || {
+                    let p = palette();
+                    if active { p.primary } else { p.panel }
+                })
                 .child(when(icons, move || {
                     dynamic(move || match samples.with(|v| v[i].clone()) {
                         Some(src) => image(src).size(px(24.)).into_element(),
                         None => crate::shell::fallback_icon(name).into_element(),
                     })
                 }))
-                .child(
-                    text(name)
-                        .text_size(scaled_text(15.))
-                        .text_color(if active { p.on_primary } else { p.text }),
-                ),
+                .child(text(name).text_size(scaled_text(15.)).text_color(move || {
+                    let p = palette();
+                    if active { p.on_primary } else { p.text }
+                })),
         );
     }
     scroll().flex_1().min_h_0().child(
@@ -421,7 +458,7 @@ mod widget_tests {
         nsh_core::element::desktop::window()
             .id("bar-harness")
             .content(|| {
-                let draft = signal(Config::parse(nhwm_config::DEFAULT).unwrap());
+                let draft = signal(Config::parse(lattide_config::DEFAULT).unwrap());
                 bar(draft)
             })
             .into_element()

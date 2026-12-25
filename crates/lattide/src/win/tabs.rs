@@ -1,7 +1,7 @@
 //! One independent, non-activating surface per visible tabbed column.
 use super::*;
-use nhwm_config::{TabMode, TabSettings};
-use nhwm_workspace::WindowInfo;
+use lattide_config::{TabMode, TabSettings};
+use lattide_workspace::WindowInfo;
 use std::collections::HashMap;
 mod input;
 mod paint;
@@ -130,9 +130,10 @@ impl Host {
         key: (usize, usize),
         client: &layers::Client,
         titles: &HashMap<usize, lifecycle::Identity>,
-        settings: TabSettings,
+        config: &Config,
         dpi: i32,
     ) {
+        let settings = config.tabs;
         let [x, y, w, h] = client.bounds();
         let gap = (i32::from(settings.gap) * dpi + 48) / 96;
         let [sw, sh] = strip.size;
@@ -204,6 +205,7 @@ impl Host {
             255
         };
         let model = paint::Model {
+            theme: config.theme,
             strip,
             text,
             radius,
@@ -214,7 +216,7 @@ impl Host {
         };
         if surface.last.as_ref() != Some(&model) {
             if !unsafe {
-                nhwm_desktop_shell::layered::paint(hwnd, area, radius, opacity, |dc| {
+                lattide_desktop_shell::layered::paint(hwnd, area, radius, opacity, |dc| {
                     model.draw(dc, &mut surface.icons)
                 })
             } {
@@ -232,7 +234,7 @@ mod tests {
     fn rows(n: usize) -> Vec<WindowInfo> {
         let mut desk = Desktop::default();
         for i in 1..=n {
-            desk.add_at(i, 50, 0, nhwm_workspace::Placement::Tab, true);
+            desk.add_at(i, 50, 0, lattide_workspace::Placement::Tab, true);
         }
         desk.snapshot()
     }

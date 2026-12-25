@@ -1,10 +1,9 @@
 use crate::{rules::Scope, ui::palette};
 use ::ui::scaled_text;
-use nhwm_config::{Backdrop, Config};
+use lattide_config::{Backdrop, Config};
 use nsh_core::prelude::*;
 
 pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement {
-    let p = palette();
     let values = move || draft.with(|c| index.get().values(c));
     let enabled = move || {
         let (excluded, e) = values();
@@ -49,7 +48,12 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
             }
         };
         let ink = move || crate::ui::preview_foreground(dim());
-        let dot = || view().size(px(6.)).rounded_full().bg(p.muted.opacity(0.55));
+        let dot = || {
+            view()
+                .size(px(6.))
+                .rounded_full()
+                .bg(move || palette().muted.opacity(0.55))
+        };
         view()
             .flex_1()
             .min_w_0()
@@ -57,6 +61,7 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
             .rounded(move || px(radius()))
             .border(px(2.))
             .border_color(move || {
+                let p = palette();
                 if !enabled() {
                     return p.hairline;
                 }
@@ -75,16 +80,19 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                     None => p.error,
                 }
             })
-            .bg(move || match material() {
-                Backdrop::Off => p.inset,
-                Backdrop::Mica => p.muted.opacity(0.32),
-                Backdrop::Acrylic => p.primary.opacity(0.35),
+            .bg(move || {
+                let p = palette();
+                match material() {
+                    Backdrop::Off => p.inset,
+                    Backdrop::Mica => p.muted.opacity(0.32),
+                    Backdrop::Acrylic => p.primary.opacity(0.35),
+                }
             })
             .child(
                 view()
                     .size_full()
                     .rounded(move || px((radius() - 2.).max(0.)))
-                    .bg(move || p.panel.opacity(alpha() as f32 / 100.))
+                    .bg(move || palette().panel.opacity(alpha() as f32 / 100.))
                     .child(
                         view()
                             .size_full()
@@ -137,7 +145,7 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                     text("效果预览")
                         .text_size(scaled_text(14.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text),
+                        .text_color(move || palette().text),
                 )
                 .child(view().flex_1())
                 .child(
@@ -154,7 +162,7 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                         }
                     })
                     .text_size(scaled_text(12.))
-                    .text_color(p.muted),
+                    .text_color(move || palette().muted),
                 ),
         )
         .child(
@@ -162,7 +170,7 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                 .flex_row()
                 .gap_3()
                 .rounded_lg()
-                .bg(p.primary.opacity(0.12))
+                .bg(move || palette().primary.opacity(0.12))
                 .p_3()
                 .child(sample(true))
                 .child(sample(false)),

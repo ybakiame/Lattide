@@ -116,7 +116,7 @@ impl Player {
         let state = latest.clone();
         let (commands, rx) = mpsc::sync_channel::<(Track, Action)>(4);
         std::thread::Builder::new()
-            .name("nhwm-media".into())
+            .name("lattide-media".into())
             .spawn(move || {
                 if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
                     return;

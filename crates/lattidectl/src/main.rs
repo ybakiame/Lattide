@@ -1,0 +1,128 @@
+use lattide_control::{self as control, Command, Layout};
+use serde_json::{Value, json};
+use std::process::ExitCode;
+
+const USAGE: &str = "lattidectl <command>
+  status | watch [--once]
+  workspace <1..9> | width | toggle-effects
+  launcher | overview | center | settings | shortcuts
+  quit";
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match execute(&args.iter().map(String::as_str).collect::<Vec<_>>()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn execute(args: &[&str]) -> Result<(), String> {
+    match args {
+        [] | ["--help" | "-h"] => println!("{USAGE}"),
+        ["--version" | "-V"] => println!("lattidectl {}", env!("CARGO_PKG_VERSION")),
+        ["quit"] => return control::quit(),
+        ["status"] => {
+            let s = control::snapshot().ok_or("Lattide 未运行")?;
+            println!(
+                "{}",
+                json!({"workspace":s.current+1, "paused":s.paused, "warning":s.warning,
+                "effects":s.effects.map(|e|json!({"enabled":e.enabled, "active":e.active, "inactive":e.inactive}))})
+            );
+        }
+        ["watch", "--once"] => println!(
+            "{}",
+            event(&control::layout().ok_or("无法读取 Lattide 布局")?)
+        ),
+        #[cfg(windows)]
+        ["watch"] => {
+            use std::io::Write;
+            return control::watch(|s| {
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{}", event(&s))
+                    .and_then(|_| out.flush())
+                    .is_ok()
+            });
+        }
+        #[cfg(not(windows))]
+        ["watch"] => return Err("Window management requires Windows.".into()),
+        _ => return control::send(command(args).ok_or(USAGE)?),
+    }
+    Ok(())
+}
+
+fn command(args: &[&str]) -> Option<Command> {
+    Some(match args {
+        ["workspace", n] => match n.as_bytes() {
+            [v @ b'1'..=b'9'] => Command::Workspace(v - b'1'),
+            _ => return None,
+        },
+        ["launcher"] => Command::Launcher,
+        ["center"] => Command::Center,
+        ["settings"] => Command::Settings,
+        ["shortcuts"] => Command::Shortcuts,
+        ["toggle-effects"] => Command::ToggleEffects,
+        ["width"] => Command::Width,
+        ["overview"] => Command::Overview,
+        _ => return None,
+    })
+}
+
+fn event(s: &Layout) -> Value {
+    let windows = s
+        .windows
+        .iter()
+        .map(|r| {
+            json!({
+                "id":r.id, "workspace":r.workspace+1, "column":r.column+1, "row":r.row+1,
+                "selected":r.selected, "rows":r.rows,
+                "active":r.active, "floating":r.floating, "tabbed":r.tabbed,
+                "minimized":r.minimized, "expanded":r.expanded, "width":r.width
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"event":"layout","version":1,"workspace":s.current+1,"windows":windows,"paused":s.paused,"warning":s.warning})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strict_arguments() {
+        for n in 1..=9 {
+            assert_eq!(
+                command(&["workspace", &n.to_string()]),
+                Some(Command::Workspace(n - 1))
+            );
+        }
+        for n in ["0", "10", "-1", "+2", "01", ""] {
+            assert_eq!(command(&["workspace", n]), None);
+        }
+        assert!(execute(&["quit", "now"]).is_err());
+        assert!(execute(&["watch", "oops"]).is_err());
+    }
+    #[test]
+    fn layout_metadata_is_one_based_and_title_free() {
+        let s = Layout {
+            current: 2,
+            windows: vec![control::Entry {
+                workspace: 2,
+                selected: true,
+                rows: 2,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let event = event(&s);
+        assert_eq!(event["workspace"], 3);
+        let row = &event["windows"][0];
+        assert_eq!(row["column"], 1);
+        assert_eq!(row["workspace"], 3);
+        assert_eq!(row["row"], 1);
+        assert_eq!(row["rows"], 2);
+        assert_eq!(row["selected"], true);
+        assert!(row.get("title").is_none());
+    }
+}

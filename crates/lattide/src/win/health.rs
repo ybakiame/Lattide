@@ -10,7 +10,7 @@ pub struct Health {
 }
 impl Health {
     pub fn new() -> Option<Self> {
-        let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("NHWM/health.csv");
+        let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Lattide/health.csv");
         fs::create_dir_all(path.parent()?).ok()?;
         let start = Instant::now();
         Some(Self {

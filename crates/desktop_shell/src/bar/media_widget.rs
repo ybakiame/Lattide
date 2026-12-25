@@ -46,7 +46,14 @@ impl MediaSlot {
             });
         }
     }
-    pub(super) fn draw(&self, track: &Track, dc: HDC, h: i32, label: impl Fn(&str, i32, i32, u32)) {
+    pub(super) fn draw(
+        &self,
+        track: &Track,
+        dc: HDC,
+        h: i32,
+        colors: crate::BarPalette,
+        label: impl Fn(&str, i32, i32, u32),
+    ) {
         if self.controls >= self.right {
             return;
         }
@@ -56,7 +63,11 @@ impl MediaSlot {
                     &track.label,
                     self.left,
                     self.controls,
-                    if track.playing { ACCENT } else { TEXT },
+                    if track.playing {
+                        gdi(colors.accent)
+                    } else {
+                        gdi(colors.text)
+                    },
                 );
             }
             let icons = CreateFontW(
@@ -95,11 +106,11 @@ impl MediaSlot {
                     left,
                     left + h,
                     if !enabled {
-                        crate::bar_palette::MUTED.swap_bytes() >> 8
+                        gdi(colors.muted)
                     } else if i == 1 {
-                        ACCENT
+                        gdi(colors.accent)
                     } else {
-                        TEXT
+                        gdi(colors.text)
                     },
                 );
             }

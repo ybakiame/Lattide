@@ -3,6 +3,7 @@ mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WIDGETS, WorkspaceLayout};
 pub mod shortcuts;
 mod tabs;
+pub use lattide_visual_effects::{Backdrop, Effects};
 use serde::Deserialize;
 use std::{
     fs,
@@ -10,8 +11,26 @@ use std::{
     path::{Path, PathBuf},
 };
 pub use tabs::{TabMode, TabSettings};
-pub use visual_effects::{Backdrop, Effects};
-pub const DEFAULT: &str = include_str!("../../../nhwm.toml");
+pub const DEFAULT: &str = include_str!("../../../lattide.toml");
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Minamo,
+    Yunagi,
+}
+impl Theme {
+    pub fn allows_motion(self) -> bool {
+        self == Self::Minamo
+    }
+    pub fn border_colors(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Minamo => ("#76DACC", "#414855"),
+            Self::Yunagi => ("#B7B9DF", "#3E4052"),
+        }
+    }
+}
 
 fn enabled() -> bool {
     true
@@ -25,6 +44,8 @@ fn bar_radius() -> u8 {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub theme: Theme,
     pub gap: i32,
     pub column_width: u8,
     #[serde(default)]
@@ -178,8 +199,32 @@ impl Config {
             (false, self.effects.clone())
         }
     }
+    pub fn set_theme(&mut self, next: Theme) {
+        let (old_active, old_inactive) = self.theme.border_colors();
+        let (new_active, new_inactive) = next.border_colors();
+        if self.effects.active_border.eq_ignore_ascii_case(old_active) {
+            self.effects.active_border = new_active.into();
+        }
+        if self
+            .effects
+            .inactive_border
+            .eq_ignore_ascii_case(old_inactive)
+        {
+            self.effects.inactive_border = new_inactive.into();
+        }
+        self.theme = next;
+    }
     pub fn parse(src: &str) -> Result<Self, String> {
-        let c: Self = toml::from_str(src).map_err(|e| e.to_string())?;
+        let mut c: Self = toml::from_str(src).map_err(|e| e.to_string())?;
+        let raw: toml::Table = toml::from_str(src).map_err(|e| e.to_string())?;
+        let effects_table = raw.get("effects").and_then(toml::Value::as_table);
+        let (default_active, default_inactive) = c.theme.border_colors();
+        if effects_table.is_none_or(|t| !t.contains_key("active_border")) {
+            c.effects.active_border = default_active.into();
+        }
+        if effects_table.is_none_or(|t| !t.contains_key("inactive_border")) {
+            c.effects.inactive_border = default_inactive.into();
+        }
         if !(0..=64).contains(&c.gap) || !(20..=100).contains(&c.column_width) {
             return Err("间距需为 0–64，列宽为 20–100".into());
         }
@@ -246,6 +291,12 @@ impl Config {
                 d[name] = value(new);
             }
         }
+        if self.theme != old.theme {
+            d["theme"] = value(match self.theme {
+                Theme::Minamo => "minamo",
+                Theme::Yunagi => "yunagi",
+            });
+        }
         if self.bar != old.bar {
             d["bar"] = value(self.bar);
         }
@@ -267,7 +318,16 @@ impl Config {
         if self.column_width != old.column_width {
             d["column_width"] = value(i64::from(self.column_width));
         }
-        edit_section(&mut d, "effects", &old.effects, &self.effects)?;
+        let mut effects_baseline = old.effects.clone();
+        let (theme_active, theme_inactive) = self.theme.border_colors();
+        let effects_table = d.get("effects").and_then(|v| v.as_table_like());
+        if effects_table.is_none_or(|t| !t.contains_key("active_border")) {
+            effects_baseline.active_border = theme_active.into();
+        }
+        if effects_table.is_none_or(|t| !t.contains_key("inactive_border")) {
+            effects_baseline.inactive_border = theme_inactive.into();
+        }
+        edit_section(&mut d, "effects", &effects_baseline, &self.effects)?;
         edit_section(&mut d, "tabs", &old.tabs, &self.tabs)?;
         if self.shortcuts != old.shortcuts {
             if !d.contains_key("shortcuts") {
@@ -364,11 +424,11 @@ fn edit_section<T: serde::Serialize + PartialEq>(
 }
 
 pub fn path() -> PathBuf {
-    std::env::var_os("NHWM_CONFIG")
+    std::env::var_os("LATTIDE_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into()))
-                .join("nhwm/nhwm.toml")
+                .join("Lattide/lattide.toml")
         })
 }
 fn parent(p: &Path) -> &Path {
@@ -556,4 +616,40 @@ fn caption_compatibility_is_scoped_and_overridable() {
     ))
     .unwrap();
     assert!(!c.resolve("explorer.exe").1.caption_compat);
+}
+
+#[test]
+fn switching_theme_preserves_custom_effects_and_timing() {
+    let source = "gap = 6
+column_width = 50
+bar = false
+scroll_ms = 219 # custom
+[effects]
+corner_radius = 14
+";
+    let mut config = Config::parse(source).unwrap();
+    assert_eq!(config.theme, Theme::Minamo);
+    assert!(config.theme.allows_motion());
+    assert_eq!(config.effects.active_border, "#76DACC");
+    assert_eq!(config.effects.inactive_border, "#414855");
+    config.set_theme(Theme::Yunagi);
+    assert!(!config.theme.allows_motion());
+    assert_eq!(config.effects.active_border, "#B7B9DF");
+    assert_eq!(config.effects.inactive_border, "#3E4052");
+    let updated = config.edit(source).unwrap();
+    assert!(updated.contains("219 # custom"));
+    assert!(!updated.contains("active_border"));
+    assert_eq!(Config::parse(&updated).unwrap(), config);
+    config.set_theme(Theme::Minamo);
+    assert_eq!(config.effects.active_border, "#76DACC");
+    assert_eq!(
+        Config::parse(&config.edit(&updated).unwrap()).unwrap(),
+        config
+    );
+    config.effects.active_border = "#123456".into();
+    config.set_theme(Theme::Yunagi);
+    assert_eq!(config.effects.active_border, "#123456");
+    let custom = config.edit(&updated).unwrap();
+    assert_eq!(Config::parse(&custom).unwrap(), config);
+    assert!(Config::parse(&updated.replace("yunagi", "unknown")).is_err());
 }

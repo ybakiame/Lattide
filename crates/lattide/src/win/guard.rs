@@ -1,15 +1,14 @@
 use super::*;
+use lattide_visual_effects::recovery::Journal;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, Write},
     os::windows::process::CommandExt,
     process::{Child, Stdio},
 };
-use visual_effects::recovery::Journal;
 
-const FRAME: *const u16 = w!("NHWM.NativeFrame.1");
-const MATERIAL: *const u16 = w!("NHWM.NativeMaterial.1");
-const TAG: *const u16 = w!("NHWM.Restore.1");
+const MATERIAL: *const u16 = w!("Lattide.NativeMaterial.1");
+const TAG: *const u16 = w!("Lattide.Restore.1");
 #[derive(Debug, Serialize, Deserialize, Default, Clone, Copy)]
 pub struct Original {
     pub id: usize,
@@ -22,12 +21,6 @@ pub struct Original {
     pub backdrop: Option<u32>,
     pub cookie: usize,
     pub layered: bool,
-}
-pub(super) fn frame_suppressed(h: HWND) -> bool {
-    unsafe {
-        let cookie = GetPropW(h, TAG);
-        !cookie.is_null() && GetPropW(h, FRAME) == cookie
-    }
 }
 impl Original {
     pub fn valid(&self) -> bool {
@@ -54,14 +47,6 @@ impl Original {
         let h = self.id as HWND;
         let mut ok = true;
         unsafe {
-            // Restore an interrupted pre-r13 override, never create a new one.
-            if GetPropW(h, FRAME) as usize == self.cookie && self.cookie != 0 {
-                if set_attr(h, DWMWA_NCRENDERING_POLICY, DWMNCRP_USEWINDOWSTYLE as u32) {
-                    RemovePropW(h, FRAME);
-                } else {
-                    ok = false;
-                }
-            }
             if GetPropW(h, MATERIAL) as usize == self.cookie
                 && self.cookie != 0
                 && let Some(v) = self.backdrop
@@ -258,7 +243,7 @@ mod tests {
             unsafe { DefWindowProcW(h, msg, w, l) }
         }
         unsafe {
-            let class = w!("NHWM.ExtendedTitleTest");
+            let class = w!("Lattide.ExtendedTitleTest");
             let instance = GetModuleHandleW(null());
             RegisterClassW(&WNDCLASSW {
                 hInstance: instance,
@@ -266,7 +251,7 @@ mod tests {
                 lpfnWndProc: Some(custom),
                 ..Default::default()
             });
-            let config = Config::parse(nhwm_config::DEFAULT).unwrap();
+            let config = Config::parse(lattide_config::DEFAULT).unwrap();
             for i in 0..100 {
                 let name = if i % 2 == 0 {
                     "Notepad.exe"
@@ -318,7 +303,7 @@ mod tests {
                     true,
                 );
                 assert_eq!(attr(h, DWMWA_NCRENDERING_ENABLED), before);
-                assert!(GetPropW(h, w!("NHWM.CornerMask.1")).is_null());
+                assert!(GetPropW(h, w!("Lattide.CornerMask.1")).is_null());
                 if i % 10 == 0 {
                     // Exercise a hot reload from a previously clipped window.
                     effects.caption_compat = false;
@@ -335,7 +320,7 @@ mod tests {
                         false,
                         true,
                     );
-                    assert!(GetPropW(h, w!("NHWM.CornerMask.1")).is_null());
+                    assert!(GetPropW(h, w!("Lattide.CornerMask.1")).is_null());
                     // DWM can publish the previous frame immediately after SetWindowRgn.
                     for _ in 0..10 {
                         if attr(h, DWMWA_NCRENDERING_ENABLED) == before {
@@ -351,14 +336,12 @@ mod tests {
                     let plan = effects.plan(original.rect, focused, client.caps);
                     client.tick(Instant::now(), plan, false, true);
                     assert_eq!(attr(h, DWMWA_NCRENDERING_ENABLED), before);
-                    assert!(!frame_suppressed(h));
-                    assert!(GetPropW(h, w!("NHWM.CornerMask.1")).is_null());
+                    assert!(GetPropW(h, w!("Lattide.CornerMask.1")).is_null());
                     if supported {
                         assert_eq!(attr(h, DWMWA_BORDER_COLOR), Some(DWMWA_COLOR_NONE));
                     }
                 }
                 let after = attr(h, DWMWA_NCRENDERING_ENABLED);
-                let overridden = frame_suppressed(h);
                 effects.enabled = false;
                 client.tick(
                     Instant::now(),
@@ -372,11 +355,8 @@ mod tests {
                 drop(client);
                 DestroyWindow(h);
                 if i == 99 {
-                    println!(
-                        "NC rendering {before:?} -> {after:?}, policy override={overridden}, border tested={supported}"
-                    );
+                    println!("NC rendering {before:?} -> {after:?}, border tested={supported}");
                 }
-                assert!(!overridden);
                 assert_eq!(before, after);
             }
             UnregisterClassW(class, instance);
@@ -436,7 +416,7 @@ mod tests {
                 assert!(corners::update(h, bounds, 25));
                 assert!(o.restore());
                 assert!(!o.valid());
-                assert!(GetPropW(h, w!("NHWM.CornerMask.1")).is_null());
+                assert!(GetPropW(h, w!("Lattide.CornerMask.1")).is_null());
                 assert_eq!(rect(h), Some(expected));
             }
             DestroyWindow(h);

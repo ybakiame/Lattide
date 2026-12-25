@@ -1,11 +1,12 @@
 [package]
-name = "nhwm-config"
+name = "lattide-config"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
-serde.workspace=true
-toml.workspace=true
-visual_effects.workspace=true
-toml_edit="0.25"
-tempfile="3"
+serde.workspace = true
+toml.workspace = true
+lattide-visual-effects.workspace = true
+toml_edit = "0.25"
+tempfile = "3"

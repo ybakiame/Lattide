@@ -1,8 +1,8 @@
 use super::*;
-use nhwm_desktop_shell::bar_palette::{ACCENT, BASE, MUTED, TAB_ACTIVE, TEXT};
 
 #[derive(PartialEq)]
 pub(super) struct Model {
+    pub theme: lattide_config::Theme,
     pub strip: Strip,
     pub text: Vec<String>,
     pub radius: i32,
@@ -61,6 +61,7 @@ fn fill(dc: HDC, r: RECT, c: u32) {
 }
 impl Model {
     pub fn draw(&self, dc: HDC, icons: &mut HashMap<usize, Icon>) {
+        let colors = lattide_desktop_shell::bar_palette(self.theme);
         let strip = &self.strip;
         let indicator = strip.mode == TabMode::Indicator;
         let show_icons = !indicator && self.settings.icons;
@@ -76,7 +77,7 @@ impl Model {
                 right: w,
                 bottom: h,
             },
-            BASE,
+            colors.base,
         );
         unsafe {
             let font = CreateFontW(
@@ -102,15 +103,23 @@ impl Model {
                 let selected = index == strip.selected;
                 let target = self.target == Some(id);
                 let mut r = strip.slot(index);
-                let accent = if target { TEXT } else { ACCENT };
+                let accent = if target { colors.text } else { colors.accent };
                 if indicator {
                     r.top += scale(1);
                     r.bottom -= scale(1);
-                    fill(dc, r, if selected || target { accent } else { MUTED });
+                    fill(
+                        dc,
+                        r,
+                        if selected || target {
+                            accent
+                        } else {
+                            colors.muted
+                        },
+                    );
                     continue;
                 }
                 if selected || target {
-                    fill(dc, r, TAB_ACTIVE);
+                    fill(dc, r, colors.tab_active);
                     fill(
                         dc,
                         RECT {
@@ -145,7 +154,14 @@ impl Model {
                 if r.left >= r.right {
                     continue;
                 }
-                SetTextColor(dc, color(if selected || target { accent } else { TEXT }));
+                SetTextColor(
+                    dc,
+                    color(if selected || target {
+                        accent
+                    } else {
+                        colors.text
+                    }),
+                );
                 let name = if self.text[i].trim().is_empty() {
                     "未命名窗口"
                 } else {

@@ -22,10 +22,10 @@ impl Scope<'_> {
             return Ok(Self::Desktop);
         }
         let [flag, id] = args.as_slice() else {
-            return Err("nhwm run [--pid PID]".into());
+            return Err("lattide run [--pid PID]".into());
         };
         if flag != "--pid" {
-            return Err("nhwm run [--pid PID]".into());
+            return Err("lattide run [--pid PID]".into());
         }
         let pid = id.parse().map_err(|_| "invalid PID")?;
         let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };

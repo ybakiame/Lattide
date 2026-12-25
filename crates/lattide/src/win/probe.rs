@@ -3,7 +3,7 @@ use std::{
     io::{BufRead, BufReader},
     process::{Child, Stdio},
 };
-const FIXTURE: *const u16 = w!("NHWM.NativeTest");
+const FIXTURE: *const u16 = w!("Lattide.NativeTest");
 
 pub fn fixture() -> Result<(), String> {
     unsafe {
@@ -32,7 +32,7 @@ pub fn fixture() -> Result<(), String> {
         let h = CreateWindowExW(
             0,
             FIXTURE,
-            w!("NHWM • effect probe"),
+            w!("Lattide • effect probe"),
             WS_OVERLAPPEDWINDOW,
             100,
             140,
@@ -48,7 +48,7 @@ pub fn fixture() -> Result<(), String> {
         }
         if is_demo {
             SetWindowLongPtrW(h, GWLP_USERDATA, index);
-            SetWindowTextW(h, wide(&format!("NHWM Demo · {index}")).as_ptr());
+            SetWindowTextW(h, wide(&format!("Lattide Demo · {index}")).as_ptr());
         }
         ShowWindow(h, SW_SHOWNOACTIVATE);
         println!("{}", h as usize);
@@ -124,7 +124,7 @@ pub fn interrupt() -> Result<(), String> {
         .nth(2)
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or_default() as HWND;
-    if h.is_null() || title(h) != "NHWM • effect probe" || exe(h) != exe_for_self() {
+    if h.is_null() || title(h) != "Lattide • effect probe" || exe(h) != exe_for_self() {
         return Err("fixture missing".into());
     }
     let mut guard = guard::Guard::start()?;
@@ -199,7 +199,7 @@ pub fn verify() -> Result<(), String> {
     let o = guard.attach(id)?;
     println!("original {o:?}");
     let mut c = layers::Client::new(o, "fixture".into());
-    let mut effects = visual_effects::Effects {
+    let mut effects = lattide_visual_effects::Effects {
         corner_radius: 19,
         active_backdrop: Some(Backdrop::Mica),
         inactive_backdrop: Some(Backdrop::Acrylic),
@@ -485,7 +485,7 @@ fn contrast(c: &mut layers::Client, area: Rect) -> Result<(), String> {
         }
         ReleaseDC(pattern.h, dc);
     }
-    let mut e = visual_effects::Effects {
+    let mut e = lattide_visual_effects::Effects {
         active: 30,
         animation_ms: 0,
         backdrop: Backdrop::Off,

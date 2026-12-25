@@ -2,11 +2,11 @@
 use super::layout::{choice, slider};
 use crate::ui::*;
 use ::ui::{icon, scaled_text};
-use nhwm_config::{Backdrop, Config, TabMode, TabSettings};
-use nhwm_desktop_shell::bar_palette::{ACCENT, BASE, MUTED, TAB_ACTIVE, TEXT};
+use lattide_config::{Backdrop, Config, TabMode, TabSettings};
 use nsh_core::prelude::*;
 
-fn sample(t: TabSettings, single: bool) -> impl IntoElement {
+fn sample(t: TabSettings, single: bool, theme: lattide_config::Theme) -> impl IntoElement {
+    let colors = lattide_desktop_shell::bar_palette(theme);
     let p = palette();
     let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
     let hidden = t.mode == TabMode::Hidden || (single && t.hide_single);
@@ -31,7 +31,10 @@ fn sample(t: TabSettings, single: bool) -> impl IntoElement {
     let titles = view()
         .rounded(px(f32::from(t.radius.min(limit))))
         .overflow_hidden()
-        .style_when(move || side, |s| s.gap_0p5().bg(color(BASE).opacity(alpha)))
+        .style_when(
+            move || side,
+            |s| s.gap_0p5().bg(color(colors.base).opacity(alpha)),
+        )
         .style_when(move || t.mode == TabMode::Tabbed, |s| s.flex_row())
         .children(
             entries
@@ -44,16 +47,21 @@ fn sample(t: TabSettings, single: bool) -> impl IntoElement {
                         return view()
                             .w(px(8.))
                             .flex_1()
-                            .bg(color(if active { ACCENT } else { MUTED }))
+                            .bg(color(if active { colors.accent } else { colors.muted }))
                             .into_element();
                     }
-                    let ink = color(if active { ACCENT } else { TEXT });
+                    let ink = color(if active { colors.accent } else { colors.text });
                     view()
                         .h(px(f32::from(t.height)))
                         .min_w_0()
                         .style_when(move || t.mode == TabMode::Tabbed, |s| s.flex_1())
                         .overflow_hidden()
-                        .bg(color(if active { TAB_ACTIVE } else { BASE }).opacity(alpha))
+                        .bg(color(if active {
+                            colors.tab_active
+                        } else {
+                            colors.base
+                        })
+                        .opacity(alpha))
                         .child(
                             view()
                                 .flex_1()
@@ -70,7 +78,7 @@ fn sample(t: TabSettings, single: bool) -> impl IntoElement {
                                         .truncate(),
                                 ),
                         )
-                        .children(active.then(|| view().mx_2().h(px(2.)).bg(color(ACCENT))))
+                        .children(active.then(|| view().mx_2().h(px(2.)).bg(color(colors.accent))))
                         .into_element()
                 }),
         );
@@ -103,7 +111,7 @@ fn sample(t: TabSettings, single: bool) -> impl IntoElement {
 pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
     let single = signal(false);
     let registered =
-        nhwm_control::status().map(|keys| keys.get(&(b'T' as usize)).map(|chord| chord.label()));
+        lattide_control::status().map(|keys| keys.get(&(b'T' as usize)).map(|chord| chord.label()));
     let tabs = computed(move || draft.with(|c| c.tabs));
     let mode = move |id, label, mode| {
         choice(
@@ -188,12 +196,9 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
                 .help("材质仅作示意")
                 .divided(true),
         )
-        .child(
-            view()
-                .px_4()
-                .pb_3()
-                .child(dynamic(move || sample(tabs.get(), single.get()))),
-        )
+        .child(view().px_4().pb_3().child(dynamic(move || {
+            sample(tabs.get(), single.get(), draft.with(|c| c.theme))
+        })))
         .child(when(visible, move || {
             view()
                 .child(

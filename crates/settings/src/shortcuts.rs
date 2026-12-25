@@ -1,10 +1,10 @@
 use crate::ui::*;
 use ::ui::scaled_text;
-use nhwm_config::{
+use lattide_config::{
     Config, open, save,
     shortcuts::{Binding, Chord, catalog, resolve},
 };
-use nhwm_control::{Active, status};
+use lattide_control::{Active, status};
 use nsh_core::prelude::*;
 use std::{path::PathBuf, time::Duration};
 
@@ -55,7 +55,7 @@ impl Model {
         let requested = list[i].requested;
         if requested != old.default
             && self.actual(i) != Some(requested)
-            && !nhwm_control::available(requested)
+            && !lattide_control::available(requested)
         {
             return Err(format!("{} 已被占用，请换一个组合", requested.label()));
         }
@@ -92,6 +92,7 @@ impl Model {
     }
 }
 pub fn overview(path: PathBuf) -> impl IntoElement {
+    load_theme();
     let p = palette();
     let start = open(&path)
         .and_then(|s| Config::parse(&s))

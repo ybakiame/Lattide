@@ -1,11 +1,12 @@
 use crate::ui::*;
 use ::ui::{motion, scaled_text};
-use nhwm_control::{Command, send, snapshot};
-use nhwm_desktop_shell::{focus_label, programs, search};
+use lattide_control::{Command, send, snapshot};
+use lattide_desktop_shell::{focus_label, programs, search};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 pub fn center() -> impl IntoElement {
+    load_theme();
     let p = palette();
     let win = nsh_core::element::desktop::current_window();
     on_key("escape", move |_| win.close());
@@ -18,9 +19,9 @@ pub fn center() -> impl IntoElement {
         let line = match &next {
             Some(s) if s.warning => "配置无效，正在沿用上次有效设置".into(),
             Some(s) => {
-                let c = std::fs::read_to_string(nhwm_config::path())
+                let c = std::fs::read_to_string(lattide_config::path())
                     .ok()
-                    .and_then(|s| nhwm_config::Config::parse(&s).ok());
+                    .and_then(|s| lattide_config::Config::parse(&s).ok());
                 let mut line = focus_label(s, c.as_ref());
                 if let Some(config) = c {
                     let name = &config.workspace_names[s.current];
@@ -28,7 +29,7 @@ pub fn center() -> impl IntoElement {
                         line = format!("{name}  ·  {line}");
                     }
                     let mut counts = [0; 9];
-                    if let Some(layout) = nhwm_control::layout() {
+                    if let Some(layout) = lattide_control::layout() {
                         for row in layout.windows {
                             counts[row.workspace] += 1;
                         }
@@ -37,7 +38,7 @@ pub fn center() -> impl IntoElement {
                 }
                 line
             }
-            None => "请先启动 NHWM 管理器".into(),
+            None => "请先启动 Lattide 管理器".into(),
         };
         label.set(line);
         state.set(next);
@@ -156,6 +157,7 @@ pub(crate) fn fallback_icon(name: &str) -> impl IntoElement {
 }
 
 pub fn launcher() -> impl IntoElement {
+    load_theme();
     const PAGE: usize = 8;
     let p = palette();
     let win = nsh_core::element::desktop::current_window();
@@ -163,9 +165,9 @@ pub fn launcher() -> impl IntoElement {
     let entries = signal(programs());
     let hits = signal(entries.with(|v| search(v, "")));
     let selected = signal(0usize);
-    let show_icons = std::fs::read_to_string(nhwm_config::path())
+    let show_icons = std::fs::read_to_string(lattide_config::path())
         .ok()
-        .and_then(|s| nhwm_config::Config::parse(&s).ok())
+        .and_then(|s| lattide_config::Config::parse(&s).ok())
         .is_some_and(|c| c.launcher_icons);
     let icons = signal(std::collections::HashMap::<usize, ImageSrc>::new());
     if show_icons {

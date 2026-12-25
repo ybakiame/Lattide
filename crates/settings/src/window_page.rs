@@ -1,7 +1,7 @@
-mod layout;
+pub(crate) mod layout;
 mod tabs;
 use crate::{preview, rules, ui::*};
-use nhwm_config::{Backdrop, Config};
+use lattide_config::{Backdrop, Config};
 use nsh_core::prelude::*;
 
 pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElement {
@@ -203,7 +203,7 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nhwm_config::{Center, Placement, TabMode, WorkspaceLayout};
+    use lattide_config::{Center, Placement, TabMode, WorkspaceLayout};
     use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
     static PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -266,10 +266,10 @@ mod tests {
             app.press(selector).unwrap();
         }
         assert_eq!(
-            Config::parse(&nhwm_config::open(&path).unwrap())
+            Config::parse(&lattide_config::open(&path).unwrap())
                 .unwrap()
                 .tabs,
-            nhwm_config::TabSettings::default()
+            lattide_config::TabSettings::default()
         );
         app.press("id:应用规则").unwrap();
         app.press("id:新增规则").unwrap();
@@ -286,7 +286,7 @@ mod tests {
         }
         app.press("id:保存").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
-        let c = Config::parse(&nhwm_config::open(&path).unwrap()).unwrap();
+        let c = Config::parse(&lattide_config::open(&path).unwrap()).unwrap();
         assert_eq!(c.tabs.mode, TabMode::Stacked);
         assert_eq!(c.tabs.backdrop, Backdrop::Acrylic);
         assert!(!c.tabs.hide_single && !c.tabs.icons);

@@ -1,15 +1,15 @@
 //! Snapshot + invalidation protocol. Only scalar values cross process boundaries.
 use super::*;
-const REV: *const u16 = w!("nhwm.layout.rev.1");
-const HEADER: *const u16 = w!("nhwm.layout.header.1");
-const LISTENER: *const u16 = w!("NHWM.Listener.1");
+const REV: *const u16 = w!("lattide.layout.rev.1");
+const HEADER: *const u16 = w!("lattide.layout.header.1");
+const LISTENER: *const u16 = w!("Lattide.Listener.1");
 const SUBSCRIBE: u32 = WM_APP + 0x149;
 const CHANGED: u32 = WM_APP + 0x14a;
 const ACTIVATE: u32 = WM_APP + 0x14b;
 const LIMIT: usize = 1024;
 
 fn key(index: usize) -> Vec<u16> {
-    format!("nhwm.layout.1.{index}")
+    format!("lattide.layout.1.{index}")
         .encode_utf16()
         .chain([0])
         .collect()
@@ -63,7 +63,7 @@ fn listener(h: HWND) -> bool {
         && name[..n as usize]
             .iter()
             .copied()
-            .eq("NHWM.Listener.1".encode_utf16())
+            .eq("Lattide.Listener.1".encode_utf16())
 }
 impl Server {
     pub fn publish_layout(&mut self, mut state: Layout) {

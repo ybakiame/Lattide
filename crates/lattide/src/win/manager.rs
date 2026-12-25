@@ -5,7 +5,7 @@ use guard::Guard;
 use layers::Client;
 use std::collections::{HashMap, HashSet};
 
-use nhwm_control::{Command as Request, Server};
+use lattide_control::{Command as Request, Server};
 // Adding a newly discovered window normally cancels Maximize. On desktop
 // return the original tile should remain expanded even if it was joined last.
 fn restore_selection(desk: &mut Desktop, focus: usize, expanded: bool) {
@@ -43,9 +43,9 @@ impl Manager {
     }
     fn reconcile(&mut self, ids: Vec<usize>, fg: usize) {
         let center = match self.config.center {
-            nhwm_config::Center::Always => nhwm_workspace::Center::Always,
-            nhwm_config::Center::OnOverflow => nhwm_workspace::Center::OnOverflow,
-            nhwm_config::Center::Never => nhwm_workspace::Center::Never,
+            lattide_config::Center::Always => lattide_workspace::Center::Always,
+            lattide_config::Center::OnOverflow => lattide_workspace::Center::OnOverflow,
+            lattide_config::Center::Never => lattide_workspace::Center::Never,
         };
         self.desk.configure(
             center,
@@ -115,7 +115,7 @@ impl Manager {
                     continue;
                 }
                 let Some(name) = exe(h) else { continue };
-                if name.eq_ignore_ascii_case("nhwm-settings.exe") {
+                if name.eq_ignore_ascii_case("lattide-settings.exe") {
                     continue;
                 }
                 let rule = key.resolve(&self.config, &name);
@@ -213,7 +213,7 @@ impl Manager {
         if !self.guard.alive() {
             return Err("恢复进程已退出".into());
         }
-        match std::fs::read_to_string(nhwm_config::path()) {
+        match std::fs::read_to_string(lattide_config::path()) {
             Ok(s) if s != *src => {
                 *src = s;
                 match Config::parse(src).and_then(|c| {
@@ -296,7 +296,7 @@ impl Manager {
         self.drag.is_some_and(|d| d.0 == id)
     }
     fn sync_layout(&mut self) -> bool {
-        use nhwm_config::WorkspaceLayout;
+        use lattide_config::WorkspaceLayout;
         let mode = self.config.workspace_layout(self.desk.current);
         self.desk.set_adaptive(mode == WorkspaceLayout::Adaptive);
         mode == WorkspaceLayout::Paged
@@ -406,7 +406,7 @@ impl Manager {
                 .effects;
             e.enabled &= !self.paused;
             let mut cap = c.caps;
-            cap.motion = self.animate;
+            cap.motion = self.animate && self.config.theme.allows_motion();
             let mut plan = e.plan(t.rect, self.last_fg == t.id, cap);
             // Let outgoing columns slide just beyond the edge they leave through.
             // Only park instantly when changing workspace or crossing a display boundary.
@@ -431,7 +431,7 @@ impl Manager {
                     (self.desk.current, column),
                     c,
                     &self.life.identity,
-                    settings,
+                    &self.config,
                     dpi,
                 );
             }
@@ -579,7 +579,7 @@ impl Drop for Manager {
     }
 }
 pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
-    let mut src = nhwm_config::open(&nhwm_config::path())?;
+    let mut src = lattide_config::open(&lattide_config::path())?;
     let config = Config::parse(&src)?;
     let mut server = Server::new(&config.shortcuts)?;
     if matches!(scope, scope::Scope::Desktop)
@@ -729,7 +729,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
 
 /// Exercise the runtime without registering global keys or enumerating the user's windows.
 pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
-    let config = Config::parse(nhwm_config::DEFAULT)?;
+    let config = Config::parse(lattide_config::DEFAULT)?;
     let mut m = Manager {
         config,
         desk: Desktop::default(),
@@ -891,7 +891,7 @@ fn desktop_return_with_late_window_keeps_expanded_tile_until_next_toggle() {
         .collect::<Vec<_>>();
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id, 22);
-    assert_eq!(visible[0].rect, nhwm_workspace::expanded_rect(area, 6));
+    assert_eq!(visible[0].rect, lattide_workspace::expanded_rect(area, 6));
     desk.command(Maximize, false);
     assert!(!desk.expanded(22));
     assert_eq!(desk.counts()[0], 3);

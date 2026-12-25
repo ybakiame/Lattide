@@ -69,7 +69,12 @@ pub unsafe extern "system" fn paint(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             SelectObject(dc, old);
             DeleteObject(font);
         };
-        row(32, 16, 0xccda76, &format!("NHWM     /     0{}", index + 1));
+        row(
+            32,
+            16,
+            0xccda76,
+            &format!("Lattide     /     0{}", index + 1),
+        );
         row(82, 34, 0xf5f1ea, headline);
         row(156, 18, 0xded2c4, detail);
         row(

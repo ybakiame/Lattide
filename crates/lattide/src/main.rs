@@ -3,7 +3,7 @@ fn main() -> std::process::ExitCode {
     #[cfg(windows)]
     if matches!(
         std::env::args().nth(1).as_deref(),
-        Some("defaults" | "verify" | "check" | "recover" | "status" | "watch")
+        Some("defaults" | "verify" | "check" | "recover" | "--help" | "-h" | "--version" | "-V")
     ) {
         use windows_sys::Win32::System::Console::*;
         unsafe {
@@ -22,7 +22,12 @@ fn main() -> std::process::ExitCode {
                 use windows_sys::{Win32::UI::WindowsAndMessaging::*, core::w};
                 let msg: Vec<_> = e.encode_utf16().chain([0]).collect();
                 unsafe {
-                    MessageBoxW(std::ptr::null_mut(), msg.as_ptr(), w!("NHWM"), MB_ICONERROR);
+                    MessageBoxW(
+                        std::ptr::null_mut(),
+                        msg.as_ptr(),
+                        w!("Lattide"),
+                        MB_ICONERROR,
+                    );
                 }
             }
             std::process::ExitCode::FAILURE
@@ -32,16 +37,29 @@ fn main() -> std::process::ExitCode {
 #[cfg(windows)]
 mod win;
 
+const USAGE: &str = "lattide [run [--pid PID]|demo|overview|recover|check|defaults|verify [--layout]|settings|shortcuts|launcher|center]
+Use lattidectl to control a running manager.";
 fn execute() -> Result<(), String> {
     let command = std::env::args().nth(1);
+    match command.as_deref() {
+        Some("--help" | "-h") => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Some("--version" | "-V") => {
+            println!("lattide {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        _ => {}
+    }
     if command.as_deref() == Some("check") {
-        let path = nhwm_config::path();
-        let config = nhwm_config::Config::parse(&nhwm_config::open(&path)?)?;
+        let path = lattide_config::path();
+        let config = lattide_config::Config::parse(&lattide_config::open(&path)?)?;
         println!("{} · {} rules", path.display(), config.rules.len());
         return Ok(());
     }
     if command.as_deref() == Some("defaults") {
-        print!("{}", nhwm_config::DEFAULT);
+        print!("{}", lattide_config::DEFAULT);
         return Ok(());
     }
     #[cfg(windows)]

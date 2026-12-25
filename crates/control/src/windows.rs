@@ -1,5 +1,5 @@
 use super::*;
-use nhwm_config::shortcuts::{Overrides, catalog, resolve};
+use lattide_config::shortcuts::{Overrides, catalog, resolve};
 use std::ptr::{null, null_mut};
 use windows_sys::{
     Win32::{
@@ -12,12 +12,15 @@ use windows_sys::{
 
 mod layout;
 pub use layout::*;
-const CLASS: *const u16 = w!("NHWM.Manager.1");
+const CLASS: *const u16 = w!("Lattide.Manager.1");
 fn manager() -> HWND {
     unsafe { FindWindowExW(HWND_MESSAGE, null_mut(), CLASS, null()) }
 }
 fn property(id: usize) -> Vec<u16> {
-    format!("nhwm.key.{id}").encode_utf16().chain([0]).collect()
+    format!("lattide.key.{id}")
+        .encode_utf16()
+        .chain([0])
+        .collect()
 }
 pub fn status() -> Option<Active> {
     let h = manager();
@@ -42,10 +45,10 @@ pub fn status() -> Option<Active> {
 pub fn quit() -> Result<(), String> {
     let h = manager();
     if h.is_null() {
-        return Err("NHWM 未运行".into());
+        return Err("Lattide 未运行".into());
     }
     if unsafe { PostMessageW(h, WM_CLOSE, 0, 0) } == 0 {
-        return Err("无法通知 NHWM，请检查进程权限".into());
+        return Err("无法通知 Lattide，请检查进程权限".into());
     }
     Ok(())
 }
@@ -84,7 +87,7 @@ pub struct Server {
 impl Server {
     pub fn new(keys: &Overrides) -> Result<Self, String> {
         if !manager().is_null() {
-            return Err("NHWM 已运行".into());
+            return Err("Lattide 已运行".into());
         }
         let h = unsafe {
             let instance = GetModuleHandleW(null());
@@ -210,9 +213,9 @@ impl Drop for Server {
 }
 
 const REQUEST: u32 = WM_APP + 0x148;
-const STATE: *const u16 = w!("nhwm.state.v1");
-const EFFECTS: *const u16 = w!("nhwm.effects.v1");
-const PID: *const u16 = w!("nhwm.pid.v1");
+const STATE: *const u16 = w!("lattide.state.v1");
+const EFFECTS: *const u16 = w!("lattide.effects.v1");
+const PID: *const u16 = w!("lattide.pid.v1");
 impl Server {
     pub fn publish(
         &self,
@@ -220,7 +223,7 @@ impl Server {
         paused: bool,
         warning: bool,
         pid: u32,
-        effects: Option<&nhwm_config::Effects>,
+        effects: Option<&lattide_config::Effects>,
     ) {
         let state = (current + 1) | ((paused as usize) << 4) | ((warning as usize) << 5);
         unsafe {

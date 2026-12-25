@@ -66,7 +66,7 @@ pub fn title(h: HWND) -> String {
     String::from_utf16_lossy(&b[..n as usize])
 }
 pub fn exe(h: HWND) -> Option<String> {
-    nhwm_control::executable(pid(h))
+    lattide_control::executable(pid(h))
 }
 pub fn work() -> Rect {
     unsafe {

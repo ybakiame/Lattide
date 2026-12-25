@@ -1,8 +1,8 @@
 use super::*;
-use nhwm_control::{Entry, Layout};
-pub(super) fn placement(p: nhwm_config::Placement) -> nhwm_workspace::Placement {
-    use nhwm_config::Placement as C;
-    use nhwm_workspace::Placement as W;
+use lattide_control::{Entry, Layout};
+pub(super) fn placement(p: lattide_config::Placement) -> lattide_workspace::Placement {
+    use lattide_config::Placement as C;
+    use lattide_workspace::Placement as W;
     match p {
         C::Left => W::Left,
         C::First => W::First,

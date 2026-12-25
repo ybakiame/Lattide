@@ -18,9 +18,28 @@ pub fn preview_foreground(dim: u8) -> AdaptiveColor {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActiveTheme(pub lattide_config::Theme);
+
+pub fn set_theme(theme: lattide_config::Theme) {
+    global::<ActiveTheme>().set(ActiveTheme(theme));
+}
+
+pub fn load_theme() {
+    if let Ok(src) = std::fs::read_to_string(lattide_config::path())
+        && let Ok(c) = lattide_config::Config::parse(&src)
+    {
+        set_theme(c.theme);
+    }
+}
+
 pub fn palette() -> SurfacePalette {
-    let [l, d] = [false, true].map(|dark| ThemeId::Teal.colors(&Default::default(), dark, false));
-    match std::env::var("NHWM_THEME").as_deref() {
+    let id = match global::<ActiveTheme>().get().0 {
+        lattide_config::Theme::Minamo => ThemeId::Teal,
+        lattide_config::Theme::Yunagi => ThemeId::Graphite,
+    };
+    let [l, d] = [false, true].map(|dark| id.colors(&Default::default(), dark, false));
+    match std::env::var("LATTIDE_APPEARANCE").as_deref() {
         Ok("light") => operator_palette(&l),
         Ok("dark") => operator_palette(&d),
         _ => operator_palette_pair(&l, &d),
@@ -49,8 +68,10 @@ pub fn labelled_button(
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let name = name.into();
-    let p = palette();
-    let fill = move || if selected() { p.primary } else { p.inset };
+    let fill = move || {
+        let p = palette();
+        if selected() { p.primary } else { p.inset }
+    };
     nsh_base::button()
         .test_id(id)
         .accessibility_label(move || Some(name.clone()))
@@ -62,14 +83,13 @@ pub fn labelled_button(
         .bg(fill)
         .transition_colors()
         .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-        .hover(move |s| s.bg(move || p.hover(fill())))
-        .active(move |s| s.bg(move || p.press(fill())))
-        .focus_visible(move |s| s.ring(px(2.)).ring_color(p.primary))
-        .child(
-            text(label)
-                .text_size(scaled_text(14.))
-                .text_color(move || if selected() { p.on_primary } else { p.text }),
-        )
+        .hover(move |s| s.bg(move || palette().hover(fill())))
+        .active(move |s| s.bg(move || palette().press(fill())))
+        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .child(text(label).text_size(scaled_text(14.)).text_color(move || {
+            let p = palette();
+            if selected() { p.on_primary } else { p.text }
+        }))
         .on_press(press)
 }
 pub fn color_field(
@@ -77,7 +97,6 @@ pub fn color_field(
     value: impl Fn() -> String + Copy + 'static,
     change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
-    let p = palette();
     let valid = move || {
         let s = value();
         s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
@@ -86,10 +105,10 @@ pub fn color_field(
         .size(px(18.))
         .rounded_full()
         .border_1()
-        .border_color(p.border)
+        .border_color(move || palette().border)
         .bg(move || {
             if !valid() {
-                return p.error;
+                return palette().error;
             }
             let c = u32::from_str_radix(&value()[1..], 16).unwrap();
             AdaptiveColor::rgb(c, c)
@@ -102,11 +121,14 @@ pub fn color_field(
         .h(px(34.))
         .px_2()
         .rounded_md()
-        .bg(p.inset)
+        .bg(move || palette().inset)
         .border_1()
-        .border_color(move || if valid() { p.border } else { p.error })
-        .focus(move |s| s.ring(px(2.)).ring_color(p.primary))
-        .text_color(p.text)
+        .border_color(move || {
+            let p = palette();
+            if valid() { p.border } else { p.error }
+        })
+        .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .text_color(move || palette().text)
         .text_size(scaled_text(14.));
     setting_row(
         palette,
@@ -121,17 +143,16 @@ pub fn color_field(
     .divided(true)
 }
 pub fn section(label: &'static str) -> nsh_core::element::View {
-    let p = palette();
     view()
-        .bg(p.panel)
+        .bg(move || palette().panel)
         .border_1()
-        .border_color(p.hairline)
+        .border_color(move || palette().hairline)
         .rounded_lg()
         .child(
             text(label)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(scaled_text(14.))
-                .text_color(p.text)
+                .text_color(move || palette().text)
                 .px_4()
                 .py_3(),
         )
@@ -143,7 +164,6 @@ pub fn field(
     value: impl Fn() -> String + 'static,
     change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
-    let p = palette();
     nsh_base::input()
         .test_id(id)
         .label(move || SharedString::from(label))
@@ -153,11 +173,11 @@ pub fn field(
         .w(px(240.))
         .px_2()
         .rounded_md()
-        .bg(p.inset)
+        .bg(move || palette().inset)
         .border_1()
-        .border_color(p.border)
-        .focus(move |s| s.ring(px(2.)).ring_color(p.primary))
-        .text_color(p.text)
+        .border_color(move || palette().border)
+        .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .text_color(move || palette().text)
         .text_size(scaled_text(14.))
 }
 
@@ -166,7 +186,6 @@ pub fn title_bar(label: &'static str) -> impl IntoElement {
         icon,
         title_bar::{Labels, title_bar},
     };
-    let p = palette();
     let title = view()
         .flex_row()
         .min_w_0()
@@ -174,19 +193,19 @@ pub fn title_bar(label: &'static str) -> impl IntoElement {
         .gap_2()
         .child(
             view()
-                .text_color(p.primary)
+                .text_color(move || palette().primary)
                 .child(icon::glyph(icon::icons::COLUMNS, 20.)),
         )
         .child(
-            text("NHWM")
+            text("Lattide")
                 .text_size(scaled_text(14.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text),
+                .text_color(move || palette().text),
         )
         .child(
             text(label)
                 .text_size(scaled_text(14.))
-                .text_color(p.muted)
+                .text_color(move || palette().muted)
                 .truncate(),
         );
     title_bar(palette, Labels::ZH_CN, title, view())
@@ -200,8 +219,8 @@ pub fn key_row(
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     use ::ui::keycap::{KeycapColors, keycap_parts};
-    let p = palette();
     let fill = move || {
+        let p = palette();
         if selected() {
             p.tinted(p.primary)
         } else {
@@ -230,23 +249,30 @@ pub fn key_row(
         .bg(fill)
         .transition_colors()
         .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-        .hover(move |s| s.bg(move || p.hover(fill())))
-        .active(move |s| s.bg(move || p.press(fill())))
-        .focus_visible(move |s| s.ring(px(2.)).ring_color(p.primary))
-        .child(text(title).text_size(scaled_text(14.)).text_color(p.text))
+        .hover(move |s| s.bg(move || palette().hover(fill())))
+        .active(move |s| s.bg(move || palette().press(fill())))
+        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .child(
+            text(title)
+                .text_size(scaled_text(14.))
+                .text_color(move || palette().text),
+        )
         .child(dynamic(move || match keys() {
             Some(parts) => keycap_parts(
                 parts,
-                move || KeycapColors {
-                    bg: p.raised,
-                    border: p.border,
-                    text: p.text,
+                move || {
+                    let p = palette();
+                    KeycapColors {
+                        bg: p.raised,
+                        border: p.border,
+                        text: p.text,
+                    }
                 },
                 || px(4.).into(),
             ),
             None => text("未注册")
                 .text_size(scaled_text(12.))
-                .text_color(p.error)
+                .text_color(move || palette().error)
                 .into_element(),
         }))
         .on_press(press)

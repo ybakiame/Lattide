@@ -1,4 +1,4 @@
-//! Keep NHWM strips intact when Explorer switches Windows virtual desktops.
+//! Keep Lattide strips intact when Explorer switches Windows virtual desktops.
 use super::*;
 use lifecycle::Lifecycle;
 use std::collections::HashMap;

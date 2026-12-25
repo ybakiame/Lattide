@@ -1,17 +1,23 @@
 [workspace]
 members = ["crates/*"]
+exclude = ["vendor/nsh-ui"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
+license = "Apache-2.0"
+description = "Windows native scrollable tiling window manager and composable desktop engine"
+readme = "README.md"
 
 [workspace.dependencies]
-serde = {version="1",features=["derive"]}
+serde = { version = "1", features = ["derive"] }
 toml = "1"
-visual_effects = {path="crates/visual_effects"}
-nhwm-config = {path="crates/config"}
-nhwm-workspace = {path="crates/workspace"}
+lattide-visual-effects = { path = "crates/visual_effects" }
+lattide-config = { path = "crates/config" }
+lattide-workspace = { path = "crates/workspace" }
+lattide-control = { path = "crates/control" }
+lattide-desktop-shell = { path = "crates/desktop_shell" }
 
 [profile.dev]
 debug = 0

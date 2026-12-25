@@ -1,6 +1,6 @@
 use crate::ui::*;
 use ::ui::scaled_text;
-use nhwm_config::{Config, Effects, Rule, Style};
+use lattide_config::{Config, Effects, Rule, Style};
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -60,7 +60,7 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
     let add = move || {
         draft.update(|c| {
             if groups() {
-                c.groups.push(nhwm_config::Group::default())
+                c.groups.push(lattide_config::Group::default())
             } else {
                 c.rules.push(Rule::default())
             }
@@ -105,7 +105,8 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
                             || false,
                             move || {
                                 draft.update(|c| {
-                                    c.groups = Config::parse(nhwm_config::DEFAULT).unwrap().groups
+                                    c.groups =
+                                        Config::parse(lattide_config::DEFAULT).unwrap().groups
                                 })
                             },
                         )

@@ -1,5 +1,5 @@
 //! Manager discovery and shortcut status, independent of the visible bar.
-use nhwm_config::shortcuts::Chord;
+use lattide_config::shortcuts::Chord;
 use std::collections::BTreeMap;
 pub type Active = BTreeMap<usize, Chord>;
 #[cfg(windows)]
@@ -12,7 +12,7 @@ pub fn status() -> Option<Active> {
 }
 #[cfg(not(windows))]
 pub fn quit() -> Result<(), String> {
-    Err("NHWM 未运行".into())
+    Err("Lattide 未运行".into())
 }
 #[cfg(not(windows))]
 pub fn available(_: Chord) -> bool {
@@ -78,7 +78,7 @@ pub fn snapshot() -> Option<Snapshot> {
 }
 #[cfg(not(windows))]
 pub fn send(_: Command) -> Result<(), String> {
-    Err("NHWM 未运行".into())
+    Err("Lattide 未运行".into())
 }
 
 #[test]

@@ -2,9 +2,9 @@ mod media_widget;
 mod slots;
 mod usage;
 use crate::media::Track;
+use lattide_config::Config;
+use lattide_control::Command;
 use media_widget::MediaSlot;
-use nhwm_config::Config;
-use nhwm_control::Command;
 use slots::{Layout, Part, Slot, Widget};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -21,9 +21,10 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 use std::cell::RefCell;
-const CLASS: *const u16 = w!("NHWM.Bar");
+const CLASS: *const u16 = w!("Lattide.Bar");
 #[derive(Default, PartialEq)]
 struct Model {
+    theme: lattide_config::Theme,
     title: String,
     echo: Option<String>,
     track: Option<Track>,
@@ -109,7 +110,7 @@ impl Bar {
             let h = CreateWindowExW(
                 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | if floating { WS_EX_LAYERED } else { 0 },
                 CLASS,
-                w!("NHWM"),
+                w!("Lattide"),
                 WS_POPUP,
                 0,
                 0,
@@ -181,6 +182,7 @@ impl Bar {
         }
         .slots();
         let m = Model {
+            theme: config.theme,
             slots,
             workspace_names: config.workspace_names.clone(),
             cpu,
@@ -264,10 +266,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
     }
 }
-const BASE: u32 = crate::bar_palette::BASE.swap_bytes() >> 8;
-const ACCENT: u32 = crate::bar_palette::ACCENT.swap_bytes() >> 8;
-const TEXT: u32 = crate::bar_palette::TEXT.swap_bytes() >> 8;
+fn gdi(rgb: u32) -> u32 {
+    rgb.swap_bytes() >> 8
+}
 fn paint(dc: HDC, m: &Model) {
+    let colors = crate::bar_palette(m.theme);
     let h = m.height;
     let fill = |r: RECT, c| unsafe {
         let brush = CreateSolidBrush(c);
@@ -316,9 +319,9 @@ fn paint(dc: HDC, m: &Model) {
                 right: m.width,
                 bottom: h,
             },
-            BASE,
+            gdi(colors.base),
         );
-        let muted = crate::bar_palette::MUTED.swap_bytes() >> 8;
+        let muted = gdi(colors.muted);
         for &slot in &m.slots {
             let Slot {
                 left: l,
@@ -326,7 +329,7 @@ fn paint(dc: HDC, m: &Model) {
                 part,
             } = slot;
             match part {
-                Part::Launcher => label("NH", l, r, ACCENT),
+                Part::Launcher => label("LT", l, r, gdi(colors.accent)),
                 Part::Workspace(index, named) => {
                     let selected = m.current == index;
                     if selected {
@@ -337,7 +340,7 @@ fn paint(dc: HDC, m: &Model) {
                                 top: 4,
                                 bottom: h - 4,
                             },
-                            ACCENT,
+                            gdi(colors.accent),
                         );
                     }
                     let name = if named {
@@ -350,9 +353,9 @@ fn paint(dc: HDC, m: &Model) {
                         l + 2,
                         r - 2,
                         if selected {
-                            BASE
+                            gdi(colors.base)
                         } else if m.counts[index] > 0 {
-                            TEXT
+                            gdi(colors.text)
                         } else {
                             muted
                         },
@@ -369,25 +372,29 @@ fn paint(dc: HDC, m: &Model) {
                                 top: h / 8,
                                 bottom: h - h / 8,
                             },
-                            ACCENT,
+                            gdi(colors.accent),
                         );
-                        label(echo, mid - radius, mid + radius, BASE);
+                        label(echo, mid - radius, mid + radius, gdi(colors.base));
                     } else {
-                        label(&m.title, l, r, TEXT);
+                        label(&m.title, l, r, gdi(colors.text));
                     }
                 }
                 Part::Right(Widget::Center) => label(
                     if m.warning { "! TOML" } else { "控制中心" },
                     l,
                     r,
-                    if m.warning { 0x799bff } else { ACCENT },
+                    if m.warning {
+                        0x799bff
+                    } else {
+                        gdi(colors.accent)
+                    },
                 ),
-                Part::Right(Widget::Clock) => label(&m.clock, l, r, TEXT),
-                Part::Right(Widget::Cpu) => label(&m.cpu, l, r, TEXT),
-                Part::Right(Widget::Memory) => label(&m.memory, l, r, TEXT),
+                Part::Right(Widget::Clock) => label(&m.clock, l, r, gdi(colors.text)),
+                Part::Right(Widget::Cpu) => label(&m.cpu, l, r, gdi(colors.text)),
+                Part::Right(Widget::Memory) => label(&m.memory, l, r, gdi(colors.text)),
                 Part::Right(Widget::Media) => {
                     if let Some(track) = &m.track {
-                        MediaSlot::new(slot, h).draw(track, dc, h, label);
+                        MediaSlot::new(slot, h).draw(track, dc, h, colors, label);
                     }
                 }
             }

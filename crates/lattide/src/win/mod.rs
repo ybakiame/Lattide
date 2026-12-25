@@ -1,12 +1,12 @@
-use nhwm_config::Config;
-use nhwm_workspace::{Action, Desktop, Rect};
+use lattide_config::Config;
+use lattide_visual_effects::{Backdrop, Capabilities, Frame, Plan, Transition};
+use lattide_workspace::{Action, Desktop, Rect};
 use std::{
     mem::size_of,
     process::Command,
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
-use visual_effects::{Backdrop, Capabilities, Frame, Plan, Transition};
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -21,8 +21,8 @@ mod demo;
 mod native;
 mod scope;
 mod virtual_desktops;
+use lattide_desktop_shell::bar;
 use native::*;
-use nhwm_desktop_shell::bar;
 mod events;
 mod guard;
 mod health;
@@ -39,37 +39,28 @@ pub fn run(cmd: Option<&str>) -> Result<(), String> {
     }
     match cmd {
         Some("--guard") => guard::watch(),
-        Some("recover")=>{if nhwm_control::status().is_some(){return Err("请先退出 NHWM".into())}recovery::recover()},
-        Some("status")=>{println!("{:?}",nhwm_control::snapshot());Ok(())},
-        Some("watch") => {
-            use std::io::Write;
-            let once=std::env::args().nth(2).as_deref()==Some("--once");
-            nhwm_control::watch(|s| {
-                let windows=s.windows.iter().map(|r|serde_json::json!({
-                    "id":r.id, "workspace":r.workspace+1, "column":r.column+1, "row":r.row+1,
-                    "selected":r.selected, "rows":r.rows,
-                    "active":r.active, "floating":r.floating, "tabbed":r.tabbed,
-                    "minimized":r.minimized, "expanded":r.expanded, "width":r.width
-                })).collect::<Vec<_>>();
-                let event=serde_json::json!({"event":"layout","version":1,"workspace":s.current+1,"windows":windows,"paused":s.paused,"warning":s.warning});
-                let mut out=std::io::stdout().lock();
-                writeln!(out,"{event}").and_then(|_|out.flush()).is_ok() && !once
-            })
+        Some("recover") => {
+            if lattide_control::status().is_some() {
+                return Err("请先退出 Lattide".into());
+            }
+            recovery::recover()
         }
         Some("verify") => probe::verify(),
         Some("--fixture") => probe::fixture(),
         Some("--interrupt") => probe::interrupt(),
-        Some(mode @ ("overview" | "settings" | "shortcuts" | "launcher" | "center")) => settings(mode),
+        Some(mode @ ("overview" | "settings" | "shortcuts" | "launcher" | "center")) => {
+            settings(mode)
+        }
         Some("demo") => demo::run(),
         Some("run") | None => manager::run(scope::Scope::from_args()?),
-        _ => Err("nhwm [run|demo|overview|recover|status|watch|check|defaults|verify|settings|shortcuts|launcher|center]".into()),
+        _ => Err(super::USAGE.into()),
     }
 }
 fn settings(mode: &str) -> Result<(), String> {
     Command::new(
         std::env::current_exe()
             .map_err(err)?
-            .with_file_name("nhwm-settings.exe"),
+            .with_file_name("lattide-settings.exe"),
     )
     .arg(format!("--{mode}"))
     .spawn()

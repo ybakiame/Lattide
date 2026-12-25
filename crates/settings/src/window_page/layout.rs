@@ -1,10 +1,10 @@
 //! Controls shared between global layout and per-window placement.
 use crate::{rules::Scope, ui::*};
 use ::ui::{chip::chip, motion, scaled_text};
-use nhwm_config::{Center, Config, Placement, Style, WorkspaceLayout};
+use lattide_config::{Center, Config, Placement, Style, WorkspaceLayout};
 use nsh_core::prelude::*;
 
-pub(super) fn choice(
+pub(crate) fn choice(
     id: &'static str,
     label: &'static str,
     selected: impl Fn() -> bool + 'static,

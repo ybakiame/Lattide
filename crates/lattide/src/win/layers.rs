@@ -1,6 +1,6 @@
 use super::*;
 use guard::Original;
-const CLASS: *const u16 = w!("NHWM.Surface");
+const CLASS: *const u16 = w!("Lattide.Surface");
 struct Surface(HWND, std::cell::Cell<[i32; 3]>);
 impl Drop for Surface {
     fn drop(&mut self) {
@@ -171,7 +171,13 @@ impl Ring {
             }
             let old = SelectObject(dc, dib);
             let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
-            visual_effects::border::outline(pixels, w as usize, h as usize, radius as usize, color);
+            lattide_visual_effects::border::outline(
+                pixels,
+                w as usize,
+                h as usize,
+                radius as usize,
+                color,
+            );
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
@@ -525,21 +531,6 @@ impl Client {
     }
 }
 fn visible_bounds(h: HWND) -> Option<Rect> {
-    // With NC rendering disabled, extended frame bounds include the full
-    // resize gutter. Anchor every effect to the same screen-space client.
-    if guard::frame_suppressed(h) {
-        let mut client = RECT::default();
-        let mut origin = POINT::default();
-        unsafe {
-            if GetClientRect(h, &mut client) != 0
-                && ClientToScreen(h, &mut origin) != 0
-                && client.right > 0
-                && client.bottom > 0
-            {
-                return Some([origin.x, origin.y, client.right, client.bottom]);
-            }
-        }
-    }
     let mut r = RECT::default();
     unsafe {
         (DwmGetWindowAttribute(
@@ -669,7 +660,7 @@ mod tests {
                 cookie: 1,
                 ..Default::default()
             };
-            assert_ne!(SetPropW(h, w!("NHWM.Restore.1"), 1usize as HANDLE), 0);
+            assert_ne!(SetPropW(h, w!("Lattide.Restore.1"), 1usize as HANDLE), 0);
             let mut c = Client::new(o, "resume-test".into());
             let now = Instant::now();
             let settled = now + Duration::from_secs(1);
@@ -793,7 +784,7 @@ mod tests {
     fn composite_corners() {
         unsafe {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let class = w!("NHWM.CornerFixture");
+            let class = w!("Lattide.CornerFixture");
             let instance = GetModuleHandleW(null());
             RegisterClassW(&WNDCLASSW {
                 hInstance: instance,
@@ -918,7 +909,7 @@ mod tests {
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance = GetModuleHandleW(null());
-            let class = w!("NHWM.FrameFixture");
+            let class = w!("Lattide.FrameFixture");
             RegisterClassW(&WNDCLASSW {
                 hInstance: instance,
                 lpszClassName: class,
@@ -993,7 +984,7 @@ mod tests {
                 DWMWA_SYSTEMBACKDROP_TYPE,
                 DWMSBT_MAINWINDOW as u32
             ));
-            let tag = w!("NHWM.Restore.1");
+            let tag = w!("Lattide.Restore.1");
             assert_ne!(SetPropW(h, tag, 1usize as HANDLE), 0);
             let o = Original {
                 id: h as usize,
@@ -1006,13 +997,13 @@ mod tests {
                 ..Default::default()
             };
             let mut c = Client::new(o, "frame-test".into());
-            let mut effects = visual_effects::Effects {
+            let mut effects = lattide_visual_effects::Effects {
                 active: 96,
                 corner_radius: 25,
                 animation_ms: 0,
                 ..Default::default()
             };
-            let render = |c: &mut Client, e: &visual_effects::Effects| {
+            let render = |c: &mut Client, e: &lattide_visual_effects::Effects| {
                 let plan = e.plan(o.rect, true, c.caps);
                 c.tick(Instant::now(), plan, false, true);
             };
@@ -1047,11 +1038,11 @@ mod tests {
                 }
                 assert_eq!(c.layers.radius, i32::from(radius));
                 assert_eq!(
-                    (GetPropW(h, w!("NHWM.CornerMask.1")) as usize >> 56) & 63,
+                    (GetPropW(h, w!("Lattide.CornerMask.1")) as usize >> 56) & 63,
                     radius as usize
                 );
                 // These samples cross the native 8px arc, outside the app.
-                // The NHWM outline may cover the points nearest the large arc.
+                // The Lattide outline may cover the points nearest the large arc.
                 for (idx, &v) in result[..10].iter().enumerate() {
                     assert!(
                         v == 0xffffff || ((v & 255) < ((v >> 8) & 255)),

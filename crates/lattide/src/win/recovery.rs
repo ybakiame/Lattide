@@ -29,7 +29,7 @@ pub fn started(pid: u32) -> Option<u64> {
 }
 fn root() -> Result<PathBuf, String> {
     let path = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA unavailable")?;
-    Ok(PathBuf::from(path).join("NHWM/recovery-v1"))
+    Ok(PathBuf::from(path).join("Lattide/recovery-v1"))
 }
 fn filename(o: &Original) -> String {
     format!("{:x}-{:x}.json", o.cookie, o.id)

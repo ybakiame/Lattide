@@ -1,7 +1,7 @@
 use super::*;
 use std::{cell::RefCell, collections::VecDeque};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
-const CLASS: *const u16 = w!("NHWM.ColumnTabs.1");
+const CLASS: *const u16 = w!("Lattide.ColumnTabs.1");
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {
     Select(usize),
@@ -57,7 +57,7 @@ pub(super) fn create() -> Option<HWND> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             CLASS,
-            w!("NHWM"),
+            w!("Lattide"),
             WS_POPUP,
             0,
             0,

@@ -10,17 +10,38 @@ mod icon;
 pub mod layered;
 #[cfg(windows)]
 mod media;
-use nhwm_config::Config;
-use nhwm_control::Snapshot;
+use lattide_config::Config;
+use lattide_control::Snapshot;
 use std::path::{Path, PathBuf};
 
 /// RGB colours shared by the native status bar and its settings preview.
-pub mod bar_palette {
-    pub const BASE: u32 = 0x161b22;
-    pub const TAB_ACTIVE: u32 = 0x24353c;
-    pub const ACCENT: u32 = 0x76dacc;
-    pub const TEXT: u32 = 0xeaf1f5;
-    pub const MUTED: u32 = 0x88919c;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarPalette {
+    pub base: u32,
+    pub tab_active: u32,
+    pub accent: u32,
+    pub text: u32,
+    pub muted: u32,
+}
+
+pub fn bar_palette(theme: lattide_config::Theme) -> BarPalette {
+    use lattide_config::Theme;
+    match theme {
+        Theme::Minamo => BarPalette {
+            base: 0x161b22,
+            tab_active: 0x24353c,
+            accent: 0x76dacc,
+            text: 0xeaf1f5,
+            muted: 0x88919c,
+        },
+        Theme::Yunagi => BarPalette {
+            base: 0x101117,
+            tab_active: 0x282937,
+            accent: 0xb7b9df,
+            text: 0xe5e6ed,
+            muted: 0x9295aa,
+        },
+    }
 }
 pub fn focus_label(s: &Snapshot, config: Option<&Config>) -> String {
     let Some(exe) = &s.exe else {

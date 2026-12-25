@@ -9,7 +9,7 @@ pub mod windows;
 pub use shortcuts::overview;
 mod ui;
 use ::ui::scaled_text;
-use nhwm_config::{Config, open, save};
+use lattide_config::{Config, open, save};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 use ui::*;
@@ -46,7 +46,6 @@ fn save_preferences(
     Ok(s)
 }
 pub fn editor(path: PathBuf) -> impl IntoElement {
-    let p = palette();
     let input = open(&path);
     let initial = input
         .as_ref()
@@ -55,23 +54,24 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let source = signal(input.unwrap_or_default());
     let index = signal(rules::Scope::Global);
     let error = signal(initial.as_ref().err().cloned().unwrap_or_default());
-    let draft = signal(initial.unwrap_or_else(|_| Config::parse(nhwm_config::DEFAULT).unwrap()));
+    let draft = signal(initial.unwrap_or_else(|_| Config::parse(lattide_config::DEFAULT).unwrap()));
+    effect(move || set_theme(draft.with(|c| c.theme)));
     let saved = signal(draft.get());
     let status = signal(SharedString::from(""));
     let path = std::rc::Rc::new(path);
     let reload = path.clone();
     let save_path = path.clone();
     let window = nsh_core::element::desktop::current_window();
-    let running = signal(nhwm_control::status().is_some());
+    let running = signal(lattide_control::status().is_some());
     set_interval(std::time::Duration::from_secs(1), move || {
-        running.set(nhwm_control::status().is_some())
+        running.set(lattide_control::status().is_some())
     });
     let exit = button(
-        "退出 NHWM",
+        "退出 Lattide",
         || false,
         move || {
-            if nhwm_control::status().is_some()
-                && let Err(e) = nhwm_control::quit()
+            if lattide_control::status().is_some()
+                && let Err(e) = lattide_control::quit()
             {
                 error.set(e);
                 return;
@@ -146,6 +146,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 .into()
             })
             .text_color(move || {
+                let p = palette();
                 if error.get().is_empty() {
                     p.muted
                 } else {
@@ -165,7 +166,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let page = signal(pages::Page::Windows);
     view()
         .size_full()
-        .bg(p.background)
+        .bg(move || palette().background)
         .child(title_bar("桌面设置"))
         .child(pages::navigation(page, open_keys))
         .child(dynamic(move || match page.get() {
@@ -179,7 +180,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nhwm_config::Backdrop;
+    use lattide_config::Backdrop;
     use std::{sync::OnceLock, time::Duration};
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     #[component]
@@ -220,7 +221,7 @@ mod tests {
         assert!(!c.bar && c.bar_floating && c.launcher_icons);
         assert!(c.page_columns && !c.key_echo && !c.bar_media);
         app.press("id:窗口").unwrap();
-        std::fs::write(&path, nhwm_config::DEFAULT).unwrap();
+        std::fs::write(&path, lattide_config::DEFAULT).unwrap();
         app.press("id:保存").unwrap();
         app.wait_for_within("文件已更改，请重新加载", wait).unwrap();
         app.press("id:重新加载").unwrap();

@@ -1,12 +1,9 @@
 // Window regions are owned by USER after SetWindowRgn succeeds. Only replace
 // a region we can reconstruct exactly, including during watchdog recovery.
 use super::*;
-const SHAPE: *const u16 = w!("NHWM.CornerMask.1");
+const SHAPE: *const u16 = w!("Lattide.CornerMask.1");
 
-// Persist the strip mode with the mask so guard recovery does not depend
-// on the current DWM state. Earlier masks kept the entire invisible gutter.
 const ALIGNED: usize = 1 << 63;
-const OUTLINE_ONLY: usize = 1 << 62;
 struct Region(HRGN);
 impl Drop for Region {
     fn drop(&mut self) {
@@ -59,19 +56,9 @@ fn shape(code: usize) -> Option<Region> {
             return None;
         }
         // Keep invisible native resize borders reachable along straight edges.
-        let [left, top, right, bottom] = if code & OUTLINE_ONLY != 0 {
-            [
-                (l - 2).max(0),
-                (t - 2).max(0),
-                width - (r - 2).max(0),
-                height - (b - 2).max(0),
-            ]
-        } else {
-            [0, 0, width, height]
-        };
         for (needed, rect) in [
-            (l + r > 0, [left, t + radius, right, height - b - radius]),
-            (t + b > 0, [l + radius, top, width - r - radius, bottom]),
+            (l + r > 0, [0, t + radius, width, height - b - radius]),
+            (t + b > 0, [l + radius, 0, width - r - radius, height]),
         ] {
             if needed {
                 let [x, y, x2, y2] = rect;
@@ -93,24 +80,6 @@ pub fn can_suppress(h: HWND) -> bool {
     }
 }
 
-// Switching off DWM non-client rendering can asynchronously install a
-// legacy top-only rounding mask. Match the entire region, never just its box.
-fn legacy_frame(h: HWND, current: &Region) -> bool {
-    if !guard::frame_suppressed(h) {
-        return false;
-    }
-    let Some([_, _, width, height]) = rect(h) else {
-        return false;
-    };
-    unsafe {
-        let top = Region(CreateRoundRectRgn(0, 0, width + 1, height + 1, 9, 9));
-        let bottom = Region(CreateRectRgn(0, 9, width, height));
-        !top.0.is_null()
-            && !bottom.0.is_null()
-            && CombineRgn(top.0, top.0, bottom.0, RGN_OR) != 0
-            && EqualRgn(top.0, current.0) != 0
-    }
-}
 pub fn update(h: HWND, visible: Rect, radius: i32) -> bool {
     let Some([x, y, w, height]) = rect(h) else {
         return false;
@@ -130,9 +99,6 @@ pub fn update(h: HWND, visible: Rect, radius: i32) -> bool {
     let mut code = w as usize | ((height as usize) << 16) | ((radius as usize) << 56);
     for (i, v) in margins.into_iter().enumerate() {
         code |= (v as usize) << (32 + 6 * i);
-    }
-    if guard::frame_suppressed(h) {
-        code |= OUTLINE_ONLY;
     }
     apply(h, code | ALIGNED)
 }
@@ -157,7 +123,7 @@ fn apply(h: HWND, code: usize) -> bool {
                 if old == code {
                     return true;
                 }
-            } else if code == 0 || !legacy_frame(h, &current) {
+            } else {
                 if old != 0 {
                     RemovePropW(h, SHAPE);
                 }
@@ -204,7 +170,7 @@ mod tests {
             let (w, h) = (83usize, 72usize);
             let region = shape(w | h << 16 | radius << 56 | ALIGNED).unwrap();
             let mut pixels = vec![0; (w + 4) * (h + 4)];
-            visual_effects::border::outline(&mut pixels, w + 4, h + 4, radius, 0xffffff);
+            lattide_visual_effects::border::outline(&mut pixels, w + 4, h + 4, radius, 0xffffff);
             for y in 0..h {
                 for x in 0..w {
                     let a = pixels[(y + 2) * (w + 4) + x + 2] >> 24;
@@ -221,60 +187,6 @@ mod tests {
                     );
                 }
             }
-        }
-    }
-    #[test]
-    fn resize_strip_stays_under_outline() {
-        let code = 300 | 200 << 16 | 8 << 32 | 8 << 44 | 8 << 50 | 25 << 56;
-        unsafe {
-            let old = shape(code).unwrap();
-            let clipped = shape(code | OUTLINE_ONLY).unwrap();
-            for (x, y) in [(0, 100), (5, 100), (294, 100), (150, 194), (150, 199)] {
-                assert_ne!(PtInRegion(old.0, x, y), 0);
-                assert_eq!(PtInRegion(clipped.0, x, y), 0);
-            }
-            for (x, y) in [
-                (6, 100),
-                (7, 100),
-                (293, 100),
-                (150, 192),
-                (150, 193),
-                (150, 0),
-            ] {
-                assert_ne!(PtInRegion(clipped.0, x, y), 0);
-            }
-        }
-    }
-    #[test]
-    fn legacy_mask_requires_our_frame_override_and_exact_shape() {
-        unsafe {
-            let h = CreateWindowExW(
-                0,
-                w!("STATIC"),
-                null(),
-                WS_POPUP,
-                0,
-                0,
-                300,
-                200,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                null(),
-            );
-            assert!(!h.is_null());
-            let mask = Region(CreateRoundRectRgn(0, 0, 301, 201, 9, 9));
-            let bottom = Region(CreateRectRgn(0, 9, 300, 200));
-            assert_ne!(CombineRgn(mask.0, mask.0, bottom.0, RGN_OR), 0);
-            assert!(!legacy_frame(h, &mask));
-            let cookie = 1usize as HANDLE;
-            SetPropW(h, w!("NHWM.Restore.1"), cookie);
-            SetPropW(h, w!("NHWM.NativeFrame.1"), cookie);
-            assert!(legacy_frame(h, &mask));
-            let pixel = Region(CreateRectRgn(40, 40, 41, 41));
-            CombineRgn(mask.0, mask.0, pixel.0, RGN_DIFF);
-            assert!(!legacy_frame(h, &mask));
-            DestroyWindow(h);
         }
     }
 }

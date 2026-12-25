@@ -1,5 +1,5 @@
 use super::*;
-use nhwm_workspace::Slot;
+use lattide_workspace::Slot;
 use std::collections::HashMap;
 
 pub struct Away {
@@ -25,7 +25,7 @@ pub struct Identity {
     pub(super) title: String,
 }
 impl Identity {
-    pub fn resolve(&self, config: &Config, name: &str) -> nhwm_config::ResolvedWindow {
+    pub fn resolve(&self, config: &Config, name: &str) -> lattide_config::ResolvedWindow {
         config.resolve_window(name, &self.title, &self.class)
     }
     pub fn read(h: HWND) -> Self {
@@ -168,7 +168,7 @@ impl Away {
         &mut self,
         (current, area): (usize, Rect),
         c: &mut layers::Client,
-        (config, effects): (&Config, visual_effects::Effects),
+        (config, effects): (&Config, lattide_visual_effects::Effects),
         fg: usize,
         paused: bool,
         now: Instant,
@@ -182,7 +182,7 @@ impl Away {
         let id = c.original.id;
         let hidden = self.slot.workspace != current;
         if self.expanded {
-            r = nhwm_workspace::expanded_rect(area, config.gap);
+            r = lattide_workspace::expanded_rect(area, config.gap);
         } else if !self.parked
             && let Some(live) = rect(id as HWND)
         {
