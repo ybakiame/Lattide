@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod adaptive;
 mod geometry;
+mod grouping;
+pub use grouping::{DropMode, DropTarget};
 #[cfg(test)]
 mod navigation_tests;
 mod pages;
