@@ -10,9 +10,25 @@ use windows_sys::{
     core::w,
 };
 
+mod receipt;
+pub use receipt::*;
 mod layout;
 pub use layout::*;
 const CLASS: *const u16 = w!("Lattide.Manager.1");
+// A Rust UI component can run on a different thread than the platform's
+// native window pump. Service only this client's own message-only HWND.
+fn drain_client(h: HWND, kind: u32) {
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, h, kind, kind, PM_REMOVE) != 0 {
+            if msg.message == WM_QUIT {
+                PostQuitMessage(msg.wParam as i32);
+                break;
+            }
+            DispatchMessageW(&msg);
+        }
+    }
+}
 fn manager() -> HWND {
     unsafe { FindWindowExW(HWND_MESSAGE, null_mut(), CLASS, null()) }
 }
@@ -82,6 +98,7 @@ pub struct Server {
     h: HWND,
     slots: BTreeMap<Chord, i32>,
     layout: layout::Publisher,
+    recent: std::collections::VecDeque<(usize, usize)>,
     actions: BTreeMap<i32, (usize, String)>,
 }
 impl Server {
@@ -119,6 +136,7 @@ impl Server {
         let mut s = Self {
             h,
             layout: Default::default(),
+            recent: Default::default(),
             slots: Default::default(),
             actions: Default::default(),
         };
@@ -212,7 +230,6 @@ impl Drop for Server {
     }
 }
 
-const REQUEST: u32 = WM_APP + 0x148;
 const STATE: *const u16 = w!("lattide.state.v1");
 const EFFECTS: *const u16 = w!("lattide.effects.v1");
 const PID: *const u16 = w!("lattide.pid.v1");
@@ -235,13 +252,6 @@ impl Server {
             SetPropW(self.h, EFFECTS, flags as HANDLE);
             SetPropW(self.h, PID, pid as HANDLE);
             SetPropW(self.h, STATE, state as HANDLE);
-        }
-    }
-    pub fn request(&self, msg: &MSG) -> Option<Command> {
-        if msg.hwnd == self.h && msg.message == REQUEST && msg.lParam == 1 {
-            Command::decode(msg.wParam)
-        } else {
-            None
         }
     }
 }
@@ -267,18 +277,6 @@ pub fn snapshot() -> Option<Snapshot> {
         warning: state & 32 != 0,
         exe: executable(pid),
     })
-}
-pub fn send(cmd: Command) -> Result<(), String> {
-    let h = manager();
-    if h.is_null() || unsafe { GetPropW(h, STATE) }.is_null() {
-        return Err("管理器未运行或版本不兼容".into());
-    }
-    if Command::decode(cmd.code()) != Some(cmd)
-        || unsafe { PostMessageW(h, REQUEST, cmd.code(), 1) } == 0
-    {
-        return Err("无法发送桌面命令".into());
-    }
-    Ok(())
 }
 pub fn executable(id: u32) -> Option<String> {
     use windows_sys::Win32::System::Threading::*;

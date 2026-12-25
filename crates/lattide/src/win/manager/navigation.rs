@@ -36,6 +36,7 @@ impl Manager {
             .into_iter()
             .map(|r| Entry {
                 id: r.id,
+                instance: self.clients[&r.id].original.cookie,
                 workspace: r.workspace,
                 column: r.column,
                 row: r.row,
@@ -53,6 +54,7 @@ impl Manager {
             if !a.suspended || minimized {
                 windows.push(Entry {
                     id,
+                    instance: self.clients[&id].original.cookie,
                     workspace: a.slot.workspace,
                     active: active == Some(id),
                     floating: a.floating.is_some(),

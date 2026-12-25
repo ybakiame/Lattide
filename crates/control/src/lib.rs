@@ -76,8 +76,28 @@ pub struct Snapshot {
 pub fn snapshot() -> Option<Snapshot> {
     None
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(isize)]
+pub enum Outcome {
+    Accepted = 1,
+    Applied,
+    Unchanged,
+    Rejected,
+}
+
 #[cfg(not(windows))]
-pub fn send(_: Command) -> Result<(), String> {
+pub struct Receipt;
+#[cfg(not(windows))]
+impl Receipt {
+    pub fn poll(&self) -> Result<Option<Outcome>, String> {
+        Err("Lattide 未运行".into())
+    }
+    pub fn wait(&self) -> Result<Outcome, String> {
+        Err("Lattide 未运行".into())
+    }
+}
+#[cfg(not(windows))]
+pub fn send(_: Command) -> Result<Receipt, String> {
     Err("Lattide 未运行".into())
 }
 
@@ -95,6 +115,8 @@ fn protocol() {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Entry {
     pub id: usize,
+    /// Manager-local attachment identity. Reattaching a reused HWND changes it.
+    pub instance: usize,
     pub workspace: usize,
     pub column: usize,
     pub row: usize,
@@ -136,7 +158,7 @@ impl LayoutSubscription {
     pub fn poll(&mut self) -> Result<Option<Layout>, String> {
         Err("管理器未运行".into())
     }
-    pub fn activate(&self, _: usize) -> Result<Activation, String> {
+    pub fn activate(&self, _: usize, _: usize) -> Result<Activation, String> {
         Err("管理器未运行".into())
     }
 }

@@ -262,10 +262,10 @@ pub fn panel() -> impl IntoElement {
         });
         // Keep the keyboard target attached to its HWND while columns change.
         let index = selected.get_untracked();
-        let previous = hits.with_untracked(|v| v.get(index).map(|row| row.entry.id));
+        let previous = hits.with_untracked(|v| v.get(index).map(|row| row.entry.instance));
         let next = rows
             .iter()
-            .position(|r| Some(r.entry.id) == previous)
+            .position(|r| Some(r.entry.instance) == previous)
             .unwrap_or_else(|| index.min(rows.len().saturating_sub(1)));
         hits.set(rows);
         selected.set(next);
@@ -275,8 +275,10 @@ pub fn panel() -> impl IntoElement {
         if pending.with(|p| p.is_some()) {
             return;
         }
-        if let Some(id) = hits.with(|v| v.get(i).map(|r| r.entry.id)) {
-            match feed.with(|s| s.as_ref().map(|sub| sub.activate(id))) {
+        if let Some((id, instance)) =
+            hits.with(|v| v.get(i).map(|r| (r.entry.id, r.entry.instance)))
+        {
+            match feed.with(|s| s.as_ref().map(|sub| sub.activate(id, instance))) {
                 Some(Ok(request)) => {
                     pending.replace(Some(request));
                     error.set("正在切换窗口…".into());

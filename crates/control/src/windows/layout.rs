@@ -2,16 +2,15 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-const REV: *const u16 = w!("lattide.layout.rev.1");
-const HEADER: *const u16 = w!("lattide.layout.header.1");
+const REV: *const u16 = w!("lattide.layout.rev.2");
+const HEADER: *const u16 = w!("lattide.layout.header.2");
 const LISTENER: *const u16 = w!("Lattide.Listener.1");
 const SUBSCRIBE: u32 = WM_APP + 0x149;
 const CHANGED: u32 = WM_APP + 0x14a;
-const ACTIVATE: u32 = WM_APP + 0x14b;
 const LIMIT: usize = 1024;
 
 fn key(index: usize) -> Vec<u16> {
-    format!("lattide.layout.1.{index}")
+    format!("lattide.layout.2.{index}")
         .encode_utf16()
         .chain([0])
         .collect()
@@ -31,12 +30,13 @@ impl Entry {
             | (usize::from(self.selected) << 37)
             | (self.rows.min(LIMIT) << 38)
     }
-    fn unpack(id: usize, n: usize) -> Option<Self> {
-        if id == 0 || !(1..=9).contains(&(n & 15)) {
+    fn unpack(id: usize, instance: usize, n: usize) -> Option<Self> {
+        if id == 0 || instance == 0 || !(1..=9).contains(&(n & 15)) {
             return None;
         }
         Some(Self {
             id,
+            instance,
             workspace: (n & 15) - 1,
             tabbed: n & 16 != 0,
             floating: n & 32 != 0,
@@ -86,15 +86,16 @@ impl Server {
                 if bus.last.as_ref().and_then(|s| s.windows.get(i)) == Some(entry) {
                     continue;
                 }
-                if SetPropW(self.h, key(2 * i).as_ptr(), entry.id as HANDLE) == 0
-                    || SetPropW(self.h, key(2 * i + 1).as_ptr(), entry.pack() as HANDLE) == 0
+                if SetPropW(self.h, key(3 * i).as_ptr(), entry.id as HANDLE) == 0
+                    || SetPropW(self.h, key(3 * i + 1).as_ptr(), entry.pack() as HANDLE) == 0
+                    || SetPropW(self.h, key(3 * i + 2).as_ptr(), entry.instance as HANDLE) == 0
                 {
                     bus.last = None;
                     return;
                 }
             }
             if let Some(old) = &bus.last {
-                for i in state.windows.len() * 2..old.windows.len() * 2 {
+                for i in state.windows.len() * 3..old.windows.len() * 3 {
                     RemovePropW(self.h, key(i).as_ptr());
                 }
             }
@@ -124,13 +125,6 @@ impl Server {
         }
         true
     }
-    pub fn activation(&self, msg: &MSG) -> Option<usize> {
-        if msg.hwnd != self.h || msg.message != ACTIVATE {
-            return None;
-        }
-        let pid = owner(msg.wParam as HWND);
-        (pid != 0 && pid == msg.lParam as u32).then_some(msg.wParam)
-    }
 }
 pub fn layout() -> Option<Layout> {
     read_layout(manager()).map(|(_, state)| state)
@@ -149,7 +143,13 @@ fn read_layout(h: HWND) -> Option<(usize, Layout)> {
             continue;
         }
         let rows = (0..header >> 8)
-            .map(|i| Entry::unpack(get(key(2 * i).as_ptr()), get(key(2 * i + 1).as_ptr())))
+            .map(|i| {
+                Entry::unpack(
+                    get(key(3 * i).as_ptr()),
+                    get(key(3 * i + 2).as_ptr()),
+                    get(key(3 * i + 1).as_ptr()),
+                )
+            })
             .collect::<Option<Vec<_>>>();
         if revision == get(REV) {
             return Some((
@@ -175,7 +175,7 @@ pub fn window_label(id: usize) -> String {
     executable(owner(id as HWND)).unwrap_or_else(|| "无标题窗口".into())
 }
 
-fn owner(h: HWND) -> u32 {
+pub(super) fn owner(h: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(h, &mut pid) };
     pid
@@ -198,7 +198,7 @@ pub struct LayoutSubscription {
     client: HWND,
     revision: usize,
     check: Instant,
-    targets: BTreeMap<usize, u32>,
+    targets: BTreeMap<usize, (u32, usize)>,
 }
 
 impl LayoutSubscription {
@@ -263,6 +263,7 @@ impl LayoutSubscription {
         if owner(self.server) != self.pid {
             return Err("管理器已断开".into());
         }
+        drain_client(self.client, CHANGED);
         let notified = unsafe { GetWindowLongPtrW(self.client, GWLP_USERDATA) != 0 };
         if !notified && Instant::now() < self.check {
             return Ok(None);
@@ -288,28 +289,30 @@ impl LayoutSubscription {
         self.targets = state
             .windows
             .iter()
-            .map(|e| (e.id, owner(e.id as HWND)))
+            .map(|e| (e.id, (owner(e.id as HWND), e.instance)))
             .collect();
         Ok(Some(state))
     }
 
-    pub fn activate(&self, id: usize) -> Result<Activation, String> {
+    pub fn activate(&self, id: usize, instance: usize) -> Result<Activation, String> {
         if owner(self.server) != self.pid {
             return Err("管理器已断开".into());
         }
         let pid = owner(id as HWND);
-        if pid == 0 || self.targets.get(&id) != Some(&pid) {
+        if pid == 0
+            || self.targets.get(&id) != Some(&(pid, instance))
+            || instance >> 32 != self.pid as usize
+        {
             return Err("目标窗口已关闭".into());
         }
         unsafe {
             AllowSetForegroundWindow(self.pid);
-            if PostMessageW(self.server, ACTIVATE, id, pid as isize) == 0 {
-                return Err("无法切换窗口".into());
-            }
         }
         Ok(Activation {
             id,
             pid,
+            instance,
+            receipt: Receipt::post(self.server, instance)?,
             deadline: Instant::now() + Duration::from_millis(1800),
         })
     }
@@ -327,6 +330,8 @@ impl Drop for LayoutSubscription {
 }
 
 pub struct Activation {
+    instance: usize,
+    receipt: Receipt,
     id: usize,
     pid: u32,
     deadline: Instant,
@@ -337,8 +342,13 @@ impl Activation {
     pub fn finished(&self, state: &Layout) -> Result<bool, String> {
         let target = self.id as HWND;
         let entry = state.windows.iter().find(|e| e.id == self.id);
-        if owner(target) != self.pid {
+        if owner(target) != self.pid || entry.is_some_and(|e| e.instance != self.instance) {
             return Err("目标窗口已关闭".into());
+        }
+        match self.receipt.poll()? {
+            Some(Outcome::Rejected) => return Err("目标窗口已离开布局".into()),
+            None => return Ok(false),
+            _ => {}
         }
         if entry.is_some_and(|e| e.active && !e.minimized && e.workspace == state.current)
             && unsafe { GetForegroundWindow() == target && IsIconic(target) == 0 }
@@ -388,6 +398,7 @@ pub fn watch(mut emit: impl FnMut(Layout) -> bool) -> Result<(), String> {
 fn metadata_roundtrip() {
     let entry = Entry {
         id: 123,
+        instance: 55,
         workspace: 8,
         column: 777,
         row: 811,
@@ -400,20 +411,27 @@ fn metadata_roundtrip() {
         minimized: false,
         width: 67,
     };
-    assert_eq!(Entry::unpack(entry.id, entry.pack()), Some(entry));
-    assert_eq!(Entry::unpack(0, 1), None);
-    assert_eq!(Entry::unpack(100, 0), None);
+    assert_eq!(
+        Entry::unpack(entry.id, entry.instance, entry.pack()),
+        Some(entry)
+    );
+    assert_eq!(Entry::unpack(0, 1, 1), None);
+    assert_eq!(Entry::unpack(100, 1, 0), None);
 }
 
 #[test]
 fn active_float_has_no_selected_tab_or_column_size() {
     let entry = Entry {
         id: 74,
+        instance: 99,
         active: true,
         floating: true,
         ..Entry::default()
     };
-    assert_eq!(Entry::unpack(entry.id, entry.pack()), Some(entry));
+    assert_eq!(
+        Entry::unpack(entry.id, entry.instance, entry.pack()),
+        Some(entry)
+    );
 }
 
 #[test]
@@ -438,6 +456,7 @@ fn subscription_coalesces_recovers_and_rejects_stale_targets() {
     assert!(!h.is_null());
     let mut server = Server {
         h,
+        recent: Default::default(),
         slots: Default::default(),
         actions: Default::default(),
         layout: Default::default(),
@@ -459,27 +478,46 @@ fn subscription_coalesces_recovers_and_rejects_stale_targets() {
     assert_eq!(sub.poll().unwrap().unwrap().current, 0);
     publish(&mut server, 1);
     publish(&mut server, 2);
-    unsafe {
-        while PeekMessageW(&mut msg, sub.client, CHANGED, CHANGED, PM_REMOVE) != 0 {
-            DispatchMessageW(&msg);
-        }
-    }
+    // No external message pump. Even with the fallback far away, consume
+    // notifications queued to this client.
+    sub.check = Instant::now() + Duration::from_secs(60);
     assert_eq!(sub.poll().unwrap().unwrap().current, 2);
     assert!(sub.poll().unwrap().is_none());
     server.layout.listeners.clear();
     publish(&mut server, 3);
     sub.check = Instant::now();
     assert_eq!(sub.poll().unwrap().unwrap().current, 3);
-    assert!(sub.activate(h as usize).is_err());
-    let mut request = Activation {
-        id: h as usize,
-        pid: owner(h),
-        deadline: Instant::now() + Duration::from_secs(1),
+    assert!(sub.activate(h as usize, 1).is_err());
+    let instance = ((std::process::id() as usize) << 32) | 10;
+    let mut state = Layout {
+        windows: vec![Entry {
+            id: h as usize,
+            instance,
+            ..Entry::default()
+        }],
+        ..Layout::default()
     };
-    assert_eq!(request.finished(&Layout::default()), Ok(false));
+    server.publish_layout(state.clone());
+    sub.check = Instant::now();
+    assert_eq!(sub.poll().unwrap(), Some(state.clone()));
+    assert!(sub.activate(h as usize, instance + 1).is_err());
+    let mut request = sub.activate(h as usize, instance).unwrap();
+    assert_eq!(request.finished(&state), Ok(false));
+    let mut msg = MSG::default();
+    assert_ne!(
+        unsafe { PeekMessageW(&mut msg, h, receipt::REQUEST, receipt::REQUEST, PM_REMOVE) },
+        0
+    );
+    let action = server.request(&msg).unwrap();
+    assert_eq!(action.operation, Operation::Activate(instance));
+    assert!(server.request(&msg).is_none());
+    action.reply(Outcome::Accepted);
+    assert_eq!(request.receipt.wait(), Ok(Outcome::Accepted));
+    state.windows[0].instance += 1;
+    assert!(request.finished(&state).is_err());
     request.deadline = Instant::now();
     assert!(request.finished(&Layout::default()).is_err());
     drop(server);
     assert!(sub.poll().is_err());
-    assert!(sub.activate(h as usize).is_err());
+    assert!(sub.activate(h as usize, 1).is_err());
 }

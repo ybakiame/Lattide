@@ -1,6 +1,6 @@
 use crate::ui::*;
 use ::ui::{button::surface_button, icon, input::input as ui_input, scaled_text, search as panel};
-use lattide_control::{Command, send, snapshot};
+use lattide_control::{Command, Outcome, Receipt, send, snapshot};
 use lattide_desktop_shell::{focus_label, programs, search};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -44,11 +44,36 @@ pub fn center() -> impl IntoElement {
     };
     refresh();
     set_interval(std::time::Duration::from_millis(500), refresh);
-    let run = move |cmd| match send(cmd) {
-        Err(e) => error.set(e),
-        Ok(()) if cmd == Command::ToggleEffects => error.set(String::new()),
-        Ok(()) => nsh_core::element::desktop::current_window().close(),
+    let pending = stored(None::<(Command, Receipt)>);
+    let run = move |cmd| {
+        if pending.with(|v| v.is_some()) {
+            return;
+        }
+        match send(cmd) {
+            Err(e) => error.set(e),
+            Ok(receipt) => {
+                error.set(String::new());
+                pending.replace(Some((cmd, receipt)));
+            }
+        }
     };
+    let panel = nsh_core::element::desktop::current_window();
+    set_interval(std::time::Duration::from_millis(50), move || {
+        let Some((cmd, result)) = pending.with(|v| v.as_ref().map(|(cmd, r)| (*cmd, r.poll())))
+        else {
+            return;
+        };
+        if matches!(result, Ok(None)) {
+            return;
+        }
+        pending.replace(None);
+        match result {
+            Err(e) => error.set(e),
+            Ok(Some(Outcome::Rejected)) => error.set("管理器未能执行此操作".into()),
+            _ if cmd == Command::ToggleEffects => refresh(),
+            _ => panel.close(),
+        }
+    });
     let mut workspaces = option_group(palette);
     for (i, key) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
         .into_iter()

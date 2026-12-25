@@ -6,7 +6,7 @@ use guard::Guard;
 use layers::Client;
 use std::collections::{HashMap, HashSet};
 
-use lattide_control::{Command as Request, Server};
+use lattide_control::{Command as Request, Operation, Outcome, Server};
 // Adding a newly discovered window normally cancels Maximize. On desktop
 // return the original tile should remain expanded even if it was joined last.
 fn restore_selection(desk: &mut Desktop, focus: usize, expanded: bool) {
@@ -428,7 +428,37 @@ impl Manager {
             _ => self.select(id),
         }
     }
-    fn dispatch(&mut self, cmd: Request) {
+    fn execute(&mut self, op: Operation) -> Outcome {
+        match op {
+            Operation::Command(cmd) => self.dispatch(cmd),
+            Operation::Activate(instance) => {
+                let Some(id) = self
+                    .clients
+                    .values()
+                    .find(|c| c.original.cookie == instance && c.original.valid())
+                    .map(|c| c.original.id)
+                else {
+                    return Outcome::Rejected;
+                };
+                if !self.life.identity.contains_key(&id)
+                    || self
+                        .life
+                        .away
+                        .get(&id)
+                        .is_some_and(|a| a.suspended && unsafe { IsIconic(id as HWND) == 0 })
+                {
+                    return Outcome::Rejected;
+                }
+                self.select(id);
+                if unsafe { GetForegroundWindow() == id as HWND } {
+                    Outcome::Applied
+                } else {
+                    Outcome::Accepted
+                }
+            }
+        }
+    }
+    fn dispatch(&mut self, cmd: Request) -> Outcome {
         let mode = match cmd {
             Request::Launcher => "launcher",
             Request::Center => "center",
@@ -437,19 +467,28 @@ impl Manager {
             Request::Shortcuts => "shortcuts",
             Request::ToggleEffects => {
                 self.paused = !self.paused;
-                return;
+                return Outcome::Applied;
             }
             Request::Workspace(n) => {
+                if self.desk.current == usize::from(n) {
+                    return Outcome::Unchanged;
+                }
                 self.apply_layout(Workspace(usize::from(n)), false);
-                return;
+                return Outcome::Applied;
             }
             Request::Width => {
+                if self.desk.focused().is_none() {
+                    return Outcome::Rejected;
+                }
                 self.apply_layout(Width, false);
-                return;
+                return Outcome::Applied;
             }
         };
         if let Err(e) = settings(mode) {
-            eprintln!("{e}")
+            eprintln!("{e}");
+            Outcome::Rejected
+        } else {
+            Outcome::Accepted
         }
     }
     fn key(&mut self, id: usize) -> bool {
@@ -602,11 +641,9 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                 }
                 if server.subscribe(&msg) {
                     continue;
-                } else if let Some(id) = server.activation(&msg) {
-                    m.select(id);
-                    due = Instant::now();
-                } else if let Some(cmd) = server.request(&msg) {
-                    m.dispatch(cmd);
+                } else if let Some(request) = server.request(&msg) {
+                    let outcome = m.execute(request.operation);
+                    request.reply(outcome);
                     due = Instant::now();
                 } else if msg.message == WM_HOTKEY {
                     if let Some((action, label)) = server.action(msg.wParam) {

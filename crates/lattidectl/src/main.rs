@@ -1,4 +1,4 @@
-use lattide_control::{self as control, Command, Layout};
+use lattide_control::{self as control, Command, Layout, Outcome};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
@@ -6,7 +6,8 @@ const USAGE: &str = "lattidectl <command>
   status | watch [--once]
   workspace <1..9> | width | toggle-effects
   launcher | overview | center | settings | shortcuts
-  quit";
+  quit
+  Append --result to a desktop command for a JSON receipt.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -48,7 +49,22 @@ fn execute(args: &[&str]) -> Result<(), String> {
         }
         #[cfg(not(windows))]
         ["watch"] => return Err("Window management requires Windows.".into()),
-        _ => return control::send(command(args).ok_or(USAGE)?),
+        _ => {
+            let plain = args.strip_suffix(&["--result"]);
+            let outcome = control::send(command(plain.unwrap_or(args)).ok_or(USAGE)?)?.wait()?;
+            if plain.is_some() {
+                let status = match outcome {
+                    Outcome::Applied => "applied",
+                    Outcome::Accepted => "accepted",
+                    Outcome::Unchanged => "unchanged",
+                    Outcome::Rejected => "rejected",
+                };
+                println!("{}", json!({"result":status}));
+            }
+            if outcome == Outcome::Rejected {
+                return Err("管理器拒绝了操作，请检查当前窗口和工作区".into());
+            }
+        }
     }
     Ok(())
 }
