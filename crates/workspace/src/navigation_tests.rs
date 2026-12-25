@@ -210,3 +210,52 @@ fn tabbed_column_rebuild_and_move_preserve_other_tabs() {
     d.focus(20);
     assert_eq!(visible(&mut d, true), [20]);
 }
+
+#[test]
+fn overview_jump_after_tab_rebuild_preserves_columns_and_scroll() {
+    let mut d = Desktop::default();
+    d.add(1, 50);
+    d.add_at(2, 50, 0, Placement::Stack, true);
+    d.command(ToggleTabs, false);
+    d.add(3, 50);
+    d.add(4, 50);
+    assert_eq!(visible(&mut d, false), [3, 4]);
+    assert_eq!(d.strips[0].scroll, 500);
+
+    // A background tab is minimized and recreated while the user is elsewhere.
+    d.command(Workspace(1), false);
+    d.add(5, 67);
+    let slot = d.take(1).unwrap();
+    d.put(10, slot);
+    assert_eq!(d.focused(), Some(5));
+    d.command(PreviousWorkspace, false);
+    assert_eq!(visible(&mut d, false), [3, 4]);
+    assert_eq!(d.strips[0].scroll, 500);
+    assert_eq!(d.strips[0].cols[0].selected, 2);
+    let before = d.snapshot();
+
+    // Selecting a row from the overview brings its column into the viewport.
+    d.focus(10);
+    assert_eq!(visible(&mut d, false), [10, 3]);
+    assert_eq!(d.strips[0].scroll, 0);
+    assert_eq!(d.strips[0].cols[0].selected, 10);
+    let shape = |rows: &[WindowInfo]| {
+        rows.iter()
+            .map(|r| (r.id, r.workspace, r.column, r.row, r.width))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shape(&d.snapshot()), shape(&before));
+    d.command(Right, false);
+    d.command(Right, false);
+    assert_eq!(visible(&mut d, false), [3, 4]);
+    assert_eq!(d.strips[0].scroll, 500);
+    d.command(Workspace(2), true);
+    assert_eq!(visible(&mut d, false), [4]);
+    d.command(PreviousWorkspace, false);
+    assert_eq!(visible(&mut d, false), [10, 3]);
+    d.command(Left, false);
+    assert_eq!(d.focused(), Some(10));
+    d.command(Expel, false);
+    assert_eq!(d.strips[0].cols.len(), 3);
+    assert!(d.strips[0].cols.iter().all(|column| column.width == 50));
+}
