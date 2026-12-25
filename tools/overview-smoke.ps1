@@ -68,15 +68,29 @@ try {
     $chat=Find-StaticControl Text "group-third"
     if($code.Current.Name -notmatch "Code.*第 1 列.*2 个标签" -or $chat.Current.Name -notmatch "Chat"){throw "Incorrect workspace or column heading"}
     $current=Find-StaticControl Button "window-first"
-    if($current.Current.Name -notmatch "已选中.*标签 1/2" -or $current.Current.Name -match "已聚焦"){throw "Inactive column lost its selected row"}
+    if($current.Current.Name -notmatch "已选中.*标签 1/2" -or $current.Current.Name -match "布局焦点"){throw "Inactive column lost its selected row"}
     $query=Find-StaticControl Edit "overview-query"
     $query.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("Code")
     Start-Sleep -Milliseconds 400
     $row=Find-StaticControl Button "window-second"
     if($row.Current.Name -notmatch "Code.*标签 2/2" -or $row.Current.Name -match "已选中"){throw "Filtered hidden tab"}
+    # UIA InvokePattern does not bring the overview to the foreground.
+    if([Demo]::GetForegroundWindow() -ne $h){
+        $command='(New-Object -ComObject WScript.Shell).AppActivate('+$ui.Id+')'
+        Start-Process powershell.exe -ArgumentList "-NoProfile -Command $command" -Wait
+        Wait-Condition { [Demo]::GetForegroundWindow() -eq $h } 'overview foreground'
+    }
     $row.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    if(!$ui.WaitForExit(4000)){throw "overview did not close"}
+    if(!$ui.WaitForExit(4000)){
+        $focus=[Demo]::GetForegroundWindow().ToInt64()
+        $state=& $ctl watch --once |ConvertFrom-Json
+        $chosen=@($state.windows | Where-Object {$_.active})
+        Save-Window 'overview-failure'
+        throw "overview did not close, foreground $focus, overview $($h.ToInt64()), selected $($chosen.id)"
+    }
     Start-Sleep -Milliseconds 600
+    $active=(& $ctl watch --once|ConvertFrom-Json).windows | Where-Object {$_.active}
+    if([Demo]::GetForegroundWindow().ToInt64() -ne $active.id){throw 'Overview closed before target became foreground'}
     $beforeReload=Get-Columns
     $config=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
     [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$config.Replace('bar = true','bar = false'))
@@ -84,11 +98,12 @@ try {
     Send-Command 79
     Wait-Overview
     Find-StaticControl Button "window-second"|Out-Null
-    Close-Overview
     [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$config)
     Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero } "recreate bar"
     if($beforeReload -ne (Get-Columns)){throw 'Recreating bar changed layout'}
     Write-Output "PASS CLI, title hit, keyboard without bar and column preservation"
+    $filter=(Find-StaticControl Edit 'overview-query').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $filter.SetValue("Demo")
     & $ctl quit
     if(!$p.WaitForExit(5000) -or !$watch.WaitForExit(4000)){throw "exit"}
     $states=@(Get-Content -LiteralPath $events|ForEach-Object {$_|ConvertFrom-Json})
@@ -100,6 +115,23 @@ try {
     $target=@($states[-1].windows | Where-Object {$_.active})
     if($target.Count -ne 1 -or $target[0].id -ne $tabs[1].id -or !$target[0].selected -or !$target[0].tabbed){throw "Hidden tab was not activated"}
     Write-Output "PASS Overview UIA, grouping, selected tabs, workspace search, hidden tab activation, IPC and stream shutdown"
+    # The CLI stream ends with its publisher. The existing overview stays open.
+    function Has-OverviewControl([string]$type,[string]$id) {
+        try {Find-StaticControl $type $id|Out-Null;return $true} catch {return $false}
+    }
+    Wait-Condition { Has-OverviewControl Text 'overview-empty' } 'disconnected state'
+    if(Has-OverviewControl Button 'window-first'){throw 'stale rows after disconnect'}
+    $p=Start-Process "$Bin\lattide.exe" -ArgumentList demo -PassThru
+    Wait-Condition { Has-OverviewControl Button 'window-third' } 'overview reconnect'
+    if($ui.HasExited -or (Has-OverviewControl Text 'overview-empty')){throw 'overview lost connection'}
+    $filter=(Find-StaticControl Edit 'overview-query').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    if($filter.Current.Value -ne 'Demo'){throw 'query lost during reconnect'}
+    $restarted=& $ctl watch --once|ConvertFrom-Json
+    if($restarted.windows.Count -ne 3 -or $restarted.workspace -ne 1){throw 'unexpected layout after restart'}
+    Close-Overview
+    & $ctl quit
+    if(!$p.WaitForExit(5000)){throw 'restarted manager exit'}
+    Write-Output 'PASS disconnect cleared stale rows, same overview reconnected, no action replay'
 } finally {
     if($ui -and !$ui.HasExited){$ui.CloseMainWindow()|Out-Null}
     if($p -and !$p.HasExited){$p.Kill();$p.WaitForExit()}
