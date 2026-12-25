@@ -8,6 +8,7 @@ use lattide_config::Config;
 use lattide_config::Widget;
 use lattide_control::Command;
 use media_widget::MediaSlot;
+pub use slots::Action;
 use slots::{Layout, Slot};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -59,9 +60,9 @@ impl Model {
 }
 thread_local! {
     static MODEL:RefCell<Model>=RefCell::default();
-    static CLICK:std::cell::Cell<Option<Command>>=const{std::cell::Cell::new(None)};
+    static CLICK:std::cell::Cell<Option<Action>>=const{std::cell::Cell::new(None)};
 }
-pub fn click() -> Option<Command> {
+pub fn click() -> Option<Action> {
     CLICK.take()
 }
 pub fn height() -> i32 {
@@ -82,7 +83,7 @@ pub struct Bar {
     floating: bool,
     echo: Option<(Instant, String)>,
     meter: usage::Meter,
-    panel: Option<std::process::Child>,
+    panels: [Option<switcher::Attached>; 2],
 }
 impl Drop for Bar {
     fn drop(&mut self) {
@@ -129,7 +130,7 @@ impl Bar {
                 floating,
                 echo: None,
                 meter: Default::default(),
-                panel: None,
+                panels: [None, None],
             })
         }
     }
@@ -262,7 +263,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             0
         }
         WM_RBUTTONUP => {
-            CLICK.set(Some(Command::Settings));
+            CLICK.set(Some(Action::Dispatch(Command::Settings)));
             0
         }
         _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
@@ -427,6 +428,7 @@ fn paint(dc: HDC, m: &Model) {
                         gdi(colors.accent)
                     },
                 ),
+                Widget::Volume => label("音量", l, r, gdi(colors.text)),
                 Widget::Clock => label(&m.clock, l, r, gdi(colors.text)),
                 Widget::Cpu => label(&m.cpu, l, r, gdi(colors.text)),
                 Widget::Memory => label(&m.memory, l, r, gdi(colors.text)),

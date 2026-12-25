@@ -11,6 +11,8 @@ fn Settings() -> impl IntoElement {
                 lattide_settings::shell::launcher().into_element()
             } else if matches!(mode().as_str(), "--overview" | "--switcher") {
                 lattide_settings::windows::panel(dock()).into_element()
+            } else if let Some(d) = dock() {
+                lattide_settings::popup::utility(d).into_element()
             } else if mode() == "--center" {
                 lattide_settings::shell::center().into_element()
             } else if mode() == "--shortcuts" {
@@ -22,13 +24,18 @@ fn Settings() -> impl IntoElement {
         .into_element()
 }
 #[cfg(windows)]
-fn dock() -> Option<lattide_settings::windows::Dock> {
-    if mode() != "--switcher" {
-        return None;
-    }
+fn dock() -> Option<lattide_settings::popup::Dock> {
+    use lattide_desktop_shell::switcher::Panel;
+    let kind = match mode().as_str() {
+        "--switcher" => Panel::Switcher,
+        "--calendar" => Panel::Calendar,
+        "--volume" => Panel::Volume,
+        _ => return None,
+    };
     let mut args = std::env::args().skip(2);
-    Some(lattide_settings::windows::Dock {
-        pinned: args.next()? == "sidebar",
+    Some(lattide_settings::popup::Dock {
+        kind,
+        pinned: kind == Panel::Switcher && args.next()? == "sidebar",
         owner: args.next()?.parse().ok()?,
         generation: args.next()?.parse().ok()?,
     })
@@ -40,25 +47,33 @@ fn mode() -> String {
 #[cfg(windows)]
 fn main() -> impl std::process::Termination {
     use nsh_platform_windows as platform;
-    let initial = dock().and_then(|d| d.anchor().map(|a| a.bounds(d.pinned)));
-    if mode() == "--switcher" && initial.is_none() {
+    let initial = dock().and_then(|d| d.anchor().map(|a| a.place(d.kind, d.pinned)));
+    if matches!(mode().as_str(), "--switcher" | "--calendar" | "--volume") && initial.is_none() {
         std::process::exit(0);
     }
     let (title, size, min) = if let Some([_, _, w, h]) = initial {
-        ("Lattide · 工作区窗口", (w as i32, h as i32), 320)
+        (
+            match mode().as_str() {
+                "--calendar" => "Lattide · 日历",
+                "--volume" => "Lattide · 音量",
+                _ => "Lattide · 工作区窗口",
+            },
+            (w as i32, h as i32),
+            300,
+        )
     } else if mode() == "--launcher" {
         ("Lattide · 应用启动器", (620, 620), 500)
     } else if mode() == "--overview" {
         ("Lattide · 窗口概览", (800, 660), 600)
     } else if mode() == "--center" {
-        ("Lattide · 控制中心", (580, 560), 470)
+        ("Lattide · 控制中心", (580, 690), 470)
     } else if mode() == "--shortcuts" {
         ("Lattide · 快捷键总览", (980, 820), 840)
     } else {
         ("Lattide · 桌面设置", (840, 860), 530)
     };
     let mut options = nsh_core::desktop::MainWindowOptions::from_json(&serde_json::json!({
-        "title":title,"minSize":{"width":min,"height":if initial.is_some(){280}else{440}},"defaultPosition":"center"
+        "title":title,"minSize":{"width":min,"height":if initial.is_some(){size.1.min(280)}else{440}},"defaultPosition":"center"
     }))
     .unwrap();
     if let Some([x, y, w, h]) = initial {

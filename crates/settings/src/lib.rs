@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod pages;
+pub mod popup;
 mod preview;
 mod rules;
 pub mod shell;

@@ -1,69 +1,6 @@
 //! The same list can follow the title or stay at the right edge.
 use super::*;
 use ::ui::icon::{self, Lucide};
-use lattide_desktop_shell::switcher::Anchor;
-
-#[derive(Clone, Copy)]
-pub struct Dock {
-    pub owner: usize,
-    pub generation: usize,
-    pub pinned: bool,
-}
-
-impl Dock {
-    pub fn anchor(self) -> Option<Anchor> {
-        #[cfg(windows)]
-        {
-            lattide_desktop_shell::bar::panel_anchor(self.owner, self.generation)
-        }
-        #[cfg(not(windows))]
-        {
-            None
-        }
-    }
-    pub(super) fn follow(
-        self,
-        pinned: Signal<bool>,
-        pending: Stored<Option<Activation>>,
-        items: Signal<Vec<Item>>,
-    ) {
-        let win = nsh_core::element::desktop::current_window();
-        let dismiss = win.clone();
-        win.on_focus_change(move |focused| {
-            if !focused && !pinned.get_untracked() && pending.with(|p| p.is_none()) {
-                dismiss.close();
-            }
-        });
-        let last = stored(None);
-        let align = move || {
-            let Some(anchor) = self.anchor() else {
-                win.close();
-                return;
-            };
-            let mut bounds = anchor.bounds(pinned.get());
-            // Keep the top edge fixed when a workspace gains or loses rows.
-            // Filtering inside a workspace should not resize the panel.
-            if !pinned.get() {
-                let rows = items.with(|v| v.len().clamp(1, 3));
-                bounds[3] = bounds[3].min(206. + rows as f32 * 92.);
-            }
-            if last.get() != Some(bounds) {
-                last.replace(Some(bounds));
-                let [x, y, w, h] = bounds;
-                win.set_bounds(nsh_core::desktop::WindowFrame {
-                    x: Some(px(x)),
-                    y: Some(px(y)),
-                    width: Some(px(w)),
-                    height: Some(px(h)),
-                    animated: Some(false),
-                });
-            }
-        };
-        effect(align.clone());
-        set_interval(Duration::from_millis(180), align);
-    }
-}
-
 pub(super) fn toolbar(pinned: Signal<bool>, workspace: Signal<Option<usize>>) -> impl IntoElement {
     let win = nsh_core::element::desktop::current_window();
     view()

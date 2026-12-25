@@ -1,8 +1,8 @@
 //! Search across Lattide workspaces on the current Windows desktop.
 mod dock;
+use crate::popup::Dock;
 use crate::ui::*;
 use ::ui::{input::input as ui_input, scaled_text, search};
-pub use dock::Dock;
 use lattide_control::{Activation, Entry, Layout, LayoutSubscription, window_label};
 use nsh_core::prelude::*;
 use std::time::{Duration, Instant};
@@ -228,7 +228,11 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
     let snapshot = stored(Layout::default());
     let pending = stored(None::<Activation>);
     if let Some(d) = dock {
-        d.follow(pinned, pending, items);
+        d.follow(
+            pinned,
+            move || pending.with(|p| p.is_none()),
+            move || 206. + items.with(|v| v.len().clamp(1, 3)) as f32 * 92.,
+        );
     }
     let retry = stored(Instant::now());
     let next_title = stored(Instant::now());

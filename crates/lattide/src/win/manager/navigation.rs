@@ -21,8 +21,7 @@ impl Manager {
         let foreground = if self
             .bar
             .as_ref()
-            .and_then(bar::Bar::panel_pid)
-            .is_some_and(|panel| panel == pid(self.last_fg as HWND))
+            .is_some_and(|bar| bar.owns_panel(pid(self.last_fg as HWND)))
         {
             self.life.last_client.unwrap_or(self.last_fg)
         } else {

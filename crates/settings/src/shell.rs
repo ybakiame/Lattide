@@ -133,13 +133,14 @@ pub fn center() -> impl IntoElement {
         .child(
             scroll().flex_1().child(
                 view()
-                    .p_6()
-                    .gap_5()
+                    .p_5()
+                    .gap_4()
                     .child(
                         section("工作区")
                             .description(move || label.get())
                             .child(view().px_5().pb_4().flex_row().child(workspaces)),
                     )
+                    .child(section("音量").child(crate::popup::volume::controls(false)))
                     .child(
                         section("当前会话")
                             .child(

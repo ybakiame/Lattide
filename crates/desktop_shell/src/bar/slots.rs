@@ -1,8 +1,15 @@
 //! One geometry snapshot drives both rendering and pointer input.
 use crate::WidgetSkin;
+use crate::switcher::Panel;
 use Widget::*;
 use lattide_config::{Config, Widget};
 use lattide_control::Command;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Dispatch(Command),
+    Open(Panel),
+}
+use Action::{Dispatch, Open};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Slot {
@@ -13,12 +20,16 @@ pub(super) struct Slot {
     pub skin: WidgetSkin,
 }
 impl Slot {
-    pub fn command(self) -> Option<Command> {
+    pub fn command(self) -> Option<Action> {
         match self.widget {
-            Launcher => Some(Command::Launcher),
-            Workspaces => self.workspace.map(|(i, _)| Command::Workspace(i as u8)),
-            Title => Some(Command::Overview),
-            Center | Clock => Some(Command::Center),
+            Launcher => Some(Dispatch(Command::Launcher)),
+            Workspaces => self
+                .workspace
+                .map(|(i, _)| Dispatch(Command::Workspace(i as u8))),
+            Title => Some(Open(Panel::Switcher)),
+            Center => Some(Dispatch(Command::Center)),
+            Clock => Some(Open(Panel::Calendar)),
+            Volume => Some(Open(Panel::Volume)),
             Cpu | Memory | Media => None,
         }
     }
@@ -63,6 +74,7 @@ impl Layout<'_> {
             (Title, 4),
             (Clock, 2),
             (Center, 3),
+            (Volume, 2),
             (Media, 3),
             (Cpu, 3),
             (Memory, 3),
@@ -220,9 +232,9 @@ mod tests {
                 .and_then(|s| s.command())
         };
         assert_eq!(click(4), None);
-        assert_eq!(click(5), Some(Command::Center));
-        assert_eq!(click(1000), Some(Command::Overview));
-        assert_eq!(click(1999), Some(Command::Workspace(1)));
+        assert_eq!(click(5), Some(Open(Panel::Calendar)));
+        assert_eq!(click(1000), Some(Open(Panel::Switcher)));
+        assert_eq!(click(1999), Some(Dispatch(Command::Workspace(1))));
         assert_eq!(slots[slots.len() - 2].workspace, Some((0, true)));
         assert_eq!(slots.last().unwrap().workspace, Some((1, false)));
     }

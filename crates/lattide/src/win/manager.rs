@@ -450,16 +450,26 @@ impl Manager {
             }
         }
     }
-    fn bar_action(&mut self, cmd: Request) -> Result<(), String> {
-        use lattide_config::TitleAction;
-        if cmd == Request::Overview && self.config.title_action != TitleAction::Overview {
-            if let Some(bar) = &mut self.bar {
-                let mut command = panel_command("switcher")?;
-                command.arg(self.config.title_action.key());
-                bar.toggle_panel(&mut command).map_err(err)?;
+    fn bar_action(&mut self, action: bar::Action) -> Result<(), String> {
+        use lattide_desktop_shell::switcher::Panel;
+        match action {
+            bar::Action::Dispatch(cmd) => {
+                self.dispatch(cmd);
             }
-        } else {
-            self.dispatch(cmd);
+            bar::Action::Open(Panel::Switcher)
+                if self.config.title_action == lattide_config::TitleAction::Overview =>
+            {
+                self.dispatch(Request::Overview);
+            }
+            bar::Action::Open(panel) => {
+                if let Some(bar) = &mut self.bar {
+                    let mut command = panel_command(panel.mode())?;
+                    if panel == Panel::Switcher {
+                        command.arg(self.config.title_action.key());
+                    }
+                    bar.toggle_panel(panel, &mut command).map_err(err)?;
+                }
+            }
         }
         Ok(())
     }
@@ -850,7 +860,9 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
     }
     m.shell_layout();
     m.bar.as_ref().unwrap().probe_click();
-    let hit = bar::click().ok_or("bar hit test")?;
+    let Some(bar::Action::Dispatch(hit)) = bar::click() else {
+        return Err("bar hit test".into());
+    };
     if hit != Request::Workspace(0) || bar::click().is_some() || m.dispatch(hit) != Outcome::Applied
     {
         return Err("bar action count".into());

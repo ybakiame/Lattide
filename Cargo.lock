@@ -1203,6 +1203,7 @@ dependencies = [
 name = "lattide-settings"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "lattide-config",
  "lattide-control",
  "lattide-desktop-shell",
