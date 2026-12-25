@@ -5,6 +5,7 @@ mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout};
 pub mod shortcuts;
 mod tabs;
+mod theme;
 pub use lattide_visual_effects::{Backdrop, Effects};
 use serde::Deserialize;
 use std::{
@@ -13,9 +14,10 @@ use std::{
     path::{Path, PathBuf},
 };
 pub use tabs::{TabMode, TabSettings};
+pub use theme::{Appearance, Rgb, ThemeColors};
 pub const DEFAULT: &str = include_str!("../../../lattide.toml");
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     #[default]
@@ -48,6 +50,10 @@ fn bar_radius() -> u8 {
 pub struct Config {
     #[serde(default)]
     pub theme: Theme,
+    #[serde(default)]
+    pub theme_colors: ThemeColors,
+    #[serde(skip)]
+    border_overrides: [bool; 2],
     pub gap: i32,
     pub column_width: u8,
     #[serde(default)]
@@ -211,32 +217,13 @@ impl Config {
             (false, self.effects.clone())
         }
     }
-    pub fn set_theme(&mut self, next: Theme) {
-        let (old_active, old_inactive) = self.theme.border_colors();
-        let (new_active, new_inactive) = next.border_colors();
-        if self.effects.active_border.eq_ignore_ascii_case(old_active) {
-            self.effects.active_border = new_active.into();
-        }
-        if self
-            .effects
-            .inactive_border
-            .eq_ignore_ascii_case(old_inactive)
-        {
-            self.effects.inactive_border = new_inactive.into();
-        }
-        self.theme = next;
-    }
     pub fn parse(src: &str) -> Result<Self, String> {
         let mut c: Self = toml::from_str(src).map_err(|e| e.to_string())?;
         let raw: toml::Table = toml::from_str(src).map_err(|e| e.to_string())?;
         let effects_table = raw.get("effects").and_then(toml::Value::as_table);
-        let (default_active, default_inactive) = c.theme.border_colors();
-        if effects_table.is_none_or(|t| !t.contains_key("active_border")) {
-            c.effects.active_border = default_active.into();
-        }
-        if effects_table.is_none_or(|t| !t.contains_key("inactive_border")) {
-            c.effects.inactive_border = default_inactive.into();
-        }
+        c.border_overrides = ["active_border", "inactive_border"]
+            .map(|key| effects_table.is_some_and(|t| t.contains_key(key)));
+        c.set_appearance(c.appearance());
         if !(0..=64).contains(&c.gap) || !(20..=100).contains(&c.column_width) {
             return Err("间距需为 0–64，列宽为 20–100".into());
         }
@@ -331,16 +318,46 @@ impl Config {
         if self.column_width != old.column_width {
             d["column_width"] = value(i64::from(self.column_width));
         }
-        let mut effects_baseline = old.effects.clone();
-        let (theme_active, theme_inactive) = self.theme.border_colors();
-        let effects_table = d.get("effects").and_then(|v| v.as_table_like());
-        if effects_table.is_none_or(|t| !t.contains_key("active_border")) {
-            effects_baseline.active_border = theme_active.into();
+        edit_section(
+            &mut d,
+            "theme_colors",
+            &old.theme_colors,
+            &self.theme_colors,
+        )?;
+        if self.theme_colors == ThemeColors::default() && old.theme_colors != self.theme_colors {
+            d.remove("theme_colors");
         }
-        if effects_table.is_none_or(|t| !t.contains_key("inactive_border")) {
-            effects_baseline.inactive_border = theme_inactive.into();
+        // Omitted borders are derived, so a theme change alone must not add an effects table.
+        let mut baseline = old.effects.clone();
+        if !self.border_overrides[0] {
+            baseline
+                .active_border
+                .clone_from(&self.effects.active_border);
         }
-        edit_section(&mut d, "effects", &effects_baseline, &self.effects)?;
+        if !self.border_overrides[1] {
+            baseline
+                .inactive_border
+                .clone_from(&self.effects.inactive_border);
+        }
+        edit_section(&mut d, "effects", &baseline, &self.effects)?;
+        for (i, (name, color)) in [
+            ("active_border", &self.effects.active_border),
+            ("inactive_border", &self.effects.inactive_border),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if self.border_overrides[i] && !old.border_overrides[i] {
+                if !d.contains_key("effects") {
+                    d["effects"] = toml_edit::Item::Table(Default::default());
+                }
+                d["effects"][name] = value(color.as_str());
+            } else if !self.border_overrides[i]
+                && let Some(t) = d.get_mut("effects").and_then(|v| v.as_table_like_mut())
+            {
+                t.remove(name);
+            }
+        }
         edit_section(&mut d, "tabs", &old.tabs, &self.tabs)?;
         if self.shortcuts != old.shortcuts {
             if !d.contains_key("shortcuts") {
@@ -502,7 +519,7 @@ mod tests {
         let e = c.resolve("WindowsTerminal.exe").1;
         assert_eq!((e.active, e.inactive, e.dim), (80, 92, 25));
         c.rules.remove(0);
-        c.effects.active_border = "#ffffff".into();
+        c.set_border(true, Some("#ffffff".into()));
         c.effects.animation_ms = 0;
         let text = c.edit(&src).unwrap();
         assert_eq!(Config::parse(&text).unwrap(), c);
@@ -659,7 +676,7 @@ corner_radius = 14
         Config::parse(&config.edit(&updated).unwrap()).unwrap(),
         config
     );
-    config.effects.active_border = "#123456".into();
+    config.set_border(true, Some("#123456".into()));
     config.set_theme(Theme::Yunagi);
     assert_eq!(config.effects.active_border, "#123456");
     let custom = config.edit(&updated).unwrap();

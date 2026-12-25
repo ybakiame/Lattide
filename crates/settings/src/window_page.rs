@@ -91,6 +91,57 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
     .test_id("effects");
     let preview_border = signal(None);
     let labels = color_labels();
+    let border = move |focused: bool, color: String| {
+        if index.get() == rules::Scope::Global {
+            draft.update(|c| c.set_border(focused, Some(color)));
+        } else if focused {
+            assign!(active_border, color)
+        } else {
+            assign!(inactive_border, color)
+        }
+    };
+    let border_row = move |focused: bool, label, id, reset| {
+        let control = ::ui::picker::color_button(
+            palette,
+            id,
+            label,
+            labels,
+            move || {
+                if focused {
+                    scoped().active_border
+                } else {
+                    scoped().inactive_border
+                }
+            },
+            move |color| preview_border.set(color.map(|rgb| (focused, rgb))),
+            move |s| border(focused, s),
+        );
+        setting_row(
+            palette,
+            label,
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(when(
+                    move || {
+                        index.get() == rules::Scope::Global
+                            && draft.with(|c| c.border_overrides()[usize::from(!focused)])
+                    },
+                    move || {
+                        labelled_button(
+                            "跟随主题",
+                            reset,
+                            format!("{label}跟随主题"),
+                            || false,
+                            move || draft.update(|c| c.set_border(focused, None)),
+                        )
+                    },
+                ))
+                .child(control),
+        )
+        .divided(true)
+    };
     let visuals = section("窗口效果")
         .hidden_when(move || {
             draft.with(|c| match index.get() {
@@ -131,38 +182,18 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
                 .child(effect!("窗口圆角", 0., 32., 1., " px", corner_radius)),
         )
         .child(effect!("过渡时长", 0., 1000., 5., " ms", animation_ms))
-        .child(
-            setting_row(
-                palette,
-                "聚焦边框",
-                ::ui::picker::color_button(
-                    palette,
-                    "border-active",
-                    "聚焦边框",
-                    labels,
-                    move || scoped().active_border,
-                    move |color| preview_border.set(color.map(|rgb| (true, rgb))),
-                    move |s| assign!(active_border, s),
-                ),
-            )
-            .divided(true),
-        )
-        .child(
-            setting_row(
-                palette,
-                "失焦边框",
-                ::ui::picker::color_button(
-                    palette,
-                    "border-inactive",
-                    "失焦边框",
-                    labels,
-                    move || scoped().inactive_border,
-                    move |color| preview_border.set(color.map(|rgb| (false, rgb))),
-                    move |s| assign!(inactive_border, s),
-                ),
-            )
-            .divided(true),
-        );
+        .child(border_row(
+            true,
+            "聚焦边框",
+            "border-active",
+            "border-follow-active",
+        ))
+        .child(border_row(
+            false,
+            "失焦边框",
+            "border-inactive",
+            "border-follow-inactive",
+        ));
     let layout = section("滚动平铺")
         .hidden_when(move || index.get() != rules::Scope::Global)
         .child(
