@@ -31,13 +31,13 @@ function Wait-Forms([scriptblock]$test,[string]$name){
  }until((& $test))
 }
 if([Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero){throw "Exit the running Lattide instance first."}
-function Simulate-Drag($form,[int]$dx,[int]$dw,[bool]$locked=$false){
+function Simulate-Drag($form,[int]$dx,[int]$dw,[bool]$locked=$false,[int]$dh=0){
  $before=$form.Bounds
  $h=$form.Handle
  [Demo]::NotifyWinEvent(10,$h,0,0)
  $timerDrag=[Diagnostics.Stopwatch]::StartNew()
  Wait-Forms { $timerDrag.ElapsedMilliseconds -gt 140 } "move start"
- $form.SetBounds(($form.Left+$dx),$form.Top,($form.Width+$dw),$form.Height)
+ $form.SetBounds(($form.Left+$dx),$form.Top,($form.Width+$dw),($form.Height+$dh))
  $requested=$form.Bounds
  Wait-Forms { $timerDrag.ElapsedMilliseconds -gt 780 } "hold"
  if($form.Bounds -ne $requested){throw "snapped during drag $requested -> $($form.Bounds)"}
@@ -106,6 +106,10 @@ try{
  Send-Command 72
  Send-Command 44
  Wait-Forms { $a.Bottom+$gap -eq $b.Top -and $a.Left -eq $b.Left } "stack"
+ $other=$b.Bounds
+ Simulate-Drag $a 0 0 $true -60
+ if($b.Bounds -ne $other){throw "Stack sibling changed after locked drag"}
+ Write-Output "PASS locked stack height and sibling position"
  # Remove every row in a stack, then restore the first removed window first.
  $a.WindowState="Minimized"
  Wait-Forms { $b.Height -gt 0.8*[Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height } "first row suspended"
