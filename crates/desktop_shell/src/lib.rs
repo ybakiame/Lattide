@@ -10,6 +10,7 @@ mod icon;
 pub mod layered;
 #[cfg(windows)]
 mod media;
+pub mod switcher;
 use lattide_config::Config;
 use lattide_control::Snapshot;
 use std::path::{Path, PathBuf};

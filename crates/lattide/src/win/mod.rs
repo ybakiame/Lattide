@@ -56,15 +56,17 @@ pub fn run(cmd: Option<&str>) -> Result<(), String> {
         _ => Err(super::USAGE.into()),
     }
 }
-fn settings(mode: &str) -> Result<(), String> {
-    Command::new(
+fn panel_command(mode: &str) -> Result<Command, String> {
+    let mut cmd = Command::new(
         std::env::current_exe()
             .map_err(err)?
             .with_file_name("lattide-settings.exe"),
-    )
-    .arg(format!("--{mode}"))
-    .spawn()
-    .map_err(err)?;
+    );
+    cmd.arg(format!("--{mode}"));
+    Ok(cmd)
+}
+fn settings(mode: &str) -> Result<(), String> {
+    panel_command(mode)?.spawn().map_err(err)?;
     Ok(())
 }
 fn err(e: std::io::Error) -> String {

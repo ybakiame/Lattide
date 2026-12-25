@@ -17,6 +17,7 @@ pub struct Lifecycle {
     pub bounds: HashMap<usize, Rect>,
     pub pending_focus: Option<(usize, Instant)>,
     pub last_float: Option<usize>,
+    pub last_client: Option<usize>,
 }
 #[derive(PartialEq)]
 pub struct Identity {
@@ -39,6 +40,9 @@ impl Identity {
 impl Lifecycle {
     pub fn forget(&mut self, id: usize, desk: &mut Desktop, rebuild: bool) {
         self.bounds.remove(&id);
+        if self.last_client == Some(id) {
+            self.last_client = None;
+        }
         if self.last_float == Some(id) {
             self.last_float = None;
         }

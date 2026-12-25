@@ -228,6 +228,11 @@ impl Manager {
                             self.desktops.set_width(c.column_width);
                             self.desk.set_width(c.column_width)
                         }
+                        if c.title_action != self.config.title_action
+                            && let Some(bar) = &mut self.bar
+                        {
+                            bar.dismiss_panel();
+                        }
                         self.config = c;
                         self.warning = false;
                     }
@@ -282,6 +287,9 @@ impl Manager {
         }
         self.animate = !switched && motion();
         self.reconcile(ids, unsafe { GetForegroundWindow() } as usize);
+        if self.life.identity.contains_key(&self.last_fg) {
+            self.life.last_client = Some(self.last_fg);
+        }
         Ok(())
     }
     fn area(&self) -> Rect {
@@ -305,22 +313,6 @@ impl Manager {
     fn render(&mut self, now: Instant, refresh: bool) -> bool {
         let paged = self.sync_layout();
         let area = self.area();
-        let counts = self.counts();
-        if let Some(bar) = &mut self.bar
-            && refresh
-        {
-            bar.update(
-                work(),
-                &self.config,
-                self.desk.current,
-                counts,
-                self.desk
-                    .focused()
-                    .map(|i| title(i as HWND))
-                    .unwrap_or_default(),
-                self.warning,
-            );
-        }
         let mut busy = false;
         if refresh {
             for (&id, a) in &mut self.life.away {
@@ -457,6 +449,26 @@ impl Manager {
                 }
             }
         }
+    }
+    fn bar_action(&mut self, cmd: Request) -> Result<(), String> {
+        use lattide_config::TitleAction;
+        if cmd == Request::Overview && self.config.title_action != TitleAction::Overview {
+            if let Some(bar) = &mut self.bar {
+                let mut command = panel_command("switcher")?;
+                command.arg(self.config.title_action.key());
+                bar.toggle_panel(&mut command).map_err(err)?;
+            }
+        } else {
+            self.dispatch(cmd);
+        }
+        Ok(())
+    }
+    fn shell_layout(&mut self) -> lattide_control::Layout {
+        let snapshot = self.layout_snapshot();
+        if let Some(bar) = &mut self.bar {
+            bar.update(work(), &self.config, &snapshot);
+        }
+        snapshot
     }
     fn dispatch(&mut self, cmd: Request) -> Outcome {
         let mode = match cmd {
@@ -684,7 +696,9 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             due = Instant::now();
         }
         if let Some(n) = bar::click() {
-            m.dispatch(n);
+            if let Err(e) = m.bar_action(n) {
+                eprintln!("{e}");
+            }
             due = Instant::now();
         }
         let now = Instant::now();
@@ -725,7 +739,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                     .resolve(&m.config, &m.clients[&id].name)
                     .effects
             });
-            server.publish_layout(m.layout_snapshot());
+            server.publish_layout(m.shell_layout());
             server.publish(
                 m.desk.current,
                 m.paused,
@@ -834,6 +848,7 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
     if m.desk.counts()[..2] != [2, 1] {
         return Err("workspace counts".into());
     }
+    m.shell_layout();
     m.bar.as_ref().unwrap().probe_click();
     let hit = bar::click().ok_or("bar hit test")?;
     if hit != Request::Workspace(0) || bar::click().is_some() || m.dispatch(hit) != Outcome::Applied

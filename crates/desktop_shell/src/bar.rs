@@ -1,5 +1,7 @@
 mod media_widget;
 mod slots;
+mod switcher;
+pub use switcher::panel_anchor;
 mod usage;
 use crate::media::Track;
 use lattide_config::Config;
@@ -80,6 +82,7 @@ pub struct Bar {
     floating: bool,
     echo: Option<(Instant, String)>,
     meter: usage::Meter,
+    panel: Option<std::process::Child>,
 }
 impl Drop for Bar {
     fn drop(&mut self) {
@@ -126,21 +129,23 @@ impl Bar {
                 floating,
                 echo: None,
                 meter: Default::default(),
+                panel: None,
             })
         }
     }
     pub fn notify(&mut self, message: String) {
         self.echo = Some((Instant::now() + Duration::from_millis(1450), message));
     }
-    pub fn update(
-        &mut self,
-        area: [i32; 4],
-        config: &Config,
-        current: usize,
-        counts: [usize; 9],
-        title: String,
-        warning: bool,
-    ) {
+    pub fn update(&mut self, area: [i32; 4], config: &Config, layout: &lattide_control::Layout) {
+        let current = layout.current;
+        let warning = layout.warning;
+        let counts = layout.counts();
+        let title = layout
+            .windows
+            .iter()
+            .find(|w| w.active)
+            .map(|w| lattide_control::window_label(w.id))
+            .unwrap_or_default();
         let [x, y, width, ..] = area;
         let inset = margin(config);
         let (x, y, width) = (x + inset, y + inset, (width - 2 * inset).max(1));
@@ -224,6 +229,7 @@ impl Bar {
                     SWP_SHOWWINDOW | SWP_NOACTIVATE,
                 );
             }
+            self.update_anchor(&m.slots);
             MODEL.with_borrow_mut(|old| {
                 if *old != m {
                     *old = m;

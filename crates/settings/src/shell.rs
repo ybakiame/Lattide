@@ -243,7 +243,14 @@ pub fn launcher() -> impl IntoElement {
     ];
     const PAGE: usize = ROWS.len();
     let win = nsh_core::element::desktop::current_window();
-    on_key("escape", move |_| win.close());
+    on_key_with(
+        "escape",
+        KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| win.close(),
+    );
     let entries = signal(programs());
     let hits = signal(entries.with(|v| search(v, "")));
     let selected = signal(0usize);
@@ -296,7 +303,7 @@ pub fn launcher() -> impl IntoElement {
             }
         }
     };
-    let pages = page_controls(selected, count, PAGE, ["launcher-prev", "launcher-next"]);
+    let pages = page_controls(selected, count, || PAGE, ["launcher-prev", "launcher-next"]);
     let input = ui_input(palette, "搜索应用")
         .test_id("launcher-query")
         .auto_focus(true)

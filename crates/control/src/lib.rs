@@ -111,7 +111,7 @@ fn protocol() {
     }
 }
 
-/// Numeric snapshot metadata. Window titles are queried only in the local overview.
+/// Numeric snapshot metadata. Window titles are queried locally by the shell.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Entry {
     pub id: usize,
@@ -137,6 +137,15 @@ pub struct Layout {
     pub paused: bool,
     pub warning: bool,
     pub windows: Vec<Entry>,
+}
+impl Layout {
+    pub fn counts(&self) -> [usize; 9] {
+        let mut counts = [0; 9];
+        for w in &self.windows {
+            counts[w.workspace] += 1;
+        }
+        counts
+    }
 }
 #[cfg(not(windows))]
 pub fn layout() -> Option<Layout> {

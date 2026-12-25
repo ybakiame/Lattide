@@ -14,21 +14,26 @@ pub(super) fn placement(p: lattide_config::Placement) -> lattide_workspace::Plac
 }
 
 impl Manager {
-    pub(super) fn counts(&self) -> [usize; 9] {
-        let mut counts = self.desk.counts();
-        for a in self.life.away.values() {
-            counts[a.slot.workspace] += 1;
-        }
-        counts
-    }
     pub(super) fn layout_snapshot(&self) -> Layout {
         let current = self.desk.current;
+        // Opening a selector lends it keyboard focus. Preserve the active
+        // floating client in the snapshot while the selector is foreground.
+        let foreground = if self
+            .bar
+            .as_ref()
+            .and_then(bar::Bar::panel_pid)
+            .is_some_and(|panel| panel == pid(self.last_fg as HWND))
+        {
+            self.life.last_client.unwrap_or(self.last_fg)
+        } else {
+            self.last_fg
+        };
         let active = self
             .life
             .away
-            .get(&self.last_fg)
-            .filter(|a| !a.suspended)
-            .map(|_| self.last_fg)
+            .get(&foreground)
+            .filter(|a| a.slot.workspace == current && !a.suspended)
+            .map(|_| foreground)
             .or_else(|| self.desk.focused());
         let mut windows: Vec<_> = self
             .desk

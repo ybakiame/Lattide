@@ -1,6 +1,8 @@
 //! Search across Lattide workspaces on the current Windows desktop.
+mod dock;
 use crate::ui::*;
 use ::ui::{input::input as ui_input, scaled_text, search};
+pub use dock::Dock;
 use lattide_control::{Activation, Entry, Layout, LayoutSubscription, window_label};
 use nsh_core::prelude::*;
 use std::time::{Duration, Instant};
@@ -84,20 +86,21 @@ const ROWS: [(&str, &str); 6] = [
     ("window-fifth", "group-fifth"),
     ("window-sixth", "group-sixth"),
 ];
-fn starts_group(rows: &[Item], index: usize) -> bool {
-    rows.get(index).is_some_and(|row| {
-        index.is_multiple_of(ROWS.len()) || row.group() != rows[index - 1].group()
-    })
+fn starts_group(rows: &[Item], index: usize, size: usize) -> bool {
+    rows.get(index)
+        .is_some_and(|row| index.is_multiple_of(size) || row.group() != rows[index - 1].group())
 }
 
 fn window_list(
     hits: Signal<Vec<Item>>,
     selected: Signal<usize>,
+    compact: bool,
+    size: impl Fn() -> usize + Copy + 'static,
     open: impl Fn(usize) + Copy + 'static,
 ) -> impl IntoElement {
     let mut list = view().gap_2();
     for (n, (id, group_id)) in ROWS.into_iter().enumerate() {
-        let index = move || selected.get() / ROWS.len() * ROWS.len() + n;
+        let index = move || selected.get() / size() * size() + n;
         let cursor = move || selected.get() == index();
         let read =
             move |f: fn(&Item) -> String| hits.with(|v| v.get(index()).map(f).unwrap_or_default());
@@ -113,7 +116,7 @@ fn window_list(
             })
         };
         list = list.child(when(
-            move || hits.with(|rows| starts_group(rows, index())),
+            move || n < size() && hits.with(|rows| starts_group(rows, index(), size())),
             move || {
                 text(heading)
                     .test_id(group_id)
@@ -127,13 +130,43 @@ fn window_list(
             },
         ));
         list = list.child(when(
-            move || hits.with(|v| index() < v.len()),
+            move || n < size() && hits.with(|v| index() < v.len()),
             move || {
-                search::result_row(palette, title, cursor, marked, None)
+                let leading = dock::leading(
+                    move || {
+                        hits.with(|rows| {
+                            rows.get(index())
+                                .map(|r| (&r.entry).into())
+                                .unwrap_or(dock::LucideKind::Window)
+                        })
+                    },
+                    cursor,
+                );
+                let note = move || {
+                    if compact {
+                        read(|r| {
+                            let e = &r.entry;
+                            if e.tabbed {
+                                format!("标签 {}/{}", e.row + 1, e.rows)
+                            } else if e.rows > 1 {
+                                format!("第 {} 行", e.row + 1)
+                            } else if e.expanded {
+                                "铺满".into()
+                            } else if e.active {
+                                "当前".into()
+                            } else {
+                                String::new()
+                            }
+                        })
+                    } else {
+                        details()
+                    }
+                };
+                search::result_row(palette, title, cursor, marked, Some(leading))
                     .test_id(id)
                     .spoken(move || format!("{}，{}，{}", heading(), title(), details()).into())
-                    .gap(16.)
-                    .child(search::detail(palette, details, cursor, marked))
+                    .gap(if compact { 8. } else { 16. })
+                    .child(search::detail(palette, note, cursor, marked))
                     .on_press(move || open(index()))
             },
         ));
@@ -141,11 +174,46 @@ fn window_list(
     list
 }
 
-pub fn panel() -> impl IntoElement {
+fn cursor_after_refresh(old: &[Item], index: usize, rows: &[Item], follow: bool) -> usize {
+    let active = |items: &[Item]| {
+        items
+            .iter()
+            .find(|i| i.entry.active)
+            .map(|r| r.entry.instance)
+    };
+    if follow
+        && active(old) != active(rows)
+        && let Some(i) = rows.iter().position(|r| r.entry.active)
+    {
+        return i;
+    }
+    let previous = old.get(index).map(|r| r.entry.instance);
+    rows.iter()
+        .position(|r| Some(r.entry.instance) == previous)
+        .unwrap_or_else(|| index.min(rows.len().saturating_sub(1)))
+}
+
+pub fn panel(dock: Option<Dock>) -> impl IntoElement {
+    let compact = dock.is_some();
+    let pinned = signal(dock.is_some_and(|d| d.pinned));
+    let page_size = move || {
+        if compact && !pinned.get() {
+            3
+        } else {
+            ROWS.len()
+        }
+    };
     load_theme();
     let win = nsh_core::element::desktop::current_window();
     let dismiss = win.clone();
-    on_key("escape", move |_| dismiss.close());
+    on_key_with(
+        "escape",
+        KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| dismiss.close(),
+    );
     let config = lattide_config::open(&lattide_config::path())
         .ok()
         .and_then(|s| lattide_config::Config::parse(&s).ok());
@@ -159,6 +227,9 @@ pub fn panel() -> impl IntoElement {
     let feed = stored(None::<LayoutSubscription>);
     let snapshot = stored(Layout::default());
     let pending = stored(None::<Activation>);
+    if let Some(d) = dock {
+        d.follow(pinned, pending, items);
+    }
     let retry = stored(Instant::now());
     let next_title = stored(Instant::now());
     let refresh = move || {
@@ -196,8 +267,11 @@ pub fn panel() -> impl IntoElement {
             match result {
                 Ok(true) => {
                     pending.replace(None);
-                    win.close();
-                    return;
+                    if !pinned.get_untracked() {
+                        win.close();
+                        return;
+                    }
+                    error.set(String::new());
                 }
                 Err(message) => {
                     pending.replace(None);
@@ -212,13 +286,14 @@ pub fn panel() -> impl IntoElement {
         }
         next_title.replace(Instant::now() + Duration::from_millis(900));
         let s = snapshot.get();
-        let mut totals = [0usize; 9];
+        let totals = s.counts();
         let next: Vec<_> = s
             .windows
             .into_iter()
+            .filter(|entry| !compact || entry.workspace == s.current)
             .map(|entry| {
                 let i = entry.workspace;
-                totals[i] += 1;
+
                 let name = config
                     .as_ref()
                     .map(|c| c.workspace_names[i].as_str())
@@ -238,7 +313,10 @@ pub fn panel() -> impl IntoElement {
         let n = config
             .as_ref()
             .map_or(9, |c| c.workspace_count(s.current, &totals));
-        if filter.get().is_some_and(|i| i >= n) {
+        if compact && filter.get() != Some(s.current) {
+            filter.set(Some(s.current));
+            selected.set(0);
+        } else if !compact && filter.get().is_some_and(|i| i >= n) {
             filter.set(None);
         }
         if slots.get() != n {
@@ -262,11 +340,7 @@ pub fn panel() -> impl IntoElement {
         });
         // Keep the keyboard target attached to its HWND while columns change.
         let index = selected.get_untracked();
-        let previous = hits.with_untracked(|v| v.get(index).map(|row| row.entry.instance));
-        let next = rows
-            .iter()
-            .position(|r| Some(r.entry.instance) == previous)
-            .unwrap_or_else(|| index.min(rows.len().saturating_sub(1)));
+        let next = hits.with_untracked(|old| cursor_after_refresh(old, index, &rows, compact));
         hits.set(rows);
         selected.set(next);
     });
@@ -291,13 +365,17 @@ pub fn panel() -> impl IntoElement {
     let pages = page_controls(
         selected,
         count,
-        ROWS.len(),
+        page_size,
         ["overview-prev", "overview-next"],
     );
     let input = ui_input(palette, "查找窗口")
         .test_id("overview-query")
         .auto_focus(true)
-        .placeholder("搜索窗口标题或工作区名称")
+        .placeholder(if compact {
+            "搜索当前工作区的窗口"
+        } else {
+            "搜索窗口标题或工作区名称"
+        })
         .large()
         .on_change(move |s: &str| {
             query.set(s.into());
@@ -308,65 +386,74 @@ pub fn panel() -> impl IntoElement {
         filter.set(ws);
         selected.set(0);
     };
-    let mut tabs = option_group(palette).child(option_button(
-        palette,
-        "overview-all",
-        "全部",
-        move || filter.get().is_none(),
-        move || choose(None),
-    ));
-    for (i, (label, id)) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
-        .into_iter()
-        .zip([
-            "ws-one", "ws-two", "ws-three", "ws-four", "ws-five", "ws-six", "ws-seven", "ws-eight",
-            "ws-nine",
-        ])
-        .enumerate()
-    {
-        tabs = tabs.child(when(
-            move || i < slots.get(),
+    let tabs = (!compact).then(|| {
+        let mut tabs = option_group(palette).child(option_button(
+            palette,
+            "overview-all",
+            "全部",
+            move || filter.get().is_none(),
+            move || choose(None),
+        ));
+        for (i, (label, id)) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+            .into_iter()
+            .zip([
+                "ws-one", "ws-two", "ws-three", "ws-four", "ws-five", "ws-six", "ws-seven",
+                "ws-eight", "ws-nine",
+            ])
+            .enumerate()
+        {
+            tabs = tabs.child(when(
+                move || i < slots.get(),
+                move || {
+                    option_button(
+                        palette,
+                        id,
+                        label,
+                        move || filter.get() == Some(i),
+                        move || choose(Some(i)),
+                    )
+                },
+            ));
+        }
+        view().flex_row().child(tabs).into_element()
+    });
+    let results = view()
+        .child(window_list(hits, selected, compact, page_size, open))
+        .child(when(
+            move || count() == 0,
             move || {
-                option_button(
-                    palette,
-                    id,
-                    label,
-                    move || filter.get() == Some(i),
-                    move || choose(Some(i)),
-                )
+                text(move || {
+                    if connected.get() && compact && query.get().is_empty() {
+                        "当前工作区没有窗口"
+                    } else if connected.get() {
+                        "没有匹配的窗口"
+                    } else {
+                        "正在等待 Lattide 管理器"
+                    }
+                })
+                .test_id("overview-empty")
+                .px_4()
+                .py_6()
+                .text_size(scaled_text(15.))
+                .text_color(move || palette().muted)
             },
         ));
-    }
-    let results = view().child(window_list(hits, selected, open)).child(when(
-        move || count() == 0,
-        move || {
-            text(move || {
-                if connected.get() {
-                    "没有匹配的窗口"
-                } else {
-                    "正在等待 Lattide 管理器"
-                }
-            })
-            .test_id("overview-empty")
-            .px_4()
-            .py_6()
-            .text_size(scaled_text(15.))
-            .text_color(move || palette().muted)
-        },
-    ));
     view()
         .size_full()
         .bg(move || palette().background)
-        .child(title_bar("窗口概览"))
-        .child(search::body(
-            input,
-            Some(view().flex_row().child(tabs).into_element()),
-            results,
-        ))
+        .child(if compact {
+            dock::toolbar(pinned, filter).into_element()
+        } else {
+            title_bar("窗口概览").into_element()
+        })
+        .child(search::body(input, tabs, results))
         .child(search::footer(
             palette,
             move || {
                 if !connected.get() {
                     "连接后会自动刷新".into()
+                } else if compact && error.get().is_empty() {
+                    format!("{} 个窗口  ·  Enter 切换", count())
                 } else if error.get().is_empty() {
                     format!("{} 个窗口  ·  ↑ ↓ 选择  ·  Enter 切换", count())
                 } else {
@@ -405,6 +492,7 @@ mod tests {
         Item {
             entry: Entry {
                 id,
+                instance: id,
                 tabbed: true,
                 row,
                 rows: 2,
@@ -414,6 +502,23 @@ mod tests {
             title: format!("Window {id}"),
             workspace: "Code".into(),
         }
+    }
+
+    #[test]
+    fn switcher_follows_active_but_keeps_explicit_choice_and_discards_closed_instances() {
+        let mut rows = vec![tab(1, 0), tab(2, 1), tab(3, 0)];
+        rows[1].entry.active = true;
+        assert_eq!(cursor_after_refresh(&[], 0, &rows, true), 1);
+        let mut next = rows.clone();
+        next.swap(0, 2);
+        assert_eq!(cursor_after_refresh(&rows, 0, &next, true), 2);
+        next[1].entry.active = false;
+        next[2].entry.active = true;
+        assert_eq!(cursor_after_refresh(&rows, 2, &next, true), 2);
+        assert_eq!(cursor_after_refresh(&rows, 2, &next, false), 0);
+        next.remove(2);
+        assert_eq!(cursor_after_refresh(&rows, 2, &next[..1], true), 0);
+        assert_eq!(cursor_after_refresh(&rows, 2, &[], true), 0);
     }
 
     #[test]
@@ -438,7 +543,7 @@ mod tests {
         }
         rows[7].entry.minimized = true;
         let groups: Vec<_> = (0..=rows.len())
-            .filter(|&i| starts_group(&rows, i))
+            .filter(|&i| starts_group(&rows, i, ROWS.len()))
             .collect();
         assert_eq!(groups, [0, 2, 3, 4, 6, 7]);
     }
@@ -453,17 +558,23 @@ mod tests {
                 active.entry.active = true;
                 let items = signal(vec![tab(1, 0), tab(2, 1), active]);
                 let cursor = signal(0);
-                window_list(items, cursor, move |i| {
-                    cursor.set(i);
-                    items.update(|rows| {
-                        for (index, item) in rows.iter_mut().enumerate() {
-                            item.entry.active = index == i;
-                            if item.entry.column == 0 {
-                                item.entry.selected = index == i;
+                window_list(
+                    items,
+                    cursor,
+                    false,
+                    || ROWS.len(),
+                    move |i| {
+                        cursor.set(i);
+                        items.update(|rows| {
+                            for (index, item) in rows.iter_mut().enumerate() {
+                                item.entry.active = index == i;
+                                if item.entry.column == 0 {
+                                    item.entry.selected = index == i;
+                                }
                             }
-                        }
-                    });
-                })
+                        });
+                    },
+                )
             })
             .into_element()
     }

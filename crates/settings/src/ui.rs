@@ -153,7 +153,7 @@ pub fn title_bar(label: &'static str) -> impl IntoElement {
 pub fn page_controls(
     selected: Signal<usize>,
     count: impl Fn() -> usize + Copy + 'static,
-    size: usize,
+    size: impl Fn() -> usize + Copy + 'static,
     [previous, next]: [&'static str; 2],
 ) -> impl IntoElement {
     let step = move |delta| {
@@ -163,13 +163,19 @@ pub fn page_controls(
                 .min(count().saturating_sub(1))
         })
     };
-    let page = size as isize;
-    on_key("down", move |_| step(1));
-    on_key("up", move |_| step(-1));
-    on_key("pagedown", move |_| step(page));
-    on_key("pageup", move |_| step(-page));
+    let page = move || size() as isize;
+    // The single-line query keeps focus while the list handles vertical navigation.
+    let keys = KeyOptions {
+        when: nsh_core::keymap::When::Always,
+        repeat: true,
+        ..Default::default()
+    };
+    on_key_with("down", keys, move |_| step(1));
+    on_key_with("up", keys, move |_| step(-1));
+    on_key_with("pagedown", keys, move |_| step(page()));
+    on_key_with("pageup", keys, move |_| step(-page()));
     when(
-        move || count() > size,
+        move || count() > size(),
         move || {
             view()
                 .flex_row()
@@ -179,14 +185,14 @@ pub fn page_controls(
                     previous,
                     "上一页",
                     || false,
-                    move || step(-page),
+                    move || step(-page()),
                 ))
                 .child(labelled_button(
                     "下一页",
                     next,
                     "下一页",
                     || false,
-                    move || step(page),
+                    move || step(page()),
                 ))
         },
     )
@@ -216,5 +222,48 @@ pub fn color_labels() -> ::ui::picker::ColorLabels {
         ],
         cancel: "取消",
         confirm: "确定",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[component]
+    fn SearchPager() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("pager")
+            .content(|| {
+                let selected = signal(0usize);
+                view()
+                    .child(
+                        ui_input(palette, "查找")
+                            .test_id("pager-query")
+                            .auto_focus(true)
+                            .on_change(|_: &str| {}),
+                    )
+                    .child(text(move || format!("row {}", selected.get())))
+                    .child(page_controls(selected, || 8, || 3, ["prev", "next"]))
+            })
+            .into_element()
+    }
+    #[test]
+    fn navigate_while_editing_search() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<SearchPager>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let wait = std::time::Duration::from_secs(1);
+        app.wait_for_within("id:pager-query", wait).unwrap();
+        app.type_text("id:pager-query", "code").unwrap();
+        for (key, i) in [
+            ("down", 1),
+            ("pagedown", 4),
+            ("up", 3),
+            ("pageup", 0),
+            ("up", 0),
+        ] {
+            app.press_key(key).unwrap();
+            app.wait_for_within(&format!("row {i}"), wait).unwrap();
+        }
     }
 }

@@ -9,8 +9,8 @@ fn Settings() -> impl IntoElement {
         .content(|| {
             if mode() == "--launcher" {
                 lattide_settings::shell::launcher().into_element()
-            } else if mode() == "--overview" {
-                lattide_settings::windows::panel().into_element()
+            } else if matches!(mode().as_str(), "--overview" | "--switcher") {
+                lattide_settings::windows::panel(dock()).into_element()
             } else if mode() == "--center" {
                 lattide_settings::shell::center().into_element()
             } else if mode() == "--shortcuts" {
@@ -22,13 +22,31 @@ fn Settings() -> impl IntoElement {
         .into_element()
 }
 #[cfg(windows)]
+fn dock() -> Option<lattide_settings::windows::Dock> {
+    if mode() != "--switcher" {
+        return None;
+    }
+    let mut args = std::env::args().skip(2);
+    Some(lattide_settings::windows::Dock {
+        pinned: args.next()? == "sidebar",
+        owner: args.next()?.parse().ok()?,
+        generation: args.next()?.parse().ok()?,
+    })
+}
+#[cfg(windows)]
 fn mode() -> String {
     std::env::args().nth(1).unwrap_or_default()
 }
 #[cfg(windows)]
 fn main() -> impl std::process::Termination {
     use nsh_platform_windows as platform;
-    let (title, size, min) = if mode() == "--launcher" {
+    let initial = dock().and_then(|d| d.anchor().map(|a| a.bounds(d.pinned)));
+    if mode() == "--switcher" && initial.is_none() {
+        std::process::exit(0);
+    }
+    let (title, size, min) = if let Some([_, _, w, h]) = initial {
+        ("Lattide · 工作区窗口", (w as i32, h as i32), 320)
+    } else if mode() == "--launcher" {
         ("Lattide · 应用启动器", (620, 620), 500)
     } else if mode() == "--overview" {
         ("Lattide · 窗口概览", (800, 660), 600)
@@ -40,9 +58,16 @@ fn main() -> impl std::process::Termination {
         ("Lattide · 桌面设置", (840, 860), 530)
     };
     let mut options = nsh_core::desktop::MainWindowOptions::from_json(&serde_json::json!({
-        "title":title,"minSize":{"width":min,"height":440},"defaultPosition":"center"
+        "title":title,"minSize":{"width":min,"height":if initial.is_some(){280}else{440}},"defaultPosition":"center"
     }))
     .unwrap();
+    if let Some([x, y, w, h]) = initial {
+        options.default_position = Some(nsh_core::desktop::WindowPosition::At(Point::new(
+            px(x),
+            px(y),
+        )));
+        options.default_size = Some(Size::new(px(w), px(h)));
+    }
     options.attributes.level = Some(nsh_core::desktop::WindowLevel::Floating);
     platform::run_app(
         platform::AppSource::Rust(
