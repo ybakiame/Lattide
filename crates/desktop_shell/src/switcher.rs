@@ -1,5 +1,5 @@
 //! Panel positions in logical screen points. No space is reserved in the tiling area.
-use lattide_config::Widget;
+use lattide_config::{PanelSettings, PanelWidth, Widget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
@@ -8,6 +8,18 @@ pub enum Panel {
     Volume,
 }
 impl Panel {
+    pub fn width(self, width: PanelWidth) -> f32 {
+        let standard = match self {
+            Self::Switcher => 420.,
+            Self::Calendar => 364.,
+            Self::Volume => 360.,
+        };
+        match width {
+            PanelWidth::Compact => standard - 32.,
+            PanelWidth::Standard => standard,
+            PanelWidth::Wide => standard + 56.,
+        }
+    }
     pub fn widget(self) -> Widget {
         match self {
             Self::Switcher => Widget::Title,
@@ -34,24 +46,22 @@ pub struct Anchor {
 }
 
 impl Anchor {
-    pub fn bounds(self, pinned: bool) -> [f32; 4] {
-        self.fit(420., 484., pinned)
-    }
-    pub fn place(self, panel: Panel, pinned: bool) -> [f32; 4] {
-        match panel {
-            Panel::Switcher => self.bounds(pinned),
-            Panel::Calendar => self.fit(364., 336., false),
-            Panel::Volume => self.fit(360., 96., false),
-        }
-    }
-    fn fit(self, w: f32, h: f32, pinned: bool) -> [f32; 4] {
-        let gap = 8.;
-        let left = self.left + gap;
+    pub fn place(self, panel: Panel, pinned: bool, settings: PanelSettings) -> [f32; 4] {
+        let w = panel.width(settings.width);
+        let h = match panel {
+            Panel::Switcher => 484.,
+            Panel::Calendar => 336.,
+            Panel::Volume => 96.,
+        };
+        let gap = f32::from(settings.gap);
+        // Leave space for the native minimum width on narrow work areas.
+        let side = gap.min(((self.right - self.left - 300.) / 2.).max(0.));
+        let left = self.left + side;
         let top = self.top + gap;
-        let width = (self.right - gap - left).clamp(1., w);
+        let width = (self.right - side - left).clamp(1., w);
         let height = (self.bottom - gap - top).max(1.);
-        let end = (self.right - gap - width).max(left);
-        if pinned {
+        let end = (self.right - side - width).max(left);
+        if pinned && panel == Panel::Switcher {
             [end, top, width, height]
         } else {
             [
@@ -67,6 +77,7 @@ impl Anchor {
 #[cfg(test)]
 #[test]
 fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
+    let style = PanelSettings::default();
     let mut a = Anchor {
         center: 820.,
         top: 60.,
@@ -74,15 +85,52 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
         left: 20.,
         right: 1620.,
     };
-    assert_eq!(a.bounds(false), [610., 68., 420., 484.]);
+    assert_eq!(
+        a.place(Panel::Switcher, false, style),
+        [610., 68., 420., 484.]
+    );
     a.center = 40.;
-    assert_eq!(a.bounds(false)[0], 28.);
-    assert_eq!(a.bounds(true), [1192., 68., 420., 864.]);
+    assert_eq!(a.place(Panel::Switcher, false, style)[0], 28.);
+    assert_eq!(
+        a.place(Panel::Switcher, true, style),
+        [1192., 68., 420., 864.]
+    );
     a.center = 1610.;
-    assert_eq!(a.bounds(false)[0], 1192.);
-    assert_eq!(a.place(Panel::Calendar, false), [1248., 68., 364., 336.]);
-    assert_eq!(a.place(Panel::Volume, false), [1252., 68., 360., 96.]);
+    assert_eq!(a.place(Panel::Switcher, false, style)[0], 1192.);
+    assert_eq!(
+        a.place(Panel::Calendar, false, style),
+        [1248., 68., 364., 336.]
+    );
+    assert_eq!(
+        a.place(Panel::Volume, false, style),
+        [1252., 68., 360., 96.]
+    );
+    let mut custom = PanelSettings {
+        gap: 24,
+        width: PanelWidth::Wide,
+        accent_line: true,
+    };
+    assert_eq!(
+        a.place(Panel::Switcher, true, custom),
+        [1120., 84., 476., 832.]
+    );
+    assert_eq!(
+        a.place(Panel::Volume, false, custom),
+        [1180., 84., 416., 96.]
+    );
+    custom.width = PanelWidth::Compact;
+    assert_eq!(
+        a.place(Panel::Calendar, false, custom),
+        [1264., 84., 332., 336.]
+    );
     a.right = 340.;
+    assert_eq!(
+        a.place(Panel::Switcher, true, custom),
+        [30., 84., 300., 832.]
+    );
     a.bottom = 370.;
-    assert_eq!(a.bounds(false), [28., 68., 304., 294.]);
+    assert_eq!(
+        a.place(Panel::Switcher, false, style),
+        [28., 68., 304., 294.]
+    );
 }

@@ -67,6 +67,10 @@ pub fn load_theme() {
             && let Ok(c) = lattide_config::Config::parse(&src)
         {
             set_theme(c.appearance());
+            let panels = global::<lattide_config::PanelSettings>();
+            if panels.get_untracked() != c.panels {
+                panels.set(c.panels);
+            }
         }
     };
     refresh();

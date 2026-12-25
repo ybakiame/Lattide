@@ -3,7 +3,9 @@ mod bar;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};
 mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout};
+mod panels;
 pub mod shortcuts;
+pub use panels::{PanelSettings, PanelWidth};
 mod tabs;
 mod theme;
 pub use lattide_visual_effects::{Backdrop, Effects};
@@ -102,6 +104,8 @@ pub struct Config {
     pub effects: Effects,
     #[serde(default)]
     pub tabs: TabSettings,
+    #[serde(default)]
+    pub panels: PanelSettings,
     #[serde(default)]
     pub groups: Vec<Group>,
     #[serde(default)]
@@ -233,6 +237,7 @@ impl Config {
         c.validate_layout()?;
         c.effects.validate()?;
         c.tabs.validate()?;
+        c.panels.validate()?;
         shortcuts::resolve(&c.shortcuts)?;
         let mut names = std::collections::HashSet::new();
         let mut apps = std::collections::HashSet::new();
@@ -358,6 +363,7 @@ impl Config {
                 t.remove(name);
             }
         }
+        edit_section(&mut d, "panels", &old.panels, &self.panels)?;
         edit_section(&mut d, "tabs", &old.tabs, &self.tabs)?;
         if self.shortcuts != old.shortcuts {
             if !d.contains_key("shortcuts") {

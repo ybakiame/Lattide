@@ -444,6 +444,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
             },
         ));
     view()
+        .relative()
         .size_full()
         .bg(move || palette().background)
         .child(if compact {
@@ -467,6 +468,9 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
             },
             pages,
         ))
+        .child(crate::popup::accent_line(move || {
+            compact && crate::popup::show_line()
+        }))
 }
 
 #[test]

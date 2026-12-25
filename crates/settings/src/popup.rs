@@ -1,3 +1,4 @@
+use lattide_config::PanelSettings;
 use lattide_desktop_shell::switcher::{Anchor, Panel};
 use nsh_core::prelude::*;
 use std::time::Duration;
@@ -40,7 +41,7 @@ impl Dock {
                 win.close();
                 return;
             };
-            let mut bounds = anchor.place(self.kind, pinned.get());
+            let mut bounds = anchor.place(self.kind, pinned.get(), global::<PanelSettings>().get());
             // Keep the top edge fixed when a workspace gains or loses rows.
             // Filtering inside a workspace should not resize the panel.
             if !pinned.get() {
@@ -71,6 +72,23 @@ use ::ui::{
     scaled_text,
 };
 
+// An overlay keeps the calendar grid and the volume slider at their normal height.
+pub(crate) fn accent_line(enabled: impl Fn() -> bool + 'static) -> impl IntoElement {
+    view()
+        .absolute()
+        .top(px(0.))
+        .left(px(0.))
+        .w_full()
+        .h(move || px(if enabled() { 2. } else { 0. }))
+        .bg(move || palette().primary)
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+}
+
+pub(crate) fn show_line() -> bool {
+    global::<PanelSettings>().get().accent_line
+}
+
 pub fn utility(dock: Dock) -> impl IntoElement {
     load_theme();
     let dismiss = nsh_core::element::desktop::current_window();
@@ -89,7 +107,9 @@ pub fn utility(dock: Dock) -> impl IntoElement {
         Panel::Switcher => unreachable!(),
     };
     view()
+        .relative()
         .size_full()
         .bg(move || palette().background)
         .child(scroll().flex_1().child(body))
+        .child(accent_line(show_line))
 }

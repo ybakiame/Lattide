@@ -47,7 +47,15 @@ fn mode() -> String {
 #[cfg(windows)]
 fn main() -> impl std::process::Termination {
     use nsh_platform_windows as platform;
-    let initial = dock().and_then(|d| d.anchor().map(|a| a.place(d.kind, d.pinned)));
+    let initial = dock().and_then(|d| {
+        let anchor = d.anchor()?;
+        let style = std::fs::read_to_string(lattide_config::path())
+            .ok()
+            .and_then(|src| lattide_config::Config::parse(&src).ok())
+            .map(|c| c.panels)
+            .unwrap_or_default();
+        Some(anchor.place(d.kind, d.pinned, style))
+    });
     if matches!(mode().as_str(), "--switcher" | "--calendar" | "--volume") && initial.is_none() {
         std::process::exit(0);
     }

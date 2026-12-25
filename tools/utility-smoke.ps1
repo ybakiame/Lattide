@@ -33,6 +33,13 @@ function Assert-Compact([int]$height) {
     $byId=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'utility-close')
     if($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$byId)){throw 'Unexpected close action'}
 }
+function Assert-Placement([IntPtr]$handle,[int]$expectedWidth,[int]$gap) {
+    Wait-Condition {
+        $r=Get-Rect $handle
+        $scale=96.0/[Shot]::GetDpiForWindow($handle)
+        [Math]::Abs(($r.x2-$r.x)*$scale-$expectedWidth) -le 2 -and [Math]::Abs(($r.y-$bounds.y2)*$scale-$gap) -le 2
+    } "width $expectedWidth and gap $gap"
+}
 function Invoke-Action([string]$id) {
     (Find-StaticControl Button $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 200
@@ -93,6 +100,21 @@ try {
     Save-Window "calendar-$Theme"
     Invoke-Action 'calendar-next'
     Assert-Month 1
+    $custom=$config+"`n[panels]`n"+'width="compact"'+"`ngap=16`naccent_line=true`n"
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$custom)
+    Assert-Placement $h 332 16
+    Assert-Placement $pinned.MainWindowHandle 388 16
+    Assert-Month 1
+    Save-Window "calendar-compact-$Theme"
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$custom.Replace('gap=16','gap=25'))
+    Wait-Condition { (& $ctl status|ConvertFrom-Json).warning } 'invalid gap rejected'
+    Start-Sleep -Milliseconds 1200
+    Assert-Placement $h 332 16
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$custom.Replace('"compact"','"wide"'))
+    Assert-Placement $h 420 16
+    Assert-Placement $pinned.MainWindowHandle 476 16
+    Assert-Month 1
+    Write-Output 'PASS hot reload on open calendar and sidebar, invalid gap, month retained'
     Invoke-Action 'calendar-previous'
     Assert-Month 0
     Send-Key 37
@@ -108,6 +130,11 @@ try {
     if((Get-Rect $h).x2 -lt ($bounds.x2-50)){throw 'volume anchor'}
     Check-Output
     Assert-Compact 96
+    Assert-Placement $h 416 16
+    Save-Window "volume-wide-$Theme"
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$config)
+    Assert-Placement $h 360 8
+    Assert-Placement $pinned.MainWindowHandle 420 8
     Save-Window "volume-$Theme"
     Send-Key 27
     if(!$ui.WaitForExit(3000)){throw 'escape'}
