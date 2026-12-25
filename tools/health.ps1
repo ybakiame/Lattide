@@ -1,5 +1,5 @@
 # Return one object per process lifetime with -History. Never infer user activity.
-param([string]$Path = "$env:LOCALAPPDATA\NHWM\health.csv", [switch]$History,
+param([string]$Path = "$env:LOCALAPPDATA\Lattide\health.csv", [switch]$History,
     [DateTimeOffset]$Since=[DateTimeOffset]::MinValue,
     [DateTimeOffset]$Until=[DateTimeOffset]::MaxValue)
 $ErrorActionPreference = 'Stop'
@@ -7,7 +7,7 @@ if($Until -le $Since){throw 'Until must be later than Since'}
 $startUnix=$Since.ToUnixTimeSeconds()
 $endUnix=$Until.ToUnixTimeSeconds()
 if(!(Test-Path -LiteralPath $Path)){throw "No desktop samples yet: $Path"}
-function Measure-NhwmSession($session,[bool]$latest) {
+function Measure-LattideSession($session,[bool]$latest) {
     # Keep session identity independent of the selected interval. An end of
     # a report must not masquerade as an unclean exit or a sampling stall.
     $lifetimeLast=$session[-1]
@@ -40,7 +40,7 @@ function Measure-NhwmSession($session,[bool]$latest) {
     $sample=if($last.event -eq 'stop' -and $session.Count -gt 1){$session[-2]}else{$last}
     $peer=@($session|Where-Object { $_.event -eq 'sample' -and $_.windows -eq $sample.windows -and [long]$_.uptime_s -ge 300 })
     $running=if($latest){Get-Process -Id ([int]$lifetimeLast.pid) -ErrorAction SilentlyContinue}
-    $active=($null -ne $running -and $running.ProcessName -eq 'nhwm' -and $lifetimeLast.event -ne 'stop' -and
+    $active=($null -ne $running -and $running.ProcessName -eq 'lattide' -and $lifetimeLast.event -ne 'stop' -and
         [Math]::Abs(([DateTimeOffset]$running.StartTime).ToUnixTimeSeconds()-([long]$lifetimeLast.unix-[long]$lifetimeLast.uptime_s)) -lt 60)
     $state=if($lifetimeLast.event -eq 'stop'){'StopRecorded'}elseif(!$active){'NoStopRecord'}elseif(
         [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-[long]$lifetimeLast.unix -gt 330){'SampleOverdue'}else{'Running'}
@@ -85,8 +85,8 @@ foreach($file in @($previous,$Path)){
         if($session.Count -and ($row.pid -ne $session[-1].pid -or $session[-1].event -eq 'stop' -or
             [long]$row.uptime_s -lt [long]$session[-1].uptime_s -or [long]$row.cpu_ms -lt [long]$session[-1].cpu_ms)){
             if($matched){
-                if($History){Measure-NhwmSession $session $false}
-                else{$prior=Measure-NhwmSession $session $false}
+                if($History){Measure-LattideSession $session $false}
+                else{$prior=Measure-LattideSession $session $false}
             }
             $matched=$false
             $session.Clear()
@@ -96,5 +96,5 @@ foreach($file in @($previous,$Path)){
     }
 }
 if(!$session.Count){throw 'No complete samples'}
-if($matched){Measure-NhwmSession $session $true}
+if($matched){Measure-LattideSession $session $true}
 elseif($null -ne $prior){$prior}

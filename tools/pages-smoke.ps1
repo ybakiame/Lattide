@@ -25,17 +25,17 @@ function Wait-Layout([scriptblock]$test,[string]$name){
     Start-Sleep -Milliseconds 12
  }until((& $test))
 }
-if([Demo]::FindWindow("NHWM.Bar","NHWM") -ne [IntPtr]::Zero){throw "Exit NHWM first"}
-$old=$env:NHWM_CONFIG
-$env:NHWM_CONFIG=Join-Path $env:TEMP ("nhwm-"+[guid]::NewGuid()+".toml")
+if([Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero){throw "Exit Lattide first"}
+$old=$env:LATTIDE_CONFIG
+$env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
 $clients=@()
 $p=$null
 try{
  $cfg="gap = 8","column_width = 50","page_columns = true","bar = true","bar_media = false","key_echo = true","[effects]","animation_ms = 0"
- $cfg | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
- $p=Start-Process "$Bin\nhwm.exe" -ArgumentList "run --pid $PID" -PassThru
- Wait-Layout { [Demo]::FindWindow("NHWM.Bar","NHWM") -ne [IntPtr]::Zero } "bar"
- $bar=[Demo]::FindWindow("NHWM.Bar","NHWM")
+ $cfg | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
+ $p=Start-Process "$Bin\lattide.exe" -ArgumentList "run --pid $PID" -PassThru
+ Wait-Layout { [Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero } "bar"
+ $bar=[Demo]::FindWindow("Lattide.Bar","Lattide")
  $owner=[uint32]0
  $thread=[Demo]::GetWindowThreadProcessId($bar,[ref]$owner)
  if($owner -ne $p.Id){throw "wrong manager"}
@@ -46,7 +46,7 @@ try{
  foreach($n in 1..4){
     $f=New-Object Windows.Forms.Form
     $clients+=$f
-    $f.Text="NHWM Page $n"
+    $f.Text="Lattide Page $n"
     $f.Size=New-Object Drawing.Size(420,300)
     $f.StartPosition="Manual"
     $f.Location=New-Object Drawing.Point((150+80*$n),150)
@@ -75,7 +75,7 @@ try{
  $left=$a.Bounds
  $right=$b.Bounds
  $adaptive=@('workspace_layouts = ["adaptive","scroll"]')+$cfg
- $adaptive | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
+ $adaptive | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
  $three={ $a.Bounds -eq $left -and $b.Left -eq $right.Left -and $c.Left -eq $right.Left -and $b.Bottom+8 -eq $c.Top -and $c.Bottom -eq $right.Bottom -and $d.Right -lt 0 }
  Wait-Layout $three "smart fill left and right stack"
  Send-Command 34
@@ -83,9 +83,9 @@ try{
  Wait-Layout { $d.Left -eq 8 -and $d.Right -eq $screen.Right-8 -and $a.Right -lt 0 -and $b.Right -lt 0 -and $c.Right -lt 0 } "single column fills next page"
  Send-Command 33
  Wait-Layout $three "return to smart fill"
- (@('workspace_layouts = ["scroll"]')+$cfg) | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
+ (@('workspace_layouts = ["scroll"]')+$cfg) | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
  Wait-Layout { $a.Bounds -eq $left -and $b.Bounds -eq $right -and ($c.Left -ge $screen.Right -or $c.Right -lt 0) } "original continuous columns"
- $cfg | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
+ $cfg | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
  Wait-Layout $first "inherit paging again"
  Write-Output "PASS per-workspace smart fill, single-column page, original widths and order"
  Send-Command 81
@@ -94,6 +94,6 @@ try{
 }finally{
  if($p -and !$p.HasExited){$p.Kill();$p.WaitForExit()}
  foreach($client in $clients){$client.Dispose()}
- Remove-Item -LiteralPath $env:NHWM_CONFIG -ErrorAction SilentlyContinue
- $env:NHWM_CONFIG=$old
+ Remove-Item -LiteralPath $env:LATTIDE_CONFIG -ErrorAction SilentlyContinue
+ $env:LATTIDE_CONFIG=$old
 }

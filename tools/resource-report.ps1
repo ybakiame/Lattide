@@ -1,6 +1,6 @@
 # Compare like workloads within one uninterrupted manager/guard session.
 param([Parameter(Mandatory)][string]$Resources,
-      [string]$Health="$env:LOCALAPPDATA\NHWM\health.csv",
+      [string]$Health="$env:LOCALAPPDATA\Lattide\health.csv",
       [ValidateRange(0,150)][int]$ToleranceSeconds=150)
 $ErrorActionPreference='Stop'
 # Index by manager and five-minute interval. A resume or a clock jump starts

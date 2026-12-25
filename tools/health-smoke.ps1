@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$dir=Join-Path $env:TEMP ("nhwm-health-"+[guid]::NewGuid())
+$dir=Join-Path $env:TEMP ("lattide-health-"+[guid]::NewGuid())
 New-Item -Type Directory $dir|Out-Null
 try{
     $file=Join-Path $dir 'health.csv'

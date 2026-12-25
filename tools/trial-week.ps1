@@ -1,5 +1,5 @@
 # A date with samples does not establish that a person used the manager.
-param([string]$Path="$env:LOCALAPPDATA\NHWM\health.csv",
+param([string]$Path="$env:LOCALAPPDATA\Lattide\health.csv",
       [datetime]$FirstDay=(Get-Date).Date.AddDays(-6), [switch]$WithLockHistory)
 $ErrorActionPreference='Stop'
 $today=(Get-Date).Date

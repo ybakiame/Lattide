@@ -18,7 +18,7 @@ function New-Client([int]$offset){
  $f.StartPosition="Manual"
  $f.Location=New-Object Drawing.Point((150+$offset),150)
  $f.Size=New-Object Drawing.Size(420,300)
- $f.Text="NHWM WinForms $offset"
+ $f.Text="Lattide WinForms $offset"
  $f.Show()
  return $f
 }
@@ -30,7 +30,7 @@ function Wait-Forms([scriptblock]$test,[string]$name){
    Start-Sleep -Milliseconds 12
  }until((& $test))
 }
-if([Demo]::FindWindow("NHWM.Bar","NHWM") -ne [IntPtr]::Zero){throw "Exit the running NHWM instance first."}
+if([Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero){throw "Exit the running Lattide instance first."}
 function Simulate-Drag($form,[int]$dx,[int]$dw){
  $h=$form.Handle
  [Demo]::NotifyWinEvent(10,$h,0,0)
@@ -44,35 +44,35 @@ function Simulate-Drag($form,[int]$dx,[int]$dw){
  Wait-Forms { $timerDrag.ElapsedMilliseconds -gt 1300 } "release"
  if($form.Bounds -ne $requested){throw "unexpected geometry after drag $requested -> $($form.Bounds)"}
 }
-$previous=$env:NHWM_CONFIG
-$env:NHWM_CONFIG=Join-Path $env:TEMP ("nhwm-"+[guid]::NewGuid()+".toml")
+$previous=$env:LATTIDE_CONFIG
+$env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
 $a=New-Client 0
 $b=$null
 $p=$null
 try{
  $gap=6
- "gap = $gap","column_width = 50","bar = true","[effects]","corner_radius = 19" | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
+ "gap = $gap","column_width = 50","bar = true","[effects]","corner_radius = 19" | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
  $original=$a.Bounds
- $p=Start-Process "$Bin\nhwm.exe" -ArgumentList "run --pid $PID" -PassThru -NoNewWindow
+ $p=Start-Process "$Bin\lattide.exe" -ArgumentList "run --pid $PID" -PassThru -NoNewWindow
  $handle=$p.Handle
  Wait-Forms { $a.Height -gt 420 -and $a.Left -lt 40 } "existing client"
- $bar=[Demo]::FindWindow("NHWM.Bar","NHWM")
+ $bar=[Demo]::FindWindow("Lattide.Bar","Lattide")
  $owner=[uint32]0
  $thread=[Demo]::GetWindowThreadProcessId($bar,[ref]$owner)
  if($owner -ne $p.Id){throw "wrong owner"}
  $screen=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
  Wait-Forms { $a.Left -eq $gap -and $a.Width -gt 0.45*$screen.Width } "initial size"
  $initialBar=Get-Rect $bar
- $plain=Get-Content -Raw -LiteralPath $env:NHWM_CONFIG
+ $plain=Get-Content -Raw -LiteralPath $env:LATTIDE_CONFIG
  $floating=$plain.Replace('bar = true',"bar = true`nbar_floating = true`nbar_margin = 12`nbar_radius = 18")
- Set-Content -LiteralPath $env:NHWM_CONFIG -Value $floating -Encoding ASCII
+ Set-Content -LiteralPath $env:LATTIDE_CONFIG -Value $floating -Encoding ASCII
  Wait-Forms {
-    $h=[Demo]::FindWindow("NHWM.Bar","NHWM")
+    $h=[Demo]::FindWindow("Lattide.Bar","Lattide")
     if($h -eq [IntPtr]::Zero){return $false}
     $r=Get-Rect $h
     $r.x -eq $screen.Left+12 -and $r.y -eq $screen.Top+12 -and $r.x2 -eq $screen.Right-12 -and $a.Top -eq $r.y2+$gap
  } "floating bar margin"
- $bar=[Demo]::FindWindow("NHWM.Bar","NHWM")
+ $bar=[Demo]::FindWindow("Lattide.Bar","Lattide")
  $bounds=Get-Rect $bar
  Wait-Forms { [FloatingBarTest]::Hit($bar,($bounds.x+32),($bounds.y+12)) -and ![FloatingBarTest]::Hit($bar,$bounds.x,$bounds.y) } "floating rounded hit zone"
  Write-Output "PASS floating bar hot reload, insets, transparent corner and gap"
@@ -145,17 +145,17 @@ try{
  Wait-Forms { $a.Bottom+$gap -eq $b.Top -and $a.Left -eq $b.Left } "float restore"
  $b.Dispose()
  Wait-Forms { $a.Height -gt 0.8*[Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height } "close"
- Set-Content -LiteralPath $env:NHWM_CONFIG -Value $plain -Encoding ASCII
+ Set-Content -LiteralPath $env:LATTIDE_CONFIG -Value $plain -Encoding ASCII
  Wait-Forms { $a.Top -eq $initialBar.y2+$gap } "restore docked bar"
  $b=New-Client 80
  Wait-Forms { $a.Bottom+$gap -eq $b.Top -and $a.Left -eq $b.Left } "recreated HWND"
  $b.Activate()
  $b.FormBorderStyle="None"
  $b.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
- Wait-Forms { [Demo]::FindWindow("NHWM.Bar","NHWM") -eq [IntPtr]::Zero -and $b.Bounds -eq [Windows.Forms.Screen]::PrimaryScreen.Bounds } "borderless fullscreen"
+ Wait-Forms { [Demo]::FindWindow("Lattide.Bar","Lattide") -eq [IntPtr]::Zero -and $b.Bounds -eq [Windows.Forms.Screen]::PrimaryScreen.Bounds } "borderless fullscreen"
  $b.FormBorderStyle="Sizable"
  $b.Bounds=$originalB
- Wait-Forms { $a.Bottom+$gap -eq $b.Top -and $a.Left -eq $b.Left -and [Demo]::FindWindow("NHWM.Bar","NHWM") -ne [IntPtr]::Zero } "fullscreen return"
+ Wait-Forms { $a.Bottom+$gap -eq $b.Top -and $a.Left -eq $b.Left -and [Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero } "fullscreen return"
  Write-Output "PASS minimize, maximize, float, workspace, HWND rebuild and borderless fullscreen"
  Send-Command 81
  Wait-Forms { $p.HasExited -and $a.Bounds -eq $original -and $b.Bounds -eq $originalB } "restore"
@@ -166,6 +166,6 @@ try{
  $a.Dispose()
  if($b){$b.Dispose()}
  if($c){$c.Dispose()}
- Remove-Item -LiteralPath $env:NHWM_CONFIG -ErrorAction SilentlyContinue
- $env:NHWM_CONFIG=$previous
+ Remove-Item -LiteralPath $env:LATTIDE_CONFIG -ErrorAction SilentlyContinue
+ $env:LATTIDE_CONFIG=$previous
 }

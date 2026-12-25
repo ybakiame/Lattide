@@ -14,10 +14,10 @@ public class LayoutProbe {
 }
 '@
 function Get-Controller {
-    [LayoutProbe]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,"NHWM.Manager.1","")
+    [LayoutProbe]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,"Lattide.Manager.1","")
 }
 function Get-Workspace {
-    [LayoutProbe]::GetProp($ctrl,"nhwm.state.v1").ToInt32() -band 15
+    [LayoutProbe]::GetProp($ctrl,"lattide.state.v1").ToInt32() -band 15
 }
 function Wait-Layout([scriptblock]$test,[string]$name) {
     $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -33,7 +33,7 @@ function Wait-Layout([scriptblock]$test,[string]$name) {
 function New-Client([string]$name) {
     $f=New-Object Windows.Forms.Form
     $clients.Add($f)
-    $f.Text="NHWM Layout $name"
+    $f.Text="Lattide Layout $name"
     $f.StartPosition="Manual"
     $f.Location=New-Object Drawing.Point((80+60*$clients.Count),120)
     $f.Size=New-Object Drawing.Size(420,300)
@@ -51,10 +51,10 @@ function Invoke-Key([char]$key) {
     [void][LayoutProbe]::AllowSetForegroundWindow($p.Id)
     Send-Command ([int]$key)
 }
-if((Get-Controller) -ne [IntPtr]::Zero){throw "Exit the running NHWM instance first."}
+if((Get-Controller) -ne [IntPtr]::Zero){throw "Exit the running Lattide instance first."}
 $clients=New-Object 'System.Collections.Generic.List[System.Windows.Forms.Form]'
-$oldConfig=$env:NHWM_CONFIG
-$env:NHWM_CONFIG=Join-Path $env:TEMP ("nhwm-"+[guid]::NewGuid()+".toml")
+$oldConfig=$env:LATTIDE_CONFIG
+$env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
 $gap=8
 $screen=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $exe=[IO.Path]::GetFileName([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
@@ -76,9 +76,9 @@ title = "Routed"
 workspace = 2
 column_width = 67
 focus_on_open = false
-"@ | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
+"@ | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
 
-    $p=Start-Process "$Bin\nhwm.exe" -ArgumentList "run --pid $PID" -PassThru
+    $p=Start-Process "$Bin\lattide.exe" -ArgumentList "run --pid $PID" -PassThru
     Wait-Layout { (Get-Controller) -ne [IntPtr]::Zero } "controller"
     $ctrl=Get-Controller
     $owner=[uint32]0
@@ -86,7 +86,7 @@ focus_on_open = false
     if($owner -ne $p.Id){throw "Wrong manager"}
     foreach($letter in "B","U","F","T","O"){
         $code=[int][char]$letter
-        $key=[LayoutProbe]::GetProp($ctrl,"nhwm.key.$code").ToInt32()
+        $key=[LayoutProbe]::GetProp($ctrl,"lattide.key.$code").ToInt32()
         if($key -eq 0){throw "Unregistered action $letter"}
         Write-Output "Registered $letter $key"
     }
@@ -149,6 +149,6 @@ focus_on_open = false
 } finally {
     if($p -and !$p.HasExited){$p.Kill();$p.WaitForExit()}
     foreach($client in $clients){$client.Dispose()}
-    Remove-Item -LiteralPath $env:NHWM_CONFIG -ErrorAction SilentlyContinue
-    $env:NHWM_CONFIG=$oldConfig
+    Remove-Item -LiteralPath $env:LATTIDE_CONFIG -ErrorAction SilentlyContinue
+    $env:LATTIDE_CONFIG=$oldConfig
 }

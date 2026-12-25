@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$dir=Join-Path $env:TEMP ("nhwm-report-"+[guid]::NewGuid())
+$dir=Join-Path $env:TEMP ("lattide-report-"+[guid]::NewGuid())
 $null=New-Item -Type Directory $dir
 try {
     $health=Join-Path $dir health.csv
@@ -11,7 +11,7 @@ try {
         '2200,7,1200,sample,5,0,0,0,0,0','2500,7,1500,resume,5,0,0,0,0,0',
         '2800,7,1800,sample,5,0,0,0,0,0','3100,7,2100,sample,5,0,0,0,0,0',
         '3400,7,2400,stop,0,0,0,0,0,0' | Set-Content $health -Encoding Ascii
-    function New-NhwmResourceSample($second,$value,$count=13,$guard=8,$stable=$true){
+    function New-LattideResourceSample($second,$value,$count=13,$guard=8,$stable=$true){
         [pscustomobject]@{
             Time=[DateTimeOffset]::FromUnixTimeSeconds($second).ToString('o')
             Manager=7; Guard=$guard; Surfaces=$count; StableCount=$stable
@@ -20,18 +20,18 @@ try {
         }
     }
     @(
-        New-NhwmResourceSample 1001 0
-        New-NhwmResourceSample 1299 0
-        New-NhwmResourceSample 1310 100
-        New-NhwmResourceSample 1450 1
-        New-NhwmResourceSample 1610 104
-        New-NhwmResourceSample 1611 1 13 8 $false
-        New-NhwmResourceSample 1900 105
-        New-NhwmResourceSample 2200 106 15
-        New-NhwmResourceSample 2500 107
-        New-NhwmResourceSample 2800 108
-        New-NhwmResourceSample 3100 109 13 9
-        New-NhwmResourceSample 3400 110
+        New-LattideResourceSample 1001 0
+        New-LattideResourceSample 1299 0
+        New-LattideResourceSample 1310 100
+        New-LattideResourceSample 1450 1
+        New-LattideResourceSample 1610 104
+        New-LattideResourceSample 1611 1 13 8 $false
+        New-LattideResourceSample 1900 105
+        New-LattideResourceSample 2200 106 15
+        New-LattideResourceSample 2500 107
+        New-LattideResourceSample 2800 108
+        New-LattideResourceSample 3100 109 13 9
+        New-LattideResourceSample 3400 110
     ) | Export-Csv -NoTypeInformation -Path $resources
     $report=Join-Path $PSScriptRoot resource-report.ps1
     $rows=@(& $report -Health $health -Resources $resources)

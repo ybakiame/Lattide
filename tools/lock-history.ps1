@@ -1,6 +1,6 @@
 # Correlate current-user Winlogon hints with health rows, never infer UX success.
 param([datetime]$Since=(Get-Date).Date,
-      [string]$Path="$env:LOCALAPPDATA\NHWM\health.csv")
+      [string]$Path="$env:LOCALAPPDATA\Lattide\health.csv")
 $ErrorActionPreference='Stop'
 $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User
 try {

@@ -4,11 +4,11 @@ param([ValidateRange(1,86400)][int]$Seconds=57600)
 $ErrorActionPreference='Stop'
 $inspect=Join-Path $PSScriptRoot 'inspect-desktop.ps1'
 $null=& $inspect -LayoutOnly
-if(!('NhwmDesktopProbe' -as [type])){
+if(!('LattideDesktopProbe' -as [type])){
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-public static class NhwmDesktopProbe {
+public static class LattideDesktopProbe {
  [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
  [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
  [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
@@ -41,22 +41,22 @@ public static class NhwmDesktopProbe {
 }
 '@
 }
-$ctrl=[NhwmInspection]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,'NHWM.Manager.1','')
-$manager=Get-Process -Id ([NhwmInspection]::Owner($ctrl))
+$ctrl=[LattideInspection]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,'Lattide.Manager.1','')
+$manager=Get-Process -Id ([LattideInspection]::Owner($ctrl))
 $null=$manager.Handle
 $end=[datetime]::UtcNow.AddSeconds($Seconds)
 function Read-Layout {
     try{
-        if([NhwmInspection]::Owner($ctrl) -ne $manager.Id){return}
+        if([LattideInspection]::Owner($ctrl) -ne $manager.Id){return}
         $all=@(& $inspect -LayoutOnly 3>&1)
         $items=@{}
         foreach($r in $all){
             if($r -is [System.Management.Automation.WarningRecord] -or $r.Mode -eq 'Unknown'){return}
             $items[[string]$r.Key]=$r
         }
-        $state=[NhwmInspection]::GetProp($ctrl,'nhwm.state.v1').ToInt32()
+        $state=[LattideInspection]::GetProp($ctrl,'lattide.state.v1').ToInt32()
         if(($state -band 15) -notin 1..9){return}
-        [pscustomobject]@{At=Get-Date;Items=$items;Workspace=$state -band 15;Quit=[NhwmInspection]::GetProp($ctrl,'nhwm.key.81') -ne [IntPtr]::Zero}
+        [pscustomobject]@{At=Get-Date;Items=$items;Workspace=$state -band 15;Quit=[LattideInspection]::GetProp($ctrl,'lattide.key.81') -ne [IntPtr]::Zero}
     }catch{return}
 }
 function Write-Comparison($kind,$before,$after){
@@ -97,17 +97,17 @@ function Write-Comparison($kind,$before,$after){
 }
 try {
     $before=$null
-    $away=[NhwmDesktopProbe]::Locked()
+    $away=[LattideDesktopProbe]::Locked()
     if($away){
         # A late start gives a locked baseline only, never a pre-lock snapshot.
         $before=Read-Layout
         Write-Comparison LockedStart $null $before
     }else{
-        if([NhwmDesktopProbe]::Available()){$before=Read-Layout}
+        if([LattideDesktopProbe]::Available()){$before=Read-Layout}
         Write-Comparison Start $null $before
     }
     while([datetime]::UtcNow -lt $end -and !$manager.HasExited){
-        if(![NhwmDesktopProbe]::Available()){
+        if(![LattideDesktopProbe]::Available()){
             if(!$away){Write-Comparison Unavailable $before $null}
             $away=$true
             if($manager.WaitForExit(2000)){break}
@@ -115,14 +115,14 @@ try {
         }
         if($away){
             if($manager.WaitForExit(5000)){break}
-            if(![NhwmDesktopProbe]::Available()){continue}
+            if(![LattideDesktopProbe]::Available()){continue}
             $after=Read-Layout
             Write-Comparison Returned $before $after
             $away=$false
             $before=$after
         }else{
             $latest=Read-Layout
-            if($latest -and [NhwmDesktopProbe]::Available()){$before=$latest}
+            if($latest -and [LattideDesktopProbe]::Available()){$before=$latest}
         }
         if($manager.WaitForExit(5000)){break}
     }

@@ -1,11 +1,11 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Bin,[string]$Screenshots)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/test-ui.ps1"
-$oldConfig=$env:NHWM_CONFIG
-$oldTheme=$env:NHWM_THEME
+$oldConfig=$env:LATTIDE_CONFIG
+$oldTheme=$env:LATTIDE_APPEARANCE
 $oldUser=$env:APPDATA
 $oldShared=$env:PROGRAMDATA
-$dir=Join-Path $env:TEMP ("nhwm-links-"+[guid]::NewGuid())
+$dir=Join-Path $env:TEMP ("lattide-links-"+[guid]::NewGuid())
 $menu=Join-Path $dir 'Microsoft/Windows/Start Menu/Programs'
 $null=New-Item -Type Directory -Path $menu -Force
 try{
@@ -17,12 +17,12 @@ try{
     }
     $env:APPDATA=$dir
     $env:PROGRAMDATA=Join-Path $dir 'shared'
-    $env:NHWM_CONFIG=Join-Path $dir 'sample.toml'
+    $env:LATTIDE_CONFIG=Join-Path $dir 'sample.toml'
     foreach($theme in 'light','dark'){
-        $env:NHWM_THEME=$theme
+        $env:LATTIDE_APPEARANCE=$theme
         foreach($icons in 'false','true'){
-            'gap = 6','column_width = 50','bar = true',"launcher_icons = $icons" | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
-            $p=Start-Process "$Bin\nhwm-settings.exe" -ArgumentList '--launcher' -PassThru
+            'gap = 6','column_width = 50','bar = true',"launcher_icons = $icons" | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
+            $p=Start-Process "$Bin\lattide-settings.exe" -ArgumentList '--launcher' -PassThru
             try{
                 $timer=[Diagnostics.Stopwatch]::StartNew()
                 do{
@@ -69,7 +69,7 @@ try{
 }finally{
     $env:APPDATA=$oldUser
     $env:PROGRAMDATA=$oldShared
-    $env:NHWM_CONFIG=$oldConfig
-    $env:NHWM_THEME=$oldTheme
+    $env:LATTIDE_CONFIG=$oldConfig
+    $env:LATTIDE_APPEARANCE=$oldTheme
     Remove-Item -Recurse -Force -LiteralPath $dir
 }

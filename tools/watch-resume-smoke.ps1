@@ -18,5 +18,5 @@ function Wait-Event([int]$Timeout){
 $rows=@(& "$PSScriptRoot/watch-resume.ps1" -Seconds 8)
 if(($rows.Event -join ',') -ne 'Start,SessionLock,Suspend,Resume,SessionUnlock,Check,End'){throw "Unexpected events $($rows.Event)"}
 if($rows[5].Workspace -notin 1..9 -or !$rows[5].QuitKeyPublished){throw 'Controller not ready'}
-if(@(Get-EventSubscriber|Where-Object SourceIdentifier -like 'NHWM.*').Count){throw 'Leaked subscription'}
+if(@(Get-EventSubscriber|Where-Object SourceIdentifier -like 'Lattide.*').Count){throw 'Leaked subscription'}
 'PASS synthetic lock, suspend, resume, unlock, settled snapshot and cleanup'

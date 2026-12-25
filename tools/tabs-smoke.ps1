@@ -25,12 +25,12 @@ public class TabProbe {
 '@
 
 function Get-Controller {
-    [TabProbe]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,"NHWM.Manager.1","")
+    [TabProbe]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,"Lattide.Manager.1","")
 }
 function Get-Panels {
     $hwnd=[IntPtr]::Zero
     $items=while($true){
-        $hwnd=[TabProbe]::FindWindowEx([IntPtr]::Zero,$hwnd,"NHWM.ColumnTabs.1",[NullString]::Value)
+        $hwnd=[TabProbe]::FindWindowEx([IntPtr]::Zero,$hwnd,"Lattide.ColumnTabs.1",[NullString]::Value)
         if($hwnd -eq [IntPtr]::Zero){break}
         $owner=[uint32]0
         [void][Demo]::GetWindowThreadProcessId($hwnd,[ref]$owner)
@@ -56,7 +56,7 @@ function Wait-Tabs([scriptblock]$test,[string]$name) {
 function New-Client([string]$name) {
     $f=New-Object Windows.Forms.Form
     $clients.Add($f)
-    $f.Text="NHWM $name"
+    $f.Text="Lattide $name"
     $f.StartPosition="Manual"
     $f.Location=New-Object Drawing.Point((80+60*$clients.Count),120)
     $f.Size=New-Object Drawing.Size(420,300)
@@ -82,7 +82,7 @@ height = 30
 gap = 4
 hide_single = true
 backdrop = "$material"
-"@ | Set-Content -LiteralPath $env:NHWM_CONFIG -Encoding ASCII
+"@ | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
 }
 function Test-Panel($panel,$client,[string]$mode) {
     $scale=[TabProbe]::GetDpiForWindow($panel.Handle)/96.0
@@ -124,7 +124,7 @@ function Invoke-Tab([int]$column,[int]$slot,[string]$action='click',[switch]$Ver
 }
 function Get-Layout {
     $start=New-Object Diagnostics.ProcessStartInfo
-    $start.FileName="$Bin\nhwm.exe"
+    $start.FileName="$Bin\lattidectl.exe"
     $start.Arguments="watch --once"
     $start.UseShellExecute=$false
     $start.RedirectStandardOutput=$true
@@ -139,15 +139,15 @@ function Get-Layout {
         $probe.Dispose()
     }
 }
-if((Get-Controller) -ne [IntPtr]::Zero){throw "Exit the running NHWM instance first."}
+if((Get-Controller) -ne [IntPtr]::Zero){throw "Exit the running Lattide instance first."}
 $clients=New-Object 'System.Collections.Generic.List[System.Windows.Forms.Form]'
-$oldConfig=$env:NHWM_CONFIG
-$env:NHWM_CONFIG=Join-Path $env:TEMP ("nhwm-"+[guid]::NewGuid()+".toml")
+$oldConfig=$env:LATTIDE_CONFIG
+$env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
 $exe=[IO.Path]::GetFileName([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
 $p=$null
 try {
     Set-Mode tabbed off
-    $p=Start-Process "$Bin\nhwm.exe" -ArgumentList "run --pid $PID" -PassThru
+    $p=Start-Process "$Bin\lattide.exe" -ArgumentList "run --pid $PID" -PassThru
     Wait-Tabs { (Get-Controller) -ne [IntPtr]::Zero } "controller"
     $owner=[uint32]0
     $thread=[Demo]::GetWindowThreadProcessId((Get-Controller),[ref]$owner)
@@ -158,7 +158,7 @@ try {
     $c=New-Client "C"
     $d=New-Client "Grouped D"
     Wait-Panels $b $d tabbed
-    if([Demo]::FindWindow("NHWM.Bar","NHWM") -ne [IntPtr]::Zero){throw "Global bar visible"}
+    if([Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero){throw "Global bar visible"}
     Wait-Tabs {
         $panels=@(Get-Panels)
         @($panels | Where-Object {[TabProbe]::Hittable($_.Handle,($_.Left+($_.Width/2)),($_.Top+($_.Height/2)))}).Count -eq 2
@@ -218,6 +218,6 @@ try {
 } finally {
     if($p -and !$p.HasExited){$p.Kill();$p.WaitForExit()}
     foreach($client in $clients){$client.Dispose()}
-    Remove-Item -LiteralPath $env:NHWM_CONFIG -ErrorAction SilentlyContinue
-    $env:NHWM_CONFIG=$oldConfig
+    Remove-Item -LiteralPath $env:LATTIDE_CONFIG -ErrorAction SilentlyContinue
+    $env:LATTIDE_CONFIG=$oldConfig
 }

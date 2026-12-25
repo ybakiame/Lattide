@@ -4,12 +4,12 @@ param([ValidateRange(1,604800)][int]$Seconds=28800)
 $ErrorActionPreference='Stop'
 $inspect=Join-Path $PSScriptRoot 'inspect-desktop.ps1'
 $null=& $inspect
-$ctrl=[NhwmInspection]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,'NHWM.Manager.1','')
-$manager=Get-Process -Id ([NhwmInspection]::Owner($ctrl))
+$ctrl=[LattideInspection]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,'Lattide.Manager.1','')
+$manager=Get-Process -Id ([LattideInspection]::Owner($ctrl))
 $null=$manager.Handle
-$source="NHWM.$([guid]::NewGuid())"
+$source="Lattide.$([guid]::NewGuid())"
 $end=[datetime]::UtcNow.AddSeconds($Seconds)
-function Read-NhwmSnapshot([string]$kind,[datetime]$at){
+function Read-LattideSnapshot([string]$kind,[datetime]$at){
     $row=[ordered]@{
         Time=$at.ToString('o'); Event=$kind; Manager=$manager.Id
         Workspace=$null; Warning=$null; QuitKeyPublished=$null
@@ -18,11 +18,11 @@ function Read-NhwmSnapshot([string]$kind,[datetime]$at){
     }
     if($kind -in 'Start','Sample','Check','End' -and !$manager.HasExited){
         try {
-            if([NhwmInspection]::Owner($ctrl) -ne $manager.Id){throw 'Controller changed'}
-            $state=[NhwmInspection]::GetProp($ctrl,'nhwm.state.v1').ToInt32()
+            if([LattideInspection]::Owner($ctrl) -ne $manager.Id){throw 'Controller changed'}
+            $state=[LattideInspection]::GetProp($ctrl,'lattide.state.v1').ToInt32()
             $row.Workspace=$state -band 15
             $row.Warning=[bool]($state -band 32)
-            $row.QuitKeyPublished=[NhwmInspection]::GetProp($ctrl,'nhwm.key.81') -ne [IntPtr]::Zero
+            $row.QuitKeyPublished=[LattideInspection]::GetProp($ctrl,'lattide.key.81') -ne [IntPtr]::Zero
             $windows=@(& $inspect 3>&1)
             if(@($windows|Where-Object {$_ -is [System.Management.Automation.WarningRecord] -and $_.Message -ne 'Effects paused'}).Count){throw 'Incomplete inspection'}
             $windows=@($windows|Where-Object {$_ -isnot [System.Management.Automation.WarningRecord]})
@@ -32,7 +32,7 @@ function Read-NhwmSnapshot([string]$kind,[datetime]$at){
             $row.Cloaked=@($windows|Where-Object Mode -eq 'Cloaked').Count
             $row.Unknown=@($windows|Where-Object Mode -eq 'Unknown').Count
             $row.Hung=@($windows|Where-Object Hung).Count
-            $sample=(Get-Content "$env:LOCALAPPDATA\NHWM\health.csv" -Tail 1) -split ','
+            $sample=(Get-Content "$env:LOCALAPPDATA\Lattide\health.csv" -Tail 1) -split ','
             if($sample.Count -eq 10 -and $sample[1] -eq [string]$manager.Id){
                 $row.LastHealthEvent=$sample[3]
                 $row.LastHealthTime=[DateTimeOffset]::FromUnixTimeSeconds([long]$sample[0]).LocalDateTime.ToString('o')
@@ -46,7 +46,7 @@ try {
     Register-ObjectEvent ([Microsoft.Win32.SystemEvents]) PowerModeChanged -SourceIdentifier "$source.power"
     Register-ObjectEvent $manager Exited -SourceIdentifier "$source.exit"
     $manager.EnableRaisingEvents=$true
-    Read-NhwmSnapshot Start (Get-Date)
+    Read-LattideSnapshot Start (Get-Date)
     $check=$null
     $next=[datetime]::UtcNow.AddMinutes(5)
     while(!$manager.HasExited -and [datetime]::UtcNow -lt $end){
@@ -59,21 +59,21 @@ try {
             $kind=if($e.SourceIdentifier -eq "$source.session"){[string]$e.SourceEventArgs.Reason}
                   elseif($e.SourceIdentifier -eq "$source.power"){[string]$e.SourceEventArgs.Mode}
             if($kind -in 'SessionLock','SessionUnlock','Suspend','Resume'){
-                Read-NhwmSnapshot $kind $e.TimeGenerated
+                Read-LattideSnapshot $kind $e.TimeGenerated
                 $check=if($kind -in 'Resume','SessionUnlock'){[datetime]::UtcNow.AddSeconds(5)}
             }
         }
         if($check -and [datetime]::UtcNow -ge $check){
-            Read-NhwmSnapshot Check (Get-Date)
+            Read-LattideSnapshot Check (Get-Date)
             $check=$null
             $next=[datetime]::UtcNow.AddMinutes(5)
         }elseif(!$check -and [datetime]::UtcNow -ge $next){
-            Read-NhwmSnapshot Sample (Get-Date)
+            Read-LattideSnapshot Sample (Get-Date)
             $next=[datetime]::UtcNow.AddMinutes(5)
         }
     }
-    if($manager.HasExited){Read-NhwmSnapshot ManagerExited (Get-Date)}
-    else{Read-NhwmSnapshot End (Get-Date)}
+    if($manager.HasExited){Read-LattideSnapshot ManagerExited (Get-Date)}
+    else{Read-LattideSnapshot End (Get-Date)}
 }finally{
     Get-EventSubscriber | Where-Object SourceIdentifier -like "$source.*" | Unregister-Event
     Get-Event | Where-Object SourceIdentifier -like "$source.*" | Remove-Event

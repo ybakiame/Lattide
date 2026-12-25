@@ -35,13 +35,13 @@ function Check-Chrome {
     if(!$p.WaitForExit(3000)){throw 'close'}
     Write-Output "PASS hit zones, double click, restore, maximize, minimize, close"
 }
-$oldConfig=$env:NHWM_CONFIG
-$oldTheme=$env:NHWM_THEME
+$oldConfig=$env:LATTIDE_CONFIG
+$oldTheme=$env:LATTIDE_APPEARANCE
 try{
  foreach($theme in "light","dark"){
-    $env:NHWM_THEME=$theme
-    $env:NHWM_CONFIG=Join-Path $env:TEMP ("nhwm-"+[guid]::NewGuid()+".toml")
-    $p=Start-Process "$Bin\nhwm-settings.exe" -WorkingDirectory $Bin -PassThru
+    $env:LATTIDE_APPEARANCE=$theme
+    $env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
+    $p=Start-Process "$Bin\lattide-settings.exe" -WorkingDirectory $Bin -PassThru
     try{
         $timer=[Diagnostics.Stopwatch]::StartNew()
         do{
@@ -69,8 +69,14 @@ try{
         Save-Window "column-tabs-$theme"
         $scroll.SetScrollPercent(-1,0)
         Start-Sleep -Milliseconds 400
-        if([IO.File]::ReadAllText($env:NHWM_CONFIG) -match 'mode = "stacked"'){throw 'Preview wrote tabs before save'}
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'mode = "stacked"'){throw 'Preview wrote tabs before save'}
         Press-Button '状态栏'
+        foreach($id in 'theme-yunagi','theme-minamo','theme-yunagi'){
+            $choice=Find-StaticControl Button $id
+            $choice.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds 200
+        }
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'theme = "yunagi"'){throw 'Preview wrote theme before save'}
         Press-Button '悬浮圆角'
         Find-Control Slider '外边距' |Out-Null
         Find-Control Slider '状态栏圆角' |Out-Null
@@ -82,7 +88,8 @@ try{
         Save-Window "launcher-settings-$theme"
         Press-Button '窗口'
         Press-Button '保存'
-        $shell=[IO.File]::ReadAllText($env:NHWM_CONFIG)
+        $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+        if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
 
         if($shell -notmatch '(?s)\[tabs\].*mode = "stacked"' -or $shell -notmatch 'backdrop = "mica"'){throw 'Missing column style'}
@@ -97,7 +104,7 @@ try{
         Start-Sleep -Milliseconds 300
         if($range.Current.Value -ne 19){throw 'radius slider'}
         Find-Control Text '圆角 19 px · 材质示意' | Out-Null
-        if((Test-Path $env:NHWM_CONFIG) -and ([IO.File]::ReadAllText($env:NHWM_CONFIG) -match 'corner_radius = 19')){throw 'preview wrote config'}
+        if((Test-Path $env:LATTIDE_CONFIG) -and ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'corner_radius = 19')){throw 'preview wrote config'}
         Save-Window "radius-$theme"
         Press-Button '重新加载'
         Press-Button '应用分组'
@@ -110,15 +117,15 @@ try{
         Press-Button '下一条'
         Press-Button '聚焦云母'
         Press-Button '保存'
-        if(!([IO.File]::ReadAllText($env:NHWM_CONFIG) -match '(?s)inactive_backdrop = "mica".*WindowsTerminal.exe.*active_backdrop = "mica"')){throw "save"}
+        if(!([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match '(?s)inactive_backdrop = "mica".*WindowsTerminal.exe.*active_backdrop = "mica"')){throw "save"}
         Write-Output "PASS $theme settings and per-app save"
         Check-Chrome
     }finally{
         if(!$p.HasExited){$p.CloseMainWindow()|Out-Null; if(!$p.WaitForExit(2500)){$p.Kill()}}
-        Remove-Item -LiteralPath $env:NHWM_CONFIG -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $env:LATTIDE_CONFIG -ErrorAction SilentlyContinue
     }
  }
 }finally{
- $env:NHWM_CONFIG=$oldConfig
- $env:NHWM_THEME=$oldTheme
+ $env:LATTIDE_CONFIG=$oldConfig
+ $env:LATTIDE_APPEARANCE=$oldTheme
 }
