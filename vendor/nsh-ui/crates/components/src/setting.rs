@@ -242,6 +242,19 @@ pub fn numeric_row(
     value: impl Fn() -> f64 + Copy + 'static,
     change: impl Fn(f64) + Copy + 'static,
 ) -> impl IntoElement {
+    numeric_row_named(palette, label, label, range, unit, value, change)
+}
+
+/// Numeric row with a locale-independent automation identifier.
+pub fn numeric_row_named(
+    palette: impl Palette,
+    id: &'static str,
+    label: &'static str,
+    range: (f64, f64, f64),
+    unit: &'static str,
+    value: impl Fn() -> f64 + Copy + 'static,
+    change: impl Fn(f64) + Copy + 'static,
+) -> impl IntoElement {
     let track = crate::slider(
         range,
         value,
@@ -255,7 +268,7 @@ pub fn numeric_row(
             duration: || motion::duration(motion::FAST_MS, reduce_motion()),
         },
     )
-    .test_id(label);
+    .test_id(id);
     let field = view()
         .flex_row()
         .items_center()
