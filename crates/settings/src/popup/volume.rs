@@ -1,6 +1,15 @@
 use super::*;
 use ::ui::motion;
-use lattide_desktop_shell::audio::{Audio, Output};
+use lattide_desktop_shell::audio::{Audio, Output, VolumeWheel, wheel_lines};
+use nsh_core::{WheelDelta, WheelEvent};
+
+fn units(delta: WheelDelta, lines: f32) -> i16 {
+    let p = delta.points(px(16.));
+    if p.y.0.abs() <= p.x.0.abs() {
+        return 0;
+    }
+    (-p.y.0 * 120. / (16. * lines)).round() as i16
+}
 
 pub(crate) fn controls(keys: bool) -> impl IntoElement {
     let audio = stored(Audio::connect());
@@ -19,6 +28,10 @@ pub(crate) fn controls(keys: bool) -> impl IntoElement {
             audio.with(|a| a.level(level));
             refresh();
         },
+        move |delta| {
+            audio.with(|a| a.adjust(delta));
+            refresh();
+        },
         move |muted| {
             audio.with(|a| a.mute(muted));
             refresh();
@@ -30,6 +43,7 @@ fn body(
     keys: bool,
     output: Signal<Output>,
     level: impl Fn(u8) + Copy + 'static,
+    adjust: impl Fn(i16) + Copy + 'static,
     mute: impl Fn(bool) + Copy + 'static,
 ) -> impl IntoElement {
     let update = move |v: f64| level(v.round().clamp(0., 100.) as u8);
@@ -48,6 +62,8 @@ fn body(
         on_key("up", move |_| update(value() + 2.));
         on_key("down", move |_| update(value() - 2.));
     }
+    let lines = wheel_lines();
+    let wheel = stored(VolumeWheel::default());
     let slider = ::ui::slider(
         (0., 100., 1.),
         value,
@@ -62,6 +78,15 @@ fn body(
         },
     );
     view()
+        .on_wheel(move |event: &WheelEvent| {
+            if event.modifiers.ctrl || event.modifiers.shift || !ready() {
+                return;
+            }
+            let delta = wheel.with(|w| w.push(units(event.delta, lines)));
+            if delta != 0 {
+                adjust(delta)
+            }
+        })
         .px_5()
         .pt(if keys { px(16.) } else { px(4.) })
         .pb_4()
@@ -125,6 +150,23 @@ fn body(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn normalizes_windows_wheel_settings() {
+        for lines in [1., 3., 7., 20.] {
+            assert_eq!(units(WheelDelta::Lines(Point::new(0., -lines)), lines), 120);
+            assert_eq!(
+                units(WheelDelta::Lines(Point::new(0., 2. * lines)), lines),
+                -240
+            );
+            assert_eq!(
+                units(
+                    WheelDelta::Points(Point::new(px(0.), px(4. * lines))),
+                    lines
+                ),
+                -30
+            );
+        }
+    }
     #[component]
     fn Harness() -> impl IntoElement {
         nsh_core::element::desktop::window()
@@ -135,13 +177,20 @@ mod tests {
                     muted: false,
                     failed: false,
                 });
-                body(
+                let controls = body(
                     true,
                     state,
                     move |v| {
                         state.update(|s| {
                             if let Output::Ready { level, .. } = s {
                                 *level = v
+                            }
+                        })
+                    },
+                    move |delta| {
+                        state.update(|s| {
+                            if let Output::Ready { level, .. } = s {
+                                *level = (i16::from(*level) + delta).clamp(0, 100) as u8;
                             }
                         })
                     },
@@ -152,7 +201,8 @@ mod tests {
                             }
                         })
                     },
-                )
+                );
+                scroll().flex_1().child(controls).child(view().h(px(500.)))
             })
             .into_element()
     }
@@ -161,12 +211,26 @@ mod tests {
         let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());
         cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
         cfg.environment.os = nsh_core::platform::Os::Windows;
-        cfg.viewport = Size::new(px(360.), px(156.));
+        cfg.viewport = Size::new(px(360.), px(96.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         let wait = Duration::from_secs(1);
         app.wait_for_within("50%", wait).unwrap();
         app.press("id:volume-mute").unwrap();
         app.wait_for_within("id:volume-unmute", wait).unwrap();
+        let step = 16. * wheel_lines();
+        let scroll = |app: &mut nsh_testing::Headless, id: &str, x: f32, y: f32| {
+            app.wheel(id, Point::new(px(x * step), px(y * step)))
+                .unwrap()
+        };
+        scroll(&mut app, "id:volume-slider", 0., -1.);
+        app.wait_for_within("55%", wait).unwrap();
+        scroll(&mut app, "id:volume-status", 0., 2.);
+        app.wait_for_within("45%", wait).unwrap();
+        scroll(&mut app, "role:adjustable", 1., 0.);
+        scroll(&mut app, "id:volume-level", 0., -0.5);
+        app.wait_for_within("45%", wait).unwrap();
+        scroll(&mut app, "id:volume-slider", 0., -0.5);
+        app.wait_for_within("50%", wait).unwrap();
         app.press_key("down").unwrap();
         app.wait_for_within("48%", wait).unwrap();
         app.wait_for_within("已静音", wait).unwrap();
@@ -181,7 +245,9 @@ mod tests {
         )
         .unwrap();
         app.wait_for_within("100%", wait).unwrap();
-        app.press_key("up").unwrap();
+        scroll(&mut app, "id:volume-slider", 0., -1.);
         app.wait_for_within("100%", wait).unwrap();
+        scroll(&mut app, "id:volume-slider", 0., 22.);
+        app.wait_for_within("0%", wait).unwrap();
     }
 }

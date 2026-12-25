@@ -1,6 +1,8 @@
 //! One subscription per open surface. Only the worker owns COM objects.
 //! Coalesce slider motion and never replay a write against a new endpoint.
+mod wheel;
 use std::sync::{Arc, Mutex, mpsc};
+pub use wheel::{VolumeWheel, wheel_lines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Output {
@@ -16,7 +18,27 @@ pub enum Output {
 #[derive(Default, Clone, Copy)]
 struct Pending {
     level: Option<u8>,
+    delta: i16,
     muted: Option<bool>,
+}
+impl Pending {
+    fn target(self, current: u8) -> u8 {
+        (i16::from(self.level.unwrap_or(current)) + self.delta).clamp(0, 100) as u8
+    }
+    fn preview(self, output: Output) -> Output {
+        match output {
+            Output::Ready {
+                level,
+                muted,
+                failed,
+            } => Output::Ready {
+                level: self.target(level),
+                muted: self.muted.unwrap_or(muted),
+                failed,
+            },
+            other => other,
+        }
+    }
 }
 struct State {
     output: Output,
@@ -28,6 +50,17 @@ pub struct Audio {
     wake: mpsc::SyncSender<()>,
 }
 impl Audio {
+    #[cfg(all(test, windows))]
+    pub(crate) fn simulated(output: Output) -> Self {
+        let (wake, _) = mpsc::sync_channel(1);
+        Self {
+            state: Arc::new(Mutex::new(State {
+                output,
+                pending: Pending::default(),
+            })),
+            wake,
+        }
+    }
     pub fn connect() -> Self {
         let (wake, rx) = mpsc::sync_channel(1);
         let state = Arc::new(Mutex::new(State {
@@ -54,18 +87,7 @@ impl Audio {
     }
     pub fn read(&self) -> Output {
         let state = self.state.lock().unwrap();
-        match state.output {
-            Output::Ready {
-                level,
-                muted,
-                failed,
-            } => Output::Ready {
-                level: state.pending.level.unwrap_or(level),
-                muted: state.pending.muted.unwrap_or(muted),
-                failed,
-            },
-            other => other,
-        }
+        state.pending.preview(state.output)
     }
     fn request(&self, f: impl FnOnce(&mut Pending)) {
         let mut state = self.state.lock().unwrap();
@@ -75,7 +97,13 @@ impl Audio {
         }
     }
     pub fn level(&self, level: u8) {
-        self.request(|p| p.level = Some(level.min(100)))
+        self.request(|p| {
+            p.level = Some(level.min(100));
+            p.delta = 0;
+        })
+    }
+    pub fn adjust(&self, delta: i16) {
+        self.request(|p| p.delta = p.delta.saturating_add(delta).clamp(-100, 100))
     }
     pub fn mute(&self, muted: bool) {
         self.request(|p| p.muted = Some(muted))
@@ -86,6 +114,8 @@ impl State {
     fn take(&mut self, same: bool) -> Pending {
         let pending = std::mem::take(&mut self.pending);
         if same {
+            // Keep the in-flight value visible until Core Audio confirms it.
+            self.output = pending.preview(self.output);
             pending
         } else {
             self.output = Output::Unavailable;
@@ -122,9 +152,12 @@ mod native {
     }
     fn update(device: &IAudioEndpointVolume, p: Pending, failed: &mut bool) -> Result<Output> {
         unsafe {
-            if p.level.is_some() || p.muted.is_some() {
+            if p.level.is_some() || p.delta != 0 || p.muted.is_some() {
                 *failed = false;
-                if let Some(level) = p.level {
+                if p.level.is_some() || p.delta != 0 {
+                    // A hardware key or another panel may have changed it since the last poll.
+                    let current = (device.GetMasterVolumeLevelScalar()? * 100.).round() as u8;
+                    let level = p.target(current);
                     *failed = device
                         .SetMasterVolumeLevelScalar(f32::from(level) / 100., null())
                         .is_err();
@@ -197,6 +230,13 @@ mod tests {
             muted: false,
             failed: false,
         };
+        audio.adjust(5);
+        audio.adjust(10);
+        assert!(matches!(audio.read(), Output::Ready { level: 51, .. }));
+        let pending = audio.state.lock().unwrap().take(true);
+        assert_eq!(pending.target(40), 55);
+        assert_eq!(pending.target(99), 100);
+        assert!(matches!(audio.read(), Output::Ready { level: 51, .. }));
         for level in 1..=110 {
             audio.level(level)
         }
