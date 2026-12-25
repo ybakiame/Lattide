@@ -1,0 +1,460 @@
+//! Token-driven buttons, sidebar destinations, and interactive card/row surfaces.
+use crate::{Palette, icon, motion};
+use nsh_core::prelude::*;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonVariant {
+    #[default]
+    Default,
+    Primary,
+    Danger,
+    Ghost,
+}
+
+type StateFn = Rc<dyn Fn() -> bool>;
+type LabelFn = Rc<dyn Fn() -> SharedString>;
+type PressFn = Rc<dyn Fn()>;
+
+pub struct Button<P> {
+    palette: P,
+    label: LabelFn,
+    spoken: Option<LabelFn>,
+    variant: ButtonVariant,
+    selected: StateFn,
+    icon: Option<&'static str>,
+    full_width: bool,
+    test_id: Option<SharedString>,
+    on_press: Option<PressFn>,
+}
+
+pub fn button<P: Palette>(palette: P, label: impl Into<SharedString>) -> Button<P> {
+    let label = label.into();
+    Button {
+        palette,
+        label: Rc::new(move || label.clone()),
+        spoken: None,
+        variant: ButtonVariant::Default,
+        selected: Rc::new(|| false),
+        icon: None,
+        full_width: false,
+        test_id: None,
+        on_press: None,
+    }
+}
+
+impl<P> Button<P> {
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    pub fn selected(mut self, selected: impl Fn() -> bool + 'static) -> Self {
+        self.selected = Rc::new(selected);
+        self
+    }
+    pub fn leading_icon(mut self, path: &'static str) -> Self {
+        self.icon = Some(path);
+        self
+    }
+    pub fn full_width(mut self) -> Self {
+        self.full_width = true;
+        self
+    }
+    pub fn test_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.test_id = Some(id.into());
+        self
+    }
+    pub fn spoken(mut self, spoken: impl Into<SharedString>) -> Self {
+        let spoken = spoken.into();
+        self.spoken = Some(Rc::new(move || spoken.clone()));
+        self
+    }
+    pub fn on_press(mut self, press: impl Fn() + 'static) -> Self {
+        self.on_press = Some(Rc::new(press));
+        self
+    }
+}
+
+impl<P: Palette> IntoElement for Button<P> {
+    fn into_element(self) -> AnyElement {
+        let p = self.palette;
+        let variant = self.variant;
+        let selected = self.selected;
+        let label = self.label;
+        let spoken = self.spoken.unwrap_or_else(|| label.clone());
+
+        let sel_fill = selected.clone();
+        let fill = move || {
+            let pal = p();
+            match variant {
+                ButtonVariant::Primary => pal.primary,
+                ButtonVariant::Danger => pal.danger.opacity(0.08),
+                ButtonVariant::Ghost => {
+                    if sel_fill() {
+                        pal.tinted(pal.primary)
+                    } else {
+                        pal.background.opacity(0.)
+                    }
+                }
+                ButtonVariant::Default => {
+                    if sel_fill() {
+                        pal.primary
+                    } else {
+                        pal.inset
+                    }
+                }
+            }
+        };
+
+        let sel_hover = selected.clone();
+        let hover_fill = move || {
+            let pal = p();
+            match variant {
+                ButtonVariant::Primary => pal.hover(pal.primary),
+                ButtonVariant::Danger => pal.danger.opacity(0.18),
+                ButtonVariant::Ghost => {
+                    if sel_hover() {
+                        pal.tinted(pal.primary)
+                    } else {
+                        pal.hover(pal.background)
+                    }
+                }
+                ButtonVariant::Default => {
+                    pal.hover(if sel_hover() { pal.primary } else { pal.inset })
+                }
+            }
+        };
+
+        let sel_press = selected.clone();
+        let press_fill = move || {
+            let pal = p();
+            match variant {
+                ButtonVariant::Primary => pal.press(pal.primary),
+                ButtonVariant::Danger => pal.danger.opacity(0.28),
+                ButtonVariant::Ghost => {
+                    if sel_press() {
+                        pal.press(pal.tinted(pal.primary))
+                    } else {
+                        pal.press(pal.background)
+                    }
+                }
+                ButtonVariant::Default => {
+                    pal.press(if sel_press() { pal.primary } else { pal.inset })
+                }
+            }
+        };
+
+        let sel_border = selected.clone();
+        let border = move || {
+            let pal = p();
+            match variant {
+                ButtonVariant::Primary => pal.primary,
+                ButtonVariant::Danger => pal.danger.opacity(0.35),
+                ButtonVariant::Ghost => pal.background.opacity(0.),
+                ButtonVariant::Default => {
+                    if sel_border() {
+                        pal.primary
+                    } else {
+                        pal.hairline
+                    }
+                }
+            }
+        };
+
+        let sel_ink = selected.clone();
+        let ink = move || {
+            let pal = p();
+            match variant {
+                ButtonVariant::Primary => pal.on_primary,
+                ButtonVariant::Danger => pal.danger,
+                ButtonVariant::Ghost => {
+                    if sel_ink() {
+                        pal.text
+                    } else {
+                        pal.muted
+                    }
+                }
+                ButtonVariant::Default => {
+                    if sel_ink() {
+                        pal.on_primary
+                    } else {
+                        pal.text
+                    }
+                }
+            }
+        };
+
+        let sel_aria = selected.clone();
+        let mut el = nsh_base::button()
+            .accessibility_label(move || Some(spoken()))
+            .selected(move || sel_aria())
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .h(px(36.))
+            .px_4()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .bg(fill)
+            .transition_colors()
+            .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+            .hover(move |s| s.bg(hover_fill))
+            .active(move |s| s.bg(press_fill))
+            .focus_visible(move |s| {
+                s.ring(px(2.)).ring_color(move || {
+                    let pal = p();
+                    if variant == ButtonVariant::Danger {
+                        pal.danger
+                    } else {
+                        pal.primary
+                    }
+                })
+            });
+        if self.full_width {
+            el = el.w_full();
+        }
+        if let Some(id) = self.test_id {
+            el = el.test_id(&id);
+        }
+        if let Some(path) = self.icon {
+            let icon_ink = ink.clone();
+            el = el.child(view().text_color(icon_ink).child(icon::glyph(path, 16.)));
+        }
+        el = el.child(
+            text(move || label())
+                .text_size(crate::scaled_text(14.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink),
+        );
+        if let Some(press) = self.on_press {
+            el = el.on_press(move || press());
+        }
+        el.into_element()
+    }
+}
+
+/// Sidebar navigation destination with leading outline icon and active tint.
+pub fn nav_button<P: Palette>(
+    palette: P,
+    label: &'static str,
+    glyph_path: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let fill = move || {
+        let p = palette();
+        if selected() {
+            p.tinted(p.primary)
+        } else {
+            p.sidebar.opacity(0.)
+        }
+    };
+    nsh_base::button()
+        .test_id(label)
+        .accessibility_label(move || Some(label.into()))
+        .selected(selected)
+        .w_full()
+        .h(px(40.))
+        .px_3p5()
+        .rounded_lg()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .bg(fill)
+        .transition_colors()
+        .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+        .hover(move |s| {
+            s.bg(move || {
+                let p = palette();
+                if selected() {
+                    p.tinted(p.primary)
+                } else {
+                    p.hover(p.sidebar)
+                }
+            })
+        })
+        .active(move |s| s.bg(move || palette().press(fill())))
+        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .child(
+            view()
+                .text_color(move || {
+                    let p = palette();
+                    if selected() { p.primary } else { p.muted }
+                })
+                .child(icon::glyph(glyph_path, 18.)),
+        )
+        .child(
+            text(label)
+                .text_size(crate::scaled_text(15.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    let p = palette();
+                    if selected() { p.text } else { p.muted }
+                }),
+        )
+        .on_press(press)
+}
+
+type ColorFn = Rc<dyn Fn() -> AdaptiveColor>;
+type WidthFn = Rc<dyn Fn() -> f32>;
+
+/// Semantic interactive container for rich cards, quick tiles, and selectable rows.
+pub struct SurfaceButton<P> {
+    palette: P,
+    test_id: Option<SharedString>,
+    spoken: Option<LabelFn>,
+    selected: StateFn,
+    fill: Option<ColorFn>,
+    border: Option<ColorFn>,
+    border_width: Option<WidthFn>,
+    height: Option<f32>,
+    radius: f32,
+    px: f32,
+    py: f32,
+    gap: f32,
+    row: bool,
+    justify_between: bool,
+    flex_1: bool,
+    on_press: Option<PressFn>,
+    children: Vec<AnyElement>,
+}
+
+pub fn surface_button<P: Palette>(palette: P) -> SurfaceButton<P> {
+    SurfaceButton {
+        palette,
+        test_id: None,
+        spoken: None,
+        selected: Rc::new(|| false),
+        fill: None,
+        border: None,
+        border_width: None,
+        height: None,
+        radius: 8.,
+        px: 16.,
+        py: 0.,
+        gap: 12.,
+        row: true,
+        justify_between: false,
+        flex_1: false,
+        on_press: None,
+        children: Vec::new(),
+    }
+}
+
+impl<P> SurfaceButton<P> {
+    pub fn test_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.test_id = Some(id.into());
+        self
+    }
+    pub fn spoken(mut self, spoken: impl Fn() -> SharedString + 'static) -> Self {
+        self.spoken = Some(Rc::new(spoken));
+        self
+    }
+    pub fn selected(mut self, selected: impl Fn() -> bool + 'static) -> Self {
+        self.selected = Rc::new(selected);
+        self
+    }
+    pub fn fill(mut self, fill: impl Fn() -> AdaptiveColor + 'static) -> Self {
+        self.fill = Some(Rc::new(fill));
+        self
+    }
+    pub fn border_color(mut self, color: impl Fn() -> AdaptiveColor + 'static) -> Self {
+        self.border = Some(Rc::new(color));
+        self
+    }
+    pub fn border_width(mut self, width: impl Fn() -> f32 + 'static) -> Self {
+        self.border_width = Some(Rc::new(width));
+        self
+    }
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+    pub fn padding(mut self, horizontal: f32, vertical: f32) -> Self {
+        self.px = horizontal;
+        self.py = vertical;
+        self
+    }
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+    pub fn column(mut self) -> Self {
+        self.row = false;
+        self
+    }
+    pub fn justify_between(mut self) -> Self {
+        self.justify_between = true;
+        self
+    }
+    pub fn flex_1(mut self) -> Self {
+        self.flex_1 = true;
+        self
+    }
+    pub fn on_press(mut self, press: impl Fn() + 'static) -> Self {
+        self.on_press = Some(Rc::new(press));
+        self
+    }
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.children.push(child.into_element());
+        self
+    }
+}
+
+impl<P: Palette> IntoElement for SurfaceButton<P> {
+    fn into_element(self) -> AnyElement {
+        let p = self.palette;
+        let selected = self.selected;
+        let fill_fn: ColorFn = self.fill.unwrap_or_else(|| Rc::new(move || p().panel));
+        let hover_src = fill_fn.clone();
+        let press_src = fill_fn.clone();
+        let border_fn: ColorFn = self.border.unwrap_or_else(|| Rc::new(move || p().hairline));
+
+        let mut el = nsh_base::button()
+            .selected(move || selected())
+            .rounded(px(self.radius))
+            .px(px(self.px))
+            .py(px(self.py))
+            .gap(px(self.gap))
+            .bg(move || fill_fn())
+            .border_color(move || border_fn())
+            .transition_colors()
+            .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+            .hover(move |s| s.bg(move || p().hover(hover_src())))
+            .active(move |s| s.bg(move || p().press(press_src())))
+            .focus_visible(move |s| s.ring(px(2.)).ring_color(move || p().primary));
+        if let Some(width) = self.border_width {
+            el = el.border(move || px(width()));
+        } else {
+            el = el.border_1();
+        }
+        if self.row {
+            el = el.flex_row().items_center();
+            if self.justify_between {
+                el = el.justify_between();
+            }
+        }
+        if self.flex_1 {
+            el = el.flex_1().min_w_0();
+        }
+        if let Some(h) = self.height {
+            el = el.h(px(h));
+        }
+        if let Some(id) = self.test_id {
+            el = el.test_id(&id);
+        }
+        if let Some(spoken) = self.spoken {
+            el = el.accessibility_label(move || Some(spoken()));
+        }
+        if let Some(press) = self.on_press {
+            el = el.on_press(move || press());
+        }
+        el.children(self.children).into_element()
+    }
+}
