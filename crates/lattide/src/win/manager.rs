@@ -1,4 +1,5 @@
 use super::*;
+mod drag;
 mod navigation;
 use Action::*;
 use guard::Guard;
@@ -28,11 +29,11 @@ struct Manager {
     warning: bool,
     paused: bool,
     animate: bool,
-    drag: Option<(usize, Rect, Instant)>,
+    drag: Option<drag::Drag>,
 }
 impl Manager {
     fn detach(&mut self, id: usize) {
-        if self.drag.is_some_and(|d| d.0 == id) {
+        if self.drag.as_ref().is_some_and(|d| d.id == id) {
             self.drag = None;
         }
         if let Some(c) = self.clients.remove(&id) {
@@ -293,46 +294,13 @@ impl Manager {
         area
     }
     fn moving(&self, id: usize) -> bool {
-        self.drag.is_some_and(|d| d.0 == id)
+        self.drag.as_ref().is_some_and(|d| d.id == id)
     }
     fn sync_layout(&mut self) -> bool {
         use lattide_config::WorkspaceLayout;
         let mode = self.config.workspace_layout(self.desk.current);
         self.desk.set_adaptive(mode == WorkspaceLayout::Adaptive);
         mode == WorkspaceLayout::Paged
-    }
-    fn handle_drag(&mut self, id: usize, begin: bool) {
-        let paged = self.sync_layout();
-        let area = self.area();
-        let Some(c) = self.clients.get_mut(&id) else {
-            return;
-        };
-        if !self.life.identity.contains_key(&id) || !c.original.valid() {
-            return;
-        }
-        if begin {
-            if self.drag.is_none() {
-                self.drag = Some((id, c.bounds(), Instant::now()));
-                c.suspend();
-            }
-        } else if let Some((owner, start, _)) = self.drag
-            && owner == id
-        {
-            self.drag = None;
-            if let Some(end) = rect(id as HWND)
-                && eligible(id as HWND)
-            {
-                c.finish_drag(end);
-                if let Some(a) = self.life.away.get_mut(&id) {
-                    if start != end {
-                        a.finish_drag(end);
-                    }
-                } else {
-                    self.desk
-                        .commit_drag(id, start, end, area, self.config.gap, paged);
-                }
-            }
-        }
     }
     fn render(&mut self, now: Instant, refresh: bool) -> bool {
         let paged = self.sync_layout();
@@ -356,7 +324,7 @@ impl Manager {
         let mut busy = false;
         if refresh {
             for (&id, a) in &mut self.life.away {
-                if self.drag.is_some_and(|d| d.0 == id)
+                if self.drag.as_ref().is_some_and(|d| d.id == id)
                     || !eligible(id as HWND)
                     || fullscreen(id as HWND)
                 {
@@ -666,13 +634,14 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             if !m.moving(id) {
                 m.handle_drag(id, true);
             }
-        } else if let Some((id, _, since)) = m.drag
-            && since.elapsed() > Duration::from_secs(2)
+        } else if let Some(drag) = &m.drag
+            && drag.since.elapsed() > Duration::from_secs(2)
             && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) } >= 0
         {
-            m.handle_drag(id, false);
+            m.handle_drag(drag.id, false);
             due = Instant::now();
         }
+        m.preview_drag();
         while let Some(action) = tabs::take() {
             m.tab_action(action);
             due = Instant::now();
@@ -688,11 +657,13 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         if refresh {
             let resumed = events.resume();
             if events.sleeping {
+                m.drag = None;
                 std::thread::sleep(Duration::from_millis(250));
                 due = now;
                 continue;
             }
             if resumed {
+                m.drag = None;
                 for c in m.clients.values_mut() {
                     if c.original.valid() {
                         c.desktop_resumed(now);
@@ -731,7 +702,13 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             busy = m.render(now, refresh);
         }
         unsafe {
-            MsgWaitForMultipleObjects(0, null(), 0, if busy { 12 } else { 50 }, QS_ALLINPUT);
+            MsgWaitForMultipleObjects(
+                0,
+                null(),
+                0,
+                if busy || m.drag.is_some() { 12 } else { 50 },
+                QS_ALLINPUT,
+            );
         }
     }
 }
@@ -829,7 +806,8 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         !parked(ids[0]) && !parked(ids[1]) && parked(ids[2])
     })?;
     m.desk.focus(ids[0]);
-    m.desk.command(Consume, false);
+    m.exercise_drop(ids[1], ids[0])?;
+    m.desk.focus(ids[0]);
     m.desk.command(ToggleTabs, false);
     m.config.tabs.backdrop = Backdrop::Acrylic;
     m.render(Instant::now(), true);

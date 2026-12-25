@@ -178,7 +178,7 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
                     .with(|c| c.shortcuts.get("toggle_tabs").cloned())
                     .unwrap_or_else(|| "Ctrl+Alt+T".into()),
             };
-            format!("先合并窗口到同一列，按 {key} 在标签列与普通堆叠之间切换。")
+            format!("按住 Ctrl 拖动窗口标题栏到另一窗口可上下堆叠，加按 Shift 合为标签。按 {key} 切换列模式。")
         })
         .child(setting_row(palette, "标签样式", modes).divided(true))
         .child(

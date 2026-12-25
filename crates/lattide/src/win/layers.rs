@@ -633,6 +633,88 @@ impl Client {
     }
 }
 
+/// Both surfaces are click-through, and are destroyed with the current target.
+pub(super) struct DropHint {
+    _outline: Ring,
+    _label: Surface,
+}
+impl DropHint {
+    pub(super) fn show(
+        area: Rect,
+        mode: lattide_workspace::DropMode,
+        theme: lattide_config::Theme,
+    ) -> Option<Self> {
+        let [x, y, w, h] = area;
+        let dpi = unsafe { GetDpiForSystem() }.max(96) as i32;
+        let scale = |n| (n * dpi + 48) / 96;
+        let colors = lattide_desktop_shell::bar_palette(theme);
+        let accent = colors.accent.swap_bytes() >> 8;
+        let outline = Ring::create()?;
+        if !outline.paint([w, h], scale(8), accent) || !outline.surface.place(HWND_TOPMOST, area) {
+            return None;
+        }
+        let label = Surface::new(true).ok()?;
+        if w < scale(80) || h < scale(28) {
+            return None;
+        }
+        let width = scale(222).min(w);
+        let height = scale(40).min(h);
+        let bounds = [x + (w - width) / 2, y + (h - height) / 2, width, height];
+        let tabs = mode == lattide_workspace::DropMode::Tabs;
+        let message = match (tabs, width >= scale(210)) {
+            (false, true) => "松开上下堆叠   ·   Shift 改为标签",
+            (true, true) => "松开合为标签   ·   松开 Shift 堆叠",
+            (false, false) => "上下堆叠",
+            (true, false) => "合为标签",
+        };
+        let painted = unsafe {
+            lattide_desktop_shell::layered::paint(label.0, bounds, scale(10), 255, |dc| {
+                let mut r = RECT {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: height,
+                };
+                let bg = CreateSolidBrush(accent);
+                FillRect(dc, &r, bg);
+                DeleteObject(bg);
+                let font = CreateFontW(
+                    -scale(13),
+                    0,
+                    0,
+                    0,
+                    550,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    5,
+                    0,
+                    w!("Microsoft YaHei UI"),
+                );
+                let old = SelectObject(dc, font);
+                SetBkMode(dc, TRANSPARENT as i32);
+                SetTextColor(dc, colors.base.swap_bytes() >> 8);
+                DrawTextW(
+                    dc,
+                    wide(message).as_ptr(),
+                    -1,
+                    &mut r,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                SelectObject(dc, old);
+                DeleteObject(font);
+            })
+        };
+        (painted && label.place(HWND_TOPMOST, bounds)).then_some(Self {
+            _outline: outline,
+            _label: label,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

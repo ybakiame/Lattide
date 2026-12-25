@@ -1,0 +1,225 @@
+use super::*;
+use lattide_workspace::{DropMode, DropTarget};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_SHIFT,
+};
+
+#[derive(Clone, Copy)]
+struct Pointer {
+    pos: [i32; 2],
+    mode: Option<DropMode>,
+    cancel: bool,
+    down: bool,
+}
+impl Pointer {
+    fn read() -> Self {
+        let held = |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 };
+        let mut p = POINT::default();
+        let valid = unsafe { GetCursorPos(&mut p) != 0 };
+        Self {
+            pos: [p.x, p.y],
+            mode: held(VK_CONTROL).then(|| {
+                if held(VK_SHIFT) {
+                    DropMode::Tabs
+                } else {
+                    DropMode::Stack
+                }
+            }),
+            cancel: !valid || held(VK_ESCAPE),
+            down: held(VK_LBUTTON),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Candidate {
+    tile: DropTarget,
+    cookie: usize,
+    mode: DropMode,
+}
+pub(super) struct Drag {
+    pub id: usize,
+    pub since: Instant,
+    start: Rect,
+    workspace: usize,
+    grouping: bool,
+    cancelled: bool,
+    preview: Option<(Candidate, layers::DropHint)>,
+}
+
+impl Manager {
+    fn candidate(&mut self, drag: &Drag, end: Rect, p: Pointer) -> Option<Candidate> {
+        let mode = p.mode?;
+        if drag.cancelled
+            || p.cancel
+            || drag.workspace != self.desk.current
+            || self.life.away.contains_key(&drag.id)
+            || drag.start[2..] != end[2..]
+            || (drag.start[0] - end[0])
+                .abs()
+                .max((drag.start[1] - end[1]).abs())
+                < 5
+        {
+            return None;
+        }
+        let area = self.area();
+        let paged = self.sync_layout();
+        let tile = self
+            .desk
+            .drop_target(drag.id, p.pos, area, self.config.gap, paged)?;
+        let client = self.clients.get(&tile.id)?;
+        if !client.original.valid() || !eligible(tile.id as HWND) || fullscreen(tile.id as HWND) {
+            return None;
+        }
+        Some(Candidate {
+            tile,
+            cookie: client.original.cookie,
+            mode,
+        })
+    }
+
+    pub(super) fn preview_drag(&mut self) {
+        let Some(current) = self.drag.as_ref() else {
+            return;
+        };
+        let p = Pointer::read();
+        if !p.down || (!current.grouping && p.mode.is_none() && !p.cancel) {
+            return;
+        }
+        let mut drag = self.drag.take().unwrap();
+        if let Some(end) = rect(drag.id as HWND) {
+            self.update_hint(&mut drag, end, p);
+        }
+        self.drag = Some(drag);
+    }
+
+    fn update_hint(&mut self, drag: &mut Drag, end: Rect, p: Pointer) {
+        drag.cancelled |= p.cancel || drag.workspace != self.desk.current;
+        drag.grouping |= p.mode.is_some();
+        let next = self.candidate(drag, end, p);
+        if next != drag.preview.as_ref().map(|(c, _)| *c) {
+            drag.preview = next.and_then(|c| {
+                layers::DropHint::show(c.tile.rect, c.mode, self.config.theme).map(|hint| (c, hint))
+            });
+        }
+    }
+
+    pub(super) fn handle_drag(&mut self, id: usize, begin: bool) {
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        if !self.life.identity.contains_key(&id) || !c.original.valid() {
+            return;
+        }
+        if begin {
+            if self.drag.is_none() {
+                self.drag = Some(Drag {
+                    id,
+                    start: c.bounds(),
+                    since: Instant::now(),
+                    workspace: self.desk.current,
+                    grouping: Pointer::read().mode.is_some(),
+                    cancelled: false,
+                    preview: None,
+                });
+                c.suspend();
+            }
+        } else if self.moving(id) {
+            let drag = self.drag.take().unwrap();
+            if let Some(end) = rect(id as HWND)
+                && eligible(id as HWND)
+            {
+                self.finish_move(drag, end, Pointer::read());
+            }
+        }
+    }
+
+    fn finish_move(&mut self, drag: Drag, end: Rect, p: Pointer) {
+        let Drag { id, start, .. } = drag;
+        self.clients.get_mut(&id).unwrap().finish_drag(end);
+        if let Some(a) = self.life.away.get_mut(&id) {
+            if start != end {
+                a.finish_drag(end);
+            }
+            return;
+        }
+        if drag.cancelled || p.cancel || drag.workspace != self.desk.current {
+            return;
+        }
+        if start[2..] == end[2..] && (drag.grouping || p.mode.is_some()) {
+            // Never turn a cancelled or stale grouping into an ordinary swap.
+            if let Some(candidate) = self.candidate(&drag, end, p)
+                && drag
+                    .preview
+                    .as_ref()
+                    .is_some_and(|(shown, _)| *shown == candidate)
+            {
+                self.desk
+                    .group_window(id, candidate.tile.id, candidate.mode);
+            }
+            return;
+        }
+        let paged = self.sync_layout();
+        self.desk
+            .commit_drag(id, start, end, self.area(), self.config.gap, paged);
+    }
+}
+
+impl Manager {
+    /// Use real fixture windows and overlay surfaces without moving the user's pointer.
+    pub(super) fn exercise_drop(&mut self, source: usize, target: usize) -> Result<(), String> {
+        let original = self.desk.snapshot();
+        let [x, y, w, h] = self.clients[&target].bounds();
+        let pointer = Pointer {
+            pos: [x + w / 2, y + h / 2],
+            mode: Some(DropMode::Stack),
+            cancel: false,
+            down: true,
+        };
+        for (cancel, stale) in [(true, false), (false, true), (false, false)] {
+            self.handle_drag(source, true);
+            let mut drag = self.drag.take().ok_or("drag start")?;
+            let mut end = drag.start;
+            end[0] = x;
+            self.update_hint(
+                &mut drag,
+                end,
+                Pointer {
+                    mode: Some(DropMode::Tabs),
+                    ..pointer
+                },
+            );
+            if !drag
+                .preview
+                .as_ref()
+                .is_some_and(|(c, _)| c.tile.id == target && c.mode == DropMode::Tabs)
+            {
+                return Err("tab drop hint".into());
+            }
+            self.update_hint(&mut drag, end, pointer);
+            if stale {
+                // Simulate an old preview whose HWND was reused by the same app.
+                drag.preview.as_mut().ok_or("missing preview")?.0.cookie = 0;
+            }
+            let release = Pointer {
+                mode: (!cancel).then_some(DropMode::Stack),
+                down: false,
+                ..pointer
+            };
+            self.finish_move(drag, end, release);
+            self.render(Instant::now(), true);
+            if (cancel || stale) && original != self.desk.snapshot() {
+                return Err("cancelled drag changed layout".into());
+            }
+        }
+        let rows = self.desk.snapshot();
+        if !rows
+            .iter()
+            .any(|r| r.id == source && r.row == 1 && r.rows == 2 && !r.tabbed && r.focused)
+        {
+            return Err("stack drop failed".into());
+        }
+        println!("PASS drag preview, tab modifier, cancellation, stale target and stack commit");
+        Ok(())
+    }
+}
