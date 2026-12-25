@@ -10,7 +10,7 @@ lattide-control.workspace = true
 lattide-config.workspace = true
 nsh-core = "=0.9.0"
 serde_json = "1"
-ui = { package = "nsh-ui-components", path = "../../vendor/nsh-ui/crates/components" }
+ui = { package = "nsh-ui-components", features = ["lucide"], path = "../../vendor/nsh-ui/crates/components" }
 nsh-ui-palette = { path = "../../vendor/nsh-ui/crates/palette" }
 
 [target.'cfg(windows)'.dependencies]
