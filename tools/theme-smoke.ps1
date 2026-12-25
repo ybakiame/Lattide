@@ -9,9 +9,10 @@ public class LattideBarProbe {
  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
  [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc,int x,int y);
- public static uint Read(IntPtr h) {
+ public static uint Read(IntPtr h) {return Read(h,2,2);}
+ public static uint Read(IntPtr h,int x,int y) {
   IntPtr dc=GetDC(h);
-  try { return GetPixel(dc,2,2); } finally { ReleaseDC(h,dc); }
+  try { return GetPixel(dc,x,y); } finally { ReleaseDC(h,dc); }
  }
 }
 '@
@@ -40,6 +41,19 @@ try {
   if(($rect -ne (Get-Rect $first | ConvertTo-Json)) -or ($before -ne (& $ctl watch --once))){throw "unexpected layout change"}
   Write-Output "PASS $name bar colour, geometry and layout"
  }
+ $bounds=Get-Rect $bar
+ $mid=[int](($bounds.x2-$bounds.x)/2)
+ $clock=$cfg.Replace('widgets_middle = ["title"]','widgets_middle = ["clock"]').Replace('widgets = ["media", "center", "clock"]','widgets = ["title", "center"]')
+ $clock+="`n[widget_styles.clock]`n"+'background = "#456789"'+"`ngap = 6`nradius = 10`n"
+ [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$clock)
+ Wait-Condition { [LattideBarProbe]::Read($bar,$mid,5) -eq 0x896745 } "styled clock in center"
+ [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$clock.Replace('widgets = ["title", "center"]','widgets = ["clock", "center"]'))
+ Wait-Condition { (& $ctl status|ConvertFrom-Json).warning } 'reject duplicate'
+ if([LattideBarProbe]::Read($bar,$mid,5) -ne 0x896745){throw "lost last valid layout"}
+ [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$cfg)
+ Wait-Condition { !(& $ctl status|ConvertFrom-Json).warning -and [LattideBarProbe]::Read($bar,$mid,5) -eq 0x221b16 } 'restore widget'
+ if($rect -ne (Get-Rect $first | ConvertTo-Json)){throw 'Widget edits moved window'}
+ Write-Output 'PASS three zones, style, invalid duplicate and hot reload'
  & $ctl toggle-effects
  Wait-Condition { (& $ctl status|ConvertFrom-Json).paused } 'pause'
  & $ctl toggle-effects
