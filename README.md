@@ -1,37 +1,75 @@
-# NHWM
+# Lattide
 
-Windows 上的滚动平铺窗口管理器。新窗口在当前列右侧打开，切换焦点时视口跟随，其他列保持宽度。可以将多个窗口叠放在同一列，再移到独立工作区。应用继续由 Windows 运行，资源管理器和任务栏保留。
+**Lattide 是 Windows 原生滚动平铺引擎，默认主题 Minamo 以半透明材质和流畅的横向过渡呈现水面光影。**
+
+*A customizable Windows desktop with scrollable tiling, focus-aware effects, and composable panels.*
+
+**Lattide = Lattice + Tide**
+
+Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随焦点移动的节奏。新窗口依次向右展开，已有列宽保持不变。
+
+你可以把终端和编辑器放在同一列，让编辑器聚焦时完全不透明，再把常看的信息放到顶栏。资源管理器和 Windows 任务栏照常使用。
+
+[产品与主题](docs/product.md) · [操作与配置](docs/configuration.md) · [架构与扩展原则](docs/architecture.md) · [退出和恢复](#退出和恢复)
+
+**v0.1 试用范围**　Windows 11 x64，管理主显示器。已支持独立列标签、按工作区分组的窗口概览和顶栏右侧组件排序。关闭顶栏后平铺、列标签和快捷键仍可用。
+
+在「设置 → 状态栏 → 桌面预设」预览主题，点击「保存」应用。**Minamo（水面）** 使用青绿色点缀和配置中的窗口动效。**Yunagi（夕凪）** 使用深色背景与淡紫色点缀，关闭窗口过渡。切换主题同步更新状态栏、列标签、设置界面以及未手动覆盖的窗口描边色，同时保留布局、应用规则和自定义动画时长。
 
 ## 在 Windows 11 x64 试用
 
-把 `nhwm.exe` 和 `nhwm-settings.exe` 放在同一个目录，从该目录的 PowerShell 执行。
+将 `lattide.exe`、`lattidectl.exe` 和 `lattide-settings.exe` 放在同一目录。若管理器已在运行，先正常退出。从该目录的 PowerShell 启动演示。
 
 ```powershell
-.\nhwm.exe demo
+.\lattide.exe demo
 ```
 
-演示只管理三个独立示例窗口。按 Ctrl+Alt+H 或 L 在列间移动，Ctrl+Alt+/ 打开快捷键总览，Ctrl+Alt+P 打开设置，Ctrl+Alt+Q 退出。演示使用与正式运行相同的配置和全局快捷键。
+演示只管理三个示例窗口，与正式运行共用配置和全局快捷键。以下步骤使用默认配置。
+
+1. 按 `Ctrl+Alt+H` 或 `Ctrl+Alt+L` 左右移动焦点，观察视口如何跟随。
+2. 聚焦最左列，按 `Ctrl+Alt+,` 合入右侧窗口，再按 `Ctrl+Alt+T` 切换为标签列。用 `Ctrl+Alt+J` 或 `Ctrl+Alt+K` 选择同列窗口。
+3. 按 `Ctrl+Alt+O` 打开概览，搜索并切换到另一个窗口。快捷键被占用时按 `Ctrl+Alt+/` 查看实际注册的组合键。
+4. 按 `Ctrl+Alt+Q` 退出演示。准备接管日常窗口时，双击 `lattide.exe` 或运行 `.\lattide.exe run`。同一退出键会恢复托管窗口的位置和可恢复的样式。
+
+## 命令
+
+`lattide` 启动管理器和独立面板，也能离线校验配置。`lattidectl` 通过本地 IPC 查询或控制运行中的管理器，管理器未运行时返回非零退出码。需要独立打开设置、快捷键或启动器时可直接用 `lattide <面板>`；管理器运行中建议通过 `lattidectl <面板>` 统一调度。
+
+在程序目录的 PowerShell 中，以下命令依次查询状态、切换到第 2 个工作区、读取一次布局快照。
+
+```powershell
+.\lattidectl.exe status
+.\lattidectl.exe workspace 2
+.\lattidectl.exe watch --once
+```
 
 | 命令 | 用途 |
 | --- | --- |
-| `nhwm.exe launcher` | 搜索用户和公共开始菜单中的 .lnk 快捷方式 |
-| `nhwm.exe center` | 打开控制中心，操作运行中的管理器 |
-| `nhwm.exe shortcuts` | 显示可编辑的快捷键总览，管理器未启动时显示配置值 |
-| `nhwm.exe settings` | 打开设置，可独立使用 |
-| `nhwm.exe overview` | 搜索当前 Windows 桌面内所有 NHWM 工作区的窗口并跳转 |
-| `nhwm.exe watch` | 输出初始布局及后续变更，每行一个 JSON 对象。加 `--once` 只读一次 |
-| `nhwm.exe status` | 查询管理器和工作区快照 |
-| `nhwm.exe recover` | 管理器关闭后按持久化记录恢复窗口 |
-| `nhwm.exe check` | 创建缺失的配置并校验，显示路径和规则数量 |
-| `nhwm.exe defaults` | 输出内置 TOML |
-| `nhwm.exe verify --layout` | 使用三个临时窗口检查最小化还原、翻页、堆叠、工作区和退出恢复，无需读取屏幕像素 |
-| `nhwm.exe verify` | 自动创建、检测并关闭测试窗口。测试期间保持屏幕解锁并让测试窗口可见 |
-| `nhwm.exe run --pid 1234` | 只管理指定进程的合格窗口，进程退出后结束。把 1234 换成目标 PID |
-| `nhwm.exe run` | 接管主显示器上的合格窗口。直接双击管理器效果相同 |
+| `lattide.exe launcher` | 搜索用户和公共开始菜单中的 .lnk 快捷方式 |
+| `lattide.exe center` | 打开控制中心，操作运行中的管理器 |
+| `lattide.exe shortcuts` | 显示可编辑的快捷键总览，管理器未启动时显示配置值 |
+| `lattide.exe settings` | 打开设置，可独立使用 |
+| `lattide.exe overview` | 搜索当前 Windows 虚拟桌面内所有工作区的窗口并跳转 |
+| `lattidectl.exe watch` | 输出初始布局及后续变更，每行一个 JSON 对象。加 `--once` 只读一次 |
+| `lattidectl.exe status` | 输出 JSON，包含当前工作区、特效暂停状态、配置警告和焦点窗口效果 |
+| `lattidectl.exe workspace 2` | 切换工作区，编号为 1 至 9 |
+| `lattidectl.exe width` | 循环切换列宽预设 |
+| `lattidectl.exe toggle-effects` | 暂停或恢复窗口特效 |
+| `lattidectl.exe overview` | 由管理器打开概览。也支持 `launcher`、`center`、`settings` 和 `shortcuts` |
+| `lattidectl.exe quit` | 请求管理器正常退出并恢复窗口 |
+| `lattide.exe recover` | 管理器关闭后按持久化记录恢复窗口 |
+| `lattide.exe check` | 创建缺失的配置并校验，显示路径和规则数量 |
+| `lattide.exe defaults` | 输出内置 TOML |
+| `lattide.exe verify --layout` | 使用三个临时窗口检查最小化还原、翻页、堆叠、工作区和退出恢复，无需读取屏幕像素 |
+| `lattide.exe verify` | 自动创建、检测并关闭测试窗口。测试期间保持屏幕解锁并让测试窗口可见 |
+| `lattide.exe run --pid 1234` | 只管理指定进程的合格窗口，进程退出后结束。把 1234 换成目标 PID |
+| `lattide.exe run` | 接管主显示器上的合格窗口。直接双击管理器效果相同 |
 
 ## 键盘和状态栏
 
-以下是默认组合，都先按住 **Ctrl + Alt**。快捷键总览显示实际生效的键位，注册失败的项目显示“未注册”。数字键冲突时尝试对应 F1–F9，R 冲突时尝试 W，C 冲突时尝试 F10，M 冲突时尝试 F11。PageUp、PageDown 冲突时分别尝试 [ 和 ]。B、U、F、T、O 被占用时尝试额外按住 Shift。自定义组合只尝试设置的键位。退出键被占用则停止启动。
+点击顶栏的 LT 打开启动器，点击工作区编号切换，右键打开设置。标题区域显示所选平铺窗口，右侧可排列媒体控制、CPU、内存、控制中心和时钟。点击时钟或控制中心打开面板。
+
+以下是默认组合，都先按住 **Ctrl + Alt**。快捷键总览显示实际生效的键位，注册失败的项目显示“未注册”。数字键冲突时尝试对应 F1–F9，R 冲突时尝试 W，C 冲突时尝试 F10，M 冲突时尝试 F11。PageUp、PageDown 冲突时分别尝试 `[` 和 `]`。B、U、F、T、O 被占用时尝试额外按住 Shift。自定义组合只尝试设置的键位。退出键被占用则停止启动。
 
 | 键 | 操作 |
 | --- | --- |
@@ -42,8 +80,8 @@ Windows 上的滚动平铺窗口管理器。新窗口在当前列右侧打开，
 | Shift + K / J | 在列内交换窗口 |
 | 逗号 / 句号 | 吸收右列第一个窗口 / 将当前窗口拆到右侧新列 |
 | R | 按预设顺序轮换列宽，默认 33%、50%、67%、100% |
-| B | 在当前与上一个 NHWM 工作区之间切换 |
-| U | 返回上一个平铺窗口，可以跨 NHWM 工作区 |
+| B | 在当前与上一个工作区之间切换 |
+| U | 返回上一个平铺窗口，可以跨工作区 |
 | F | 在当前工作区的浮动层与平铺层之间切换焦点 |
 | T | 切换当前列的上下堆叠与标签模式 |
 | O | 打开窗口概览，按标题或工作区名搜索，↑ ↓ 选择，Enter 跳转 |
@@ -55,141 +93,41 @@ Windows 上的滚动平铺窗口管理器。新窗口在当前列右侧打开，
 | Enter / C | 打开应用启动器 / 控制中心 |
 | P / Q | 打开设置 / 退出并恢复窗口 |
 
-桌面设置分为「窗口」「状态栏」「启动器」。切换页面保留草稿，底部的「保存」提交所有页面的修改。「重新加载」丢弃未保存的草稿。快捷键可从任意页面打开。
+在设置中修改窗口、状态栏或启动器，点击底部「保存」后生效。手写配置使用 `%APPDATA%\Lattide\lattide.toml`。首次运行会从[内置模板](lattide.toml)创建文件。详见[布局、应用规则和配置示例](docs/configuration.md)。
 
-「窗口」集中调整材质、不透明度、动画、边框和滚动平铺，保留应用分组与单独规则。「状态栏」可选贴边或悬浮圆角，悬浮时支持调节顶部与两侧的外边距和圆角。栏底到窗口仍使用窗口间距，Ctrl+Alt+M 铺满也保留该间距。「启动器」可选显示应用图标，保存后下次打开生效。仅加载当前页的开始菜单图标，读取失败时显示名称首字符。
+## 窗口兼容性
 
-默认连续滚动。要固定每页的列，在「窗口 → 滚动平铺」开启「按页排列」。页面按实际列宽和间距从左向右划分，同列堆叠的窗口一起显示。比如列宽 50% 时，第 3 个窗口自动进入下一页，第 4 个与它并排。按 **Ctrl+Alt+PageUp / PageDown** 即可在 1、2 和 3、4 之间翻页。翻页保留当前工作区，连续滚动时也可使用。通过任务栏还原并激活已托管窗口时，NHWM 恢复其位置，视口跟随到对应工作区和列。
+仅接管可见、可调整大小且带标题栏的普通顶层窗口。跳过置顶、最小化、最大化、无响应、工具、从属及无法写入恢复标记的窗口。应用最小尺寸、独立绘制的非客户区和特殊 GPU 表面可能影响效果。多屏边界上的部分可见列可能延伸到相邻屏幕。
 
-### 工作区和窗口导航
+设置使用自绘标题栏。第三方应用保留自己的标题栏。目标已有分层样式时保留其 Alpha。边框原值读不到时使用独立空心描边。磨砂优先在自有窗口动态调用 User32 合成接口，失败时尝试 DWM 背板。系统版本、透明效果策略、远程会话和显卡驱动可能导致纯色或禁用。
 
-在「窗口 → 工作区」选择编号，设置名称和布局。默认沿用全局设置，单个工作区可以选择连续滚动、翻页或智能填充。
+## 退出和恢复
 
-- 连续滚动时，单列可以自动居中，手动靠边优先。「溢出居中」只在新旧焦点列无法同时放下时居中。翻页模式优先保持整页对齐。
-- 智能填充每页最多容纳三列。第一列独占可用区域，第二列加入后左右并排，第三列放在右下方。左侧宽度参考第一列，限制在可分配宽度的 25%–75%。R 和拖动分隔线只改变当前页的临时尺寸，退出智能填充时恢复原列宽。拖动交换顺序的操作会保留。
-- 「动态显示工作区」保留从 1 到最后一个已使用、已命名或当前工作区的编号，末尾再留一个空位，最多九个。关闭窗口不会让其他工作区改号。
-- 聚焦左侧窗口，按 Ctrl+Alt+逗号吸收右列窗口，再按 Ctrl+Alt+T 切换标签模式。若组合键被占用，查看快捷键总览中的实际组合（可能为 Ctrl+Alt+Shift+T）。再切换一次恢复原堆叠高度。
-- 每个可见的标签列都有独立切换栏，关闭状态栏仍可使用。左键或滚轮切换，拖动换序，拖出栏外松开拆到右侧新列，中键请求关闭对应窗口。键盘使用 Ctrl+Alt+K / J。窗口铺满时暂时收起切换栏。
-- 在「窗口 → 全局 → 列标签」预览横向标题、堆叠标题、左侧指示条或隐藏。堆叠标题会在同一个窗口上方逐行显示，普通堆叠则同时显示各窗口内容。默认隐藏单窗口标签，可调整图标、标题高度、间距、圆角和材质。隐藏时仍能用快捷键或概览切换。
-- 窗口概览按工作区和列分组，分别标出列内选中项和当前聚焦窗口。搜索后保留原标签序号。点击或按 Enter 可切换到后台标签、跨区跳转或还原最小化窗口。Esc 关闭。
+按 `Ctrl+Alt+Q` 或在设置左下角点击「退出 Lattide」，管理器会尝试恢复窗口原来的位置和样式。直接关闭设置窗口会让管理器继续运行。
 
-### 状态栏组件
+如果管理器意外退出，先等待守护进程恢复窗口。若仍有窗口留在屏幕外，确认管理器已退出，在程序目录的 PowerShell 中运行以下命令。
 
-在「状态栏 → 右侧组件」开启 CPU、内存、媒体控制、控制中心和时钟，并调整显示顺序。
-
-- **快捷键回显** 在标题位置短暂显示 NHWM 实际触发的组合键和动作。普通键入不参与回显。
-- **媒体控制** 显示 Windows 当前媒体会话的标题和艺术家。点击上一首、播放或暂停、下一首操作对应播放器。播放器不支持的操作显示为灰色。无可用曲目时自动收起，空间不足时先隐藏曲名，再隐藏按钮。
-
-顶部状态栏默认显示九个工作区、焦点标题、控制中心和本地时间。点击左侧 NH 打开启动器，点击数字切换工作区，右键打开设置。关闭状态栏后仍能用快捷键。工作区由 NHWM 维护，切换时把不可见窗口移到虚拟屏幕外。它们仍可通过 Alt+Tab 激活。
-
-Windows 虚拟桌面与 NHWM 工作区可以同时使用。用 Ctrl+Win+← / → 在 Windows 桌面之间切换时，NHWM 按桌面分别保存已有窗口的工作区、平铺列、滚动位置和浮动状态。布局只在本次管理器运行期间保留。
-
-启动器支持按名称筛选、上下选择、回车启动及 Esc 关闭。控制中心显示所选平铺窗口的程序、分组和两种不透明度，可切换工作区、列宽或暂停效果。「暂停效果」对本次运行的全部托管窗口生效，恢复后按当前配置重新计算。
-
-若窗口偶尔出现旧式标题栏、标签页或按钮被盖住，在「窗口 → 应用规则」选择或新增对应程序，开启「标题栏兼容模式」后保存。该模式保留系统标题栏绘制，使用系统圆角，仍支持平铺、透明度与 NHWM 描边。资源管理器和记事本默认开启。可以用应用规则或分组中的 `caption_compat = false` 恢复自定义圆角。升级时先重启管理器再保存新增的选项，旧版无法解析新字段。
-
-拖动窗口或边缘时暂停该窗口的合成效果，松手后恢复。平铺窗口可拖动调整列宽，同列有多个窗口时可调整相邻行高。单列可拖过工作区中线靠边，多列时将窗口中心拖到另一列可交换列。需要自由定位时切换为浮动。设置、快捷键总览、启动器和控制中心在普通窗口上方显示。
-
-临时浮动窗口随工作区隐藏，切回平铺时尽量回到原列。配置中的 `floating = true` 仍表示排除接管。最小化、最大化和进入无边框全屏会暂时释放平铺空间。退出 NHWM 或触发恢复时，仍占满屏幕的无边框应用保留全屏尺寸，之后的窗口化位置由应用决定。短时间重建的窗口只在两秒内按进程号、窗口类和非空标题唯一匹配时尝试恢复原位置。
-
-## 修改快捷键和退出
-
-按 **Ctrl+Alt+/** 或在设置中点击「快捷键」。总览涵盖 43 个动作。选择一行，在底部以文本输入组合，例如 `Ctrl+Shift+F9`，再点击「保存快捷键」。管理器自动重新注册。可对单个动作恢复默认。Esc 关闭总览。
-
-组合至少包含 Ctrl、Alt、Win 之一，可加 Shift，最后接字母、数字、F1–F24、方向键、Space、Enter、Tab、Home、End、PageUp、PageDown、Insert、Delete 或常用标点。重复组合和系统占用会提示。默认组合可回退，自定义组合不会自动改成另一个键。如果退出键被占用导致无法启动，可单独打开设置恢复默认。
-
-也可以在 TOML 里编辑覆盖项。例如：
-```toml
-[shortcuts]
-shortcuts = "Ctrl+Alt+/"
-focus_left = "Ctrl+Shift+F9"
-workspace_1 = "Alt+1"
-move_workspace_1 = "Alt+Shift+1"
-quit = "Ctrl+Alt+Q"
+```powershell
+Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 ```
 
-管理器和设置程序使用 Windows GUI 子系统，运行不打开命令提示符。关闭设置窗口只关闭设置。要退出后台管理器并恢复托管窗口，在设置左下角点击「退出 NHWM」，或使用退出快捷键。即使已隐藏状态栏也可使用。先保存需要保留的草稿。
+恢复时会核对窗口标记、进程号和进程创建时间。目标无响应、权限受限或应用拒绝定位时可能无法恢复。若输出中 `pending` 大于零，请保留 `%LOCALAPPDATA%\Lattide\recovery-v1` 中的记录，以便重试。下次启动桌面管理时也会检查这些记录。
 
-## 配置
+桌面模式每五分钟将本地资源计数写入 `%LOCALAPPDATA%\Lattide\health.csv`，其中不包含窗口标题。
 
-首次运行从内置 [nhwm.toml](nhwm.toml) 创建 `%APPDATA%\nhwm\nhwm.toml`。可用环境变量 `NHWM_CONFIG` 覆盖完整路径。保存后管理器约 250 ms 内重新加载。无效修改会保留上一份有效配置，状态栏显示 `! TOML`。变更默认列宽会重设现有列宽。
+## 从源码构建
 
-| 字段 | 取值 |
-| --- | --- |
-| `width_presets` | 非空列宽序列，20–100 的整数，不能重复 |
-| `center` / `center_single` | `never`、`on-overflow`、`always` / 单列居中开关 |
-| `workspace_names` / `dynamic_workspaces` | 依编号排列的名称 / 按需显示开关 |
-| `workspace_layouts` | 按编号指定 `inherit`、`scroll`、`paged`、`adaptive`，缺省沿用全局设置 |
-| `widgets` | 右侧组件按数组顺序显示，可用 `media`、`center`、`clock`、`cpu`、`memory` |
-| `scroll_ms` / `resize_ms` / `focus_ms` | 滚动、调整大小、焦点变化各自的毫秒数，0–1000。缺省沿用对应应用的动画时长 |
-| `page_columns` | 按列宽自动分页，默认关闭 |
-| `key_echo` / `bar_media` | 状态栏快捷键回显 / 媒体控制，默认开启 |
-| `gap` / `column_width` / `bar` | 0–64 物理像素 / 20–100% / 布尔值 |
-| `effects.active` / `effects.inactive` | 聚焦和失焦时整窗不透明度，20–100%，包括文本 |
-| `effects.enabled` | false 关闭材质、透明度、暗化、边框和动画，保留平铺 |
-| `effects.active_backdrop` / `effects.inactive_backdrop` | 分别指定聚焦和失焦材质，缺省沿用 backdrop |
-| `effects.dim` | 失焦时额外黑色遮罩，0–80% |
-| `effects.backdrop` | `"acrylic"`、`"mica"`、`"off"`，不透明度为 100% 时省略背板 |
-| `effects.active_border` / `effects.inactive_border` | `"#RRGGBB"` |
-| `bar_floating` | 悬浮圆角模式，默认关闭 |
-| `bar_margin` / `bar_radius` | 外边距 2–32 物理像素，默认 8。圆角 2–18 逻辑像素，默认 16 |
-| `launcher_icons` | 显示应用图标，默认关闭 |
-| `effects.animation_ms` | 0–1000 毫秒，0 关闭，尊重系统减少动态效果设置 |
+设置程序使用 `nsh 0.9.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin`。
 
-### 应用分组
-
-新建配置包含代码编辑器、终端、浏览器和视频播放器四个预设。原有配置没有分组时，在「应用分组」点击「载入四组预设」，检查成员再保存。也可「新增分组」，输入名称和以逗号分隔的程序文件名。同一个程序只能加入一个组。
-
-「窗口圆角」对应 `corner_radius`，范围 0–32 px，默认 8。设为 0 使用直角。描边采用按像素透明度抗锯齿，窗口和材质的裁切边缘位于描边的不透明部分。自定义圆角启用时，单独停用该窗口的系统小圆角，保留 Windows 全局强调色设置。暂时关闭应用原有的显式系统背景材质，对自绘标题栏窗口还会停用系统非客户区绘制，避免弧线外透出半透明矩形。撤销效果时恢复记录的材质，非客户区绘制恢复为按窗口样式决定，无法区分原先是否强制启用。对停用系统边缘的自绘窗口，按客户区对齐描边、材质和暗化层，直边在描边内保留最多 2 px 的缩放区域。普通应用、磨砂和暗化层按相同半径裁切，保留原有异形区域和应用自带的分层窗口。应用若主动清除裁切，描边与背景会退回按 DPI 缩放的系统圆角近似值，不反复覆盖应用。拖动、全屏或退出时撤销 NHWM 添加的裁切。自定义像素半径由 NHWM 裁切实现。[Windows 原生圆角](https://learn.microsoft.com/zh-cn/windows/apps/desktop/modernize/ui/apply-rounded-corners)仅支持系统预设，部分应用可能无法统一。
-
-设置顶部的「效果预览」同时显示聚焦和失焦示例，随当前全局、分组或应用规则的草稿变化。材质用色调模拟，保存后由 Windows 合成真实背景。
-
-全局 → 分组 → 单应用，逐项覆盖。只改变分组成员不会删除单应用规则。每一层的 `backdrop` 同时覆盖上层的两种材质，该层的单独材质再分别生效。「继承效果」清除本层视觉覆盖，保留浮动选择。下面的例子让同组两个程序失焦时使用磨砂，其中一个在聚焦时完全不透明。
-
-```toml
-[[groups]]
-name = "写作"
-apps = ["writer.exe", "notes.exe"]
-active_backdrop = "mica"
-inactive_backdrop = "acrylic"
-inactive = 90
-
-[[rules]]
-exe = "writer.exe"
-active = 100
-```
-
-`[[rules]]` 按可执行文件名匹配，忽略 ASCII 大小写。规则逐条覆盖同名字段，可直接填写任意效果字段。设置 `floating = true` 可排除应用。临时浮动不能覆盖强制排除。设置页支持新增、删除、继承和保存。保存会检查磁盘是否有外部修改，重新加载会舍弃草稿。修改字段或重写规则时相关注释可能改变。
-
-### 按窗口决定打开位置
-
-应用分组和单个规则都支持 `workspace`（1–9）、`column_width`、`focus_on_open` 和 `placement`。打开位置可选 `right`、`left`、`first`、`last`、`stack` 或 `tab`。单个规则还可指定标题包含的文本 `title` 和精确窗口类名 `class`，同时指定时需全部满足。打开位置在接管时决定，后续标题变化不会把窗口反复移回原位。
-
-以下示例将标题含「日志」的终端投递到第二个工作区，并保留当前焦点。根字段放在第一个 TOML 表头之前，规则追加在其他规则之后。
-
-```toml
-workspace_names = ["开发", "日志", "阅读"]
-workspace_layouts = ["adaptive", "paged", "scroll"]
-
-[[rules]]
-exe = "WindowsTerminal.exe"
-title = "日志"
-workspace = 2
-placement = "tab"
-column_width = 67
-focus_on_open = false
-```
-
-## 工作区与构建
-
-保持 `nhwm` 与提供共享组件的 `nsh-ui` 目录同级。设置程序使用 Rust NSH 0.9.0。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 cargo-xwin。
+测试前先正常退出正在运行的管理器，逐项运行桌面检查。
 
 ```powershell
 cargo build --locked --workspace --release
-.\target\release\nhwm.exe verify
+.\target\release\lattide.exe verify
 .\tools\demo-smoke.ps1 -Bin .\target\release
+.\tools\theme-smoke.ps1 -Bin .\target\release
 .\tools\forms-smoke.ps1 -Bin .\target\release
-# 从前台 Windows PowerShell 运行，四个测试窗口需依次获得焦点
+# 从前台 Windows PowerShell 运行，测试窗口需依次获得焦点
 .\tools\pages-smoke.ps1 -Bin .\target\release
 .\tools\layout-smoke.ps1 -Bin .\target\release
 .\tools\tabs-smoke.ps1 -Bin .\target\release
@@ -205,25 +143,3 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo xwin clippy --workspace --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings
 cargo xwin build --workspace --target x86_64-pc-windows-msvc --release --locked
 ```
-
-| Crate | 职责 |
-| --- | --- |
-| `nhwm-workspace` | 布局、焦点、跨工作区移动和滚动位置，独立于 Win32 |
-| `visual_effects` | 效果策略、能力降级、可重定向动画和恢复记录 |
-| `nhwm-config` | TOML 校验、规则叠加和同目录临时文件替换 |
-| `nhwm-desktop-shell` | 状态栏、启动器索引与打开、控制中心的焦点摘要 |
-| `nhwm` | Win32 窗口发现、消息循环、特效执行、守护进程、原生探针 |
-| `nhwm-control` | 全局快捷键注册、运行时键位、桌面命令和状态快照 |
-| `nhwm-settings` | 设置、快捷键、启动器和控制中心窗口，复用 nsh-ui 的标题栏、滑块、设置行、开关和配色 |
-
-窗口管理和视觉执行共用管理器事件循环。状态栏直接分派类型化命令，独立面板通过 `NHWM.Manager.1` 消息窗口发送相同命令。操作命令使用固定编号，`nhwm.state.v1` 发布工作区、效果暂停和配置警告，`nhwm.pid.v1` 提供当前平铺窗口进程。`nhwm.effects.v1` 提供匹配后生效的平铺窗口效果。启动器只在本地打开索引项。
-
-`nhwm.exe watch` 订阅管理器的布局变更。消费者收到带 `version = 1` 和 `event = "layout"` 的完整快照，包括当前工作区、暂停与警告状态、窗口句柄和布局属性。`selected` 表示列内选中项，`active` 表示当前聚焦窗口，`rows` 是该列的窗口数。工作区、逻辑列和行从 1 开始，浮动及最小化窗口忽略列宽与行列号。最多发布 1024 个窗口。连续变化可能合并为最新状态，管理器退出后订阅结束。事件中不含窗口标题，概览仅在本机按需查询。
-
-## 范围与恢复
-
-当前以主显示器为管理区域。仅接管可见、可调整大小且带标题栏的普通顶层窗口。跳过置顶、最小化、最大化、无响应、工具、从属及无法写入恢复标记的窗口。应用最小尺寸、独立绘制的非客户区和特殊 GPU 表面可能影响效果。多屏边界上的部分可见列可能延伸到相邻屏幕。
-
-NHWM 设置使用自绘标题栏。第三方应用保留自己的标题栏。目标已有分层样式时保留其 Alpha。边框原值读不到时使用独立空心描边。磨砂优先在自有窗口动态调用 User32 合成接口，失败时尝试 DWM 背板。系统版本、透明效果策略、远程会话和显卡驱动可能导致纯色或禁用。
-
-退出时恢复托管前的位置和可恢复的样式。独立守护进程通过管道收到初始快照，在管道断开后按窗口句柄、进程和标记校验并恢复。优先用 Ctrl+Alt+Q 退出。管理器和守护进程同时被杀、目标无响应或应用自行拒绝定位时无法保证恢复。下次桌面启动先检查 %LOCALAPPDATA%\NHWM\recovery-v1 中的恢复记录，核对窗口标记、PID 和进程创建时间。桌面模式每五分钟写入该目录上级的 health.csv，保存本地资源计数，不包含窗口标题。详见[日常验收与故障排查](docs/daily-use.md)。
