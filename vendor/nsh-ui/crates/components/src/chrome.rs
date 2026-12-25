@@ -151,3 +151,26 @@ pub fn segmented_bar(
                 .shadow_xs()
         })
 }
+
+/// Title and supporting text for a settings page.
+pub fn page_header(
+    palette: impl crate::Palette,
+    title: impl IntoReactive<SharedString>,
+    subtitle: impl IntoReactive<SharedString>,
+) -> impl IntoElement {
+    view()
+        .gap_1p5()
+        .pb_1()
+        .child(
+            text(title)
+                .role(AccessibilityRole::Header)
+                .text_size(crate::scaled_text(22.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || palette().text),
+        )
+        .child(
+            text(subtitle)
+                .text_size(crate::scaled_text(14.))
+                .text_color(move || palette().muted),
+        )
+}

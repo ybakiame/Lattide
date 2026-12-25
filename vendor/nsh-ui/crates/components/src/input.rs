@@ -137,3 +137,40 @@ impl<P: Palette> IntoElement for Input<P> {
         el.into_element()
     }
 }
+
+/// Strict #RRGGBB editor. Let the host keep invalid drafts until commit.
+pub fn hex_color(
+    palette: impl Palette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    value: impl Fn() -> String + Copy + 'static,
+    change: impl Fn(&str) + 'static,
+) -> impl IntoElement {
+    let rgb = move || {
+        value()
+            .strip_prefix('#')
+            .and_then(nsh_ui_color::parse_digits)
+    };
+    let swatch = view()
+        .size(px(22.))
+        .rounded_full()
+        .border_1()
+        .border_color(move || palette().border)
+        .bg(move || match rgb() {
+            Some(c) => AdaptiveColor::rgb(c, c),
+            None => palette().error,
+        });
+    let field = input(palette, label)
+        .test_id(id)
+        .value(value)
+        .invalid(move || rgb().is_none())
+        .monospace()
+        .width(116.)
+        .on_change(change);
+    view()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(swatch)
+        .child(field)
+}

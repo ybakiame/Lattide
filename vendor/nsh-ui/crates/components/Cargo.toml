@@ -15,6 +15,7 @@ rich-editor = ["nsh-base/rich-editor"]
 
 [dependencies]
 nsh-core.workspace = true
+nsh-ui-color = { path = "../color" }
 nsh-ui-theme = { path = "../theme" }
 nsh-base = { version = "=0.9.0", default-features = false }
 nsh-ui-palette = { path = "../palette" }

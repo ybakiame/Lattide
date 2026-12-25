@@ -74,6 +74,76 @@ pub fn keycap_parts(
         .into_element()
 }
 
+/// A selectable shortcut with a live binding and a localized unassigned label.
+/// The host owns the action, automation ID and keyboard convention.
+pub fn shortcut_row<P: crate::Palette>(
+    palette: P,
+    title: impl Into<SharedString>,
+    selected: impl Fn() -> bool + Copy + 'static,
+    keys: impl Fn() -> Option<Vec<String>> + Copy + 'static,
+    unassigned: impl Into<SharedString>,
+) -> crate::button::SurfaceButton<P> {
+    let title = title.into();
+    let unassigned = unassigned.into();
+    let missing = unassigned.clone();
+    let spoken = title.clone();
+    crate::button::surface_button(palette)
+        .spoken(move || {
+            format!(
+                "{} {}",
+                spoken,
+                keys().map_or_else(|| missing.to_string(), |v| v.join("+"))
+            )
+            .into()
+        })
+        .selected(selected)
+        .height(38.)
+        .padding(14., 0.)
+        .justify_between()
+        .fill(move || {
+            let p = palette();
+            if selected() {
+                p.tinted(p.primary)
+            } else {
+                p.panel
+            }
+        })
+        .border_color(move || {
+            let p = palette();
+            if selected() {
+                p.primary.opacity(0.35)
+            } else {
+                p.panel.opacity(0.)
+            }
+        })
+        .child(
+            text(title)
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_size(crate::scaled_text(14.5))
+                .text_color(move || palette().text),
+        )
+        .child(dynamic(move || match keys() {
+            Some(parts) => keycap_parts(
+                parts,
+                move || {
+                    let p = palette();
+                    KeycapColors {
+                        bg: p.raised,
+                        border: p.border,
+                        text: p.text,
+                    }
+                },
+                || px(5.).into(),
+            ),
+            None => text(unassigned.clone())
+                .text_size(crate::scaled_text(13.5))
+                .text_color(move || palette().error)
+                .into_element(),
+        }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

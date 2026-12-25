@@ -105,6 +105,7 @@ pub mod markdown;
 pub mod nav;
 mod palette_bridge;
 pub mod picker;
+pub mod search;
 pub mod setting;
 pub mod status;
 pub mod switch;
