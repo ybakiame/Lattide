@@ -50,6 +50,14 @@ try {
         $script:root=[Windows.Automation.AutomationElement]::FromHandle($h)
         Find-StaticControl Edit 'overview-query' | Out-Null
     }
+    function Focus-Panel {
+        # UIA InvokePattern does not bring the overview to the foreground.
+        if([Demo]::GetForegroundWindow() -ne $h){
+            $command='(New-Object -ComObject WScript.Shell).AppActivate('+$ui.Id+')'
+            Start-Process powershell.exe -ArgumentList "-NoProfile -Command $command" -Wait
+            Wait-Condition { [Demo]::GetForegroundWindow() -eq $h } 'overview foreground'
+        }
+    }
     function Close-Overview {
         [void]$ui.CloseMainWindow()
         if(!$ui.WaitForExit(4000)){throw 'overview close'}
@@ -70,8 +78,106 @@ try {
     $mid=[int](($bounds.x2-$bounds.x)/2)
     [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
     Wait-Overview
+    function Has-OverviewControl([string]$type,[string]$id) {
+        try {Find-StaticControl $type $id|Out-Null;return $true} catch {return $false}
+    }
+    function Invoke-Row([string]$id) {
+        (Find-StaticControl Button $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Milliseconds 350
+    }
+    $popup=Get-Rect $h
+    if($popup.y -lt $bounds.y2 -or $popup.y -gt $bounds.y2+40){throw "Panel not below title y=$($popup.y) bar=$($bounds.y2)"}
+    if(!(Has-OverviewControl Button 'switcher-pin') -or (Has-OverviewControl Button 'window-second')){throw 'Expected one workspace window'}
+    if((Find-StaticControl Text 'group-first').Current.Name -notmatch 'Chat'){throw 'Wrong workspace'}
+    Save-Window "switcher-$env:LATTIDE_APPEARANCE"
+    Invoke-Row 'switcher-pin'
+    Wait-Condition { (Get-Rect $h).x -gt $popup.x } 'pin to right edge'
+    & $ctl workspace 1
+    Wait-Condition { Has-OverviewControl Button 'window-second' } 'follow workspace'
+    if((Find-StaticControl Text 'group-first').Current.Name -notmatch 'Code'){throw 'Workspace did not update'}
+    Save-Window "sidebar-$env:LATTIDE_APPEARANCE"
+    Focus-Panel
+    Invoke-Row 'window-first'
+    Wait-Condition { [Demo]::GetForegroundWindow().ToInt64() -eq ((& $ctl watch --once|ConvertFrom-Json).windows|Where-Object {$_.active}).id } 'sidebar foreground'
+    if($ui.HasExited){throw 'Pinned view closed after focus'}
+    & $ctl workspace 2
+    Wait-Condition { !(Has-OverviewControl Button 'window-second') } 'back to workspace two'
+    Focus-Panel
+    Invoke-Row 'switcher-unpin'
+    Wait-Condition { [Math]::Abs((Get-Rect $h).x-$popup.x) -lt 8 } 'reattach to title'
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
+    if(!$ui.WaitForExit(4000)){throw 'Title toggle did not close'}
+    Write-Output 'PASS anchored picker, pin, workspace updates, retained selection and toggle'
+    & $ctl workspace 1
+    Wait-Condition { (& $ctl status|ConvertFrom-Json).workspace -eq 1 } 'pick workspace'
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
+    Wait-Overview
+    Focus-Panel
+    $unchanged=Get-Columns
+    # Deliver only to the fixture, never to the desktop keyboard queue.
+    function Panel-Key([int]$key){
+        [void][Shot]::SendMessage($h,0x100,[IntPtr]$key,[IntPtr]1)
+        [void][Shot]::SendMessage($h,0x101,[IntPtr]$key,[IntPtr]1)
+        Start-Sleep -Milliseconds 200
+    }
+    Panel-Key 40
+    if($unchanged -ne (Get-Columns)){throw 'Arrow key moved the desktop'}
+    Save-Window "cursor-$env:LATTIDE_APPEARANCE"
+    Panel-Key 13
+    if(!$ui.WaitForExit(3500)){throw 'Picker stayed open after Enter'}
+    $picked=(& $ctl watch --once|ConvertFrom-Json).windows|Where-Object {$_.active}
+    if(!$picked.tabbed -or $picked.row -ne 2 -or [Demo]::GetForegroundWindow().ToInt64() -ne $picked.id){throw 'Enter did not activate the hidden tab'}
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
+    Wait-Overview
+    Focus-Panel
+    Invoke-Row 'window-first'
+    if(!$ui.WaitForExit(3500)){throw 'Picker stayed open after activation'}
+    & $ctl workspace 2
+    Start-Sleep -Milliseconds 450
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
+    Wait-Overview
+    Focus-Panel
+    Panel-Key 27
+    if(!$ui.WaitForExit(3000) -or $original -ne (Get-Columns)){throw 'Escape did not cancel picker'}
+    Write-Output 'PASS arrow selection, Enter, click, confirmed focus and Escape'
+    $base=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+    # Move the title to the left. The popup must move with the same hit region.
+    Send-Command 32
+    Wait-Condition { ((& $ctl watch --once|ConvertFrom-Json).windows|Where-Object {$_.active}).floating } 'float active client'
+    $left='widgets_left = ["title","launcher","workspaces"]'+"`nwidgets_middle = []`n"+$base
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$left)
+    Start-Sleep -Milliseconds 550
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]48)
+    Wait-Overview
+    if((Get-Rect $h).x -ge $popup.x){throw 'Title anchor did not move'}
+    Focus-Panel
+    $focused=(& $ctl watch --once|ConvertFrom-Json).windows|Where-Object {$_.active}
+    if(!$focused.floating){throw 'Picker lost active floating window'}
+    $other=$focused.id
+    $otherPid=[uint32]0
+    [void][Demo]::GetWindowThreadProcessId([IntPtr]$other,[ref]$otherPid)
+    $command='(New-Object -ComObject WScript.Shell).AppActivate('+$otherPid+')'
+    Start-Process powershell.exe -ArgumentList "-NoProfile -Command $command" -Wait
+    if(!$ui.WaitForExit(3500) -or [Demo]::GetForegroundWindow().ToInt64() -ne $other){throw 'Blur did not dismiss or stole focus'}
+    Send-Command 32
+    Wait-Condition { $original -eq (Get-Columns) } 'restore float after blur'
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,('title_action = "sidebar"'+"`n"+$base))
+    Start-Sleep -Milliseconds 550
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
+    Wait-Overview
+    Find-StaticControl Button 'switcher-unpin' |Out-Null
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$base.Replace('bar = true','bar = false'))
+    Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -eq [IntPtr]::Zero } "hide sidebar owner"
+    if(!$ui.WaitForExit(3500)){throw 'Sidebar kept a stale bar'}
+    Write-Output 'PASS moved title, focus loss, sidebar setting and owner cleanup'
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,('title_action = "overview"'+"`n"+$base))
+    Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero } "recreate title"
+    $bar=[Demo]::FindWindow("Lattide.Bar","Lattide")
+    Start-Sleep -Milliseconds 600
+    [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
+    Wait-Overview
     if($original -ne (Get-Columns)){throw 'Opening overview changed layout'}
-    Save-Window "overview"
+    Save-Window "overview-$env:LATTIDE_APPEARANCE"
     $code=Find-StaticControl Text "group-first"
     $chat=Find-StaticControl Text "group-third"
     if($code.Current.Name -notmatch "Code.*第 1 列.*2 个标签" -or $chat.Current.Name -notmatch "Chat"){throw "Incorrect workspace or column heading"}
@@ -82,12 +188,7 @@ try {
     Start-Sleep -Milliseconds 400
     $row=Find-StaticControl Button "window-second"
     if($row.Current.Name -notmatch "Code.*标签 2/2" -or $row.Current.Name -match "已选中"){throw "Filtered hidden tab"}
-    # UIA InvokePattern does not bring the overview to the foreground.
-    if([Demo]::GetForegroundWindow() -ne $h){
-        $command='(New-Object -ComObject WScript.Shell).AppActivate('+$ui.Id+')'
-        Start-Process powershell.exe -ArgumentList "-NoProfile -Command $command" -Wait
-        Wait-Condition { [Demo]::GetForegroundWindow() -eq $h } 'overview foreground'
-    }
+    Focus-Panel
     $row.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     if(!$ui.WaitForExit(4000)){
         $focus=[Demo]::GetForegroundWindow().ToInt64()
@@ -124,9 +225,6 @@ try {
     if($target.Count -ne 1 -or $target[0].id -ne $tabs[1].id -or !$target[0].selected -or !$target[0].tabbed){throw "Hidden tab was not activated"}
     Write-Output "PASS Overview UIA, grouping, selected tabs, workspace search, hidden tab activation, IPC and stream shutdown"
     # The CLI stream ends with its publisher. The existing overview stays open.
-    function Has-OverviewControl([string]$type,[string]$id) {
-        try {Find-StaticControl $type $id|Out-Null;return $true} catch {return $false}
-    }
     Wait-Condition { Has-OverviewControl Text 'overview-empty' } 'disconnected state'
     if(Has-OverviewControl Button 'window-first'){throw 'stale rows after disconnect'}
     $p=Start-Process "$Bin\lattide.exe" -ArgumentList demo -PassThru
