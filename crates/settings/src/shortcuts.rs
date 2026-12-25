@@ -67,13 +67,15 @@ impl Model {
     }
     fn row(self, i: usize) -> impl IntoElement {
         let entry = self.list.with(|list| list[i].clone());
-        key_row(
-            entry.name,
+        ::ui::keycap::shortcut_row(
+            palette,
             entry.title,
             move || self.selected.get() == i,
             move || self.actual(i).map(Chord::parts),
-            move || self.select(i),
+            "未注册",
         )
+        .test_id(entry.name)
+        .on_press(move || self.select(i))
     }
     fn group(self, label: &'static str, range: std::ops::Range<usize>) -> impl IntoElement {
         section(label).child(

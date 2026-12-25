@@ -1,6 +1,6 @@
 //! Search across Lattide workspaces on the current Windows desktop.
 use crate::ui::*;
-use ::ui::{button::surface_button, input::input as ui_input, scaled_text};
+use ::ui::{input::input as ui_input, scaled_text, search};
 use lattide_control::{Entry, layout, window_label};
 use nsh_core::prelude::*;
 use std::time::Duration;
@@ -112,20 +112,6 @@ fn window_list(
                 })
             })
         };
-        let color = move || {
-            let p = palette();
-            if cursor() { p.on_primary } else { p.text }
-        };
-        let fill = move || {
-            let p = palette();
-            if cursor() {
-                p.primary
-            } else if marked() {
-                p.tinted(p.primary)
-            } else {
-                p.panel
-            }
-        };
         list = list.child(when(
             move || hits.with(|rows| starts_group(rows, index())),
             move || {
@@ -143,47 +129,11 @@ fn window_list(
         list = list.child(when(
             move || hits.with(|v| index() < v.len()),
             move || {
-                surface_button(palette)
+                search::result_row(palette, title, cursor, marked, None)
                     .test_id(id)
                     .spoken(move || format!("{}，{}，{}", heading(), title(), details()).into())
-                    .selected(cursor)
-                    .height(46.)
-                    .padding(16., 0.)
                     .gap(16.)
-                    .fill(fill)
-                    .border_color(move || {
-                        let p = palette();
-                        if cursor() {
-                            p.primary
-                        } else if marked() {
-                            p.primary.opacity(0.4)
-                        } else {
-                            p.hairline
-                        }
-                    })
-                    .child(
-                        text(title)
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(scaled_text(15.5))
-                            .text_color(color),
-                    )
-                    .child(
-                        text(details)
-                            .text_size(scaled_text(13.5))
-                            .text_color(move || {
-                                let p = palette();
-                                if cursor() {
-                                    p.on_primary
-                                } else if marked() {
-                                    p.primary
-                                } else {
-                                    p.muted
-                                }
-                            }),
-                    )
+                    .child(search::detail(palette, details, cursor, marked))
                     .on_press(move || open(index()))
             },
         ));
@@ -272,9 +222,6 @@ pub fn panel() -> impl IntoElement {
         selected.set(next);
     });
     let count = move || hits.with(Vec::len);
-    let step = move |d: isize| {
-        selected.update(|i| *i = i.saturating_add_signed(d).min(count().saturating_sub(1)))
-    };
     let open = move |i: usize| {
         if let Some(id) = hits.with(|v| v.get(i).map(|r| r.entry.id)) {
             match lattide_control::activate(id) {
@@ -283,10 +230,12 @@ pub fn panel() -> impl IntoElement {
             }
         }
     };
-    on_key("down", move |_| step(1));
-    on_key("up", move |_| step(-1));
-    on_key("pagedown", move |_| step(ROWS.len() as isize));
-    on_key("pageup", move |_| step(-(ROWS.len() as isize)));
+    let pages = page_controls(
+        selected,
+        count,
+        ROWS.len(),
+        ["overview-prev", "overview-next"],
+    );
     let input = ui_input(palette, "查找窗口")
         .test_id("overview-query")
         .auto_focus(true)
@@ -329,77 +278,36 @@ pub fn panel() -> impl IntoElement {
             },
         ));
     }
-    let list = window_list(hits, selected, open);
+    let results = view().child(window_list(hits, selected, open)).child(when(
+        move || count() == 0,
+        move || {
+            text("没有匹配的窗口")
+                .px_4()
+                .py_6()
+                .text_size(scaled_text(15.))
+                .text_color(move || palette().muted)
+        },
+    ));
     view()
         .size_full()
         .bg(move || palette().background)
         .child(title_bar("窗口概览"))
-        .child(
-            view()
-                .px_6()
-                .pt_5()
-                .pb_3()
-                .gap_4()
-                .flex_1()
-                .min_h_0()
-                .child(input)
-                .child(view().flex_row().child(tabs))
-                .child(scroll().flex_1().min_h_0().child(list).child(when(
-                    move || count() == 0,
-                    move || {
-                        text("没有匹配的窗口")
-                            .px_4()
-                            .py_6()
-                            .text_size(scaled_text(15.))
-                            .text_color(move || palette().muted)
-                    },
-                ))),
-        )
-        .child(
-            view()
-                .flex_shrink_0()
-                .border_t_1()
-                .border_color(move || palette().hairline)
-                .px_6()
-                .py_3p5()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(
-                    text(move || {
-                        if error.get().is_empty() {
-                            format!("{} 个窗口  ·  ↑ ↓ 选择  ·  Enter 切换", count())
-                        } else {
-                            error.get()
-                        }
-                    })
-                    .flex_1()
-                    .text_color(move || palette().muted)
-                    .text_size(scaled_text(13.5)),
-                )
-                .child(when(
-                    move || count() > ROWS.len(),
-                    move || {
-                        view()
-                            .flex_row()
-                            .gap_2()
-                            .child(labelled_button(
-                                "上一页",
-                                "overview-prev",
-                                "上一页",
-                                || false,
-                                move || step(-(ROWS.len() as isize)),
-                            ))
-                            .child(labelled_button(
-                                "下一页",
-                                "overview-next",
-                                "下一页",
-                                || false,
-                                move || step(ROWS.len() as isize),
-                            ))
-                    },
-                )),
-        )
+        .child(search::body(
+            input,
+            Some(view().flex_row().child(tabs).into_element()),
+            results,
+        ))
+        .child(search::footer(
+            palette,
+            move || {
+                if error.get().is_empty() {
+                    format!("{} 个窗口  ·  ↑ ↓ 选择  ·  Enter 切换", count())
+                } else {
+                    error.get()
+                }
+            },
+            pages,
+        ))
 }
 
 #[test]

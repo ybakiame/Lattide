@@ -35,14 +35,19 @@ try{
                 $root=[Windows.Automation.AutomationElement]::FromHandle($h)
                 Find-Control Button 'calc'|Out-Null
                 Save-Window "apps-$icons-$theme"
-                Press-Button '下一页'
+                $next=Find-StaticControl Button 'launcher-next'
+                $next.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Start-Sleep -Milliseconds 350
                 Find-Control Button 'regedit'|Out-Null
-                Press-Button '上一页'
+                $prev=Find-StaticControl Button 'launcher-prev'
+                $prev.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Start-Sleep -Milliseconds 350
                 Find-Control Button 'calc'|Out-Null
-                $inputField=Find-Control Edit '搜索应用'
+                $inputField=Find-StaticControl Edit 'launcher-query'
                 $inputField.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('note')
                 Start-Sleep -Milliseconds 400
-                Find-Control Button 'notepad'|Out-Null
+                $first=Find-StaticControl Button 'app-first'
+                if($first.Current.Name -ne 'notepad'){throw 'Filtered result did not update'}
                 Save-Window "apps-search-$icons-$theme"
                 if($Screenshots -and $icons -eq 'true'){
                     # A fallback letter tile matches the inset colour in the

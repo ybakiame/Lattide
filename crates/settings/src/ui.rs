@@ -1,6 +1,6 @@
 use ::ui::{
     SurfacePalette,
-    button::{ButtonVariant, button as ui_button, nav_button as ui_nav_button, surface_button},
+    button::{ButtonVariant, button as ui_button, nav_button as ui_nav_button},
     icon,
     input::input as ui_input,
     operator_palette, operator_palette_pair, scaled_text,
@@ -54,24 +54,6 @@ pub fn palette() -> SurfacePalette {
     }
 }
 
-pub fn page_header(title: &'static str, subtitle: &'static str) -> impl IntoElement {
-    view()
-        .gap_1p5()
-        .pb_1()
-        .child(
-            text(title)
-                .role(AccessibilityRole::Header)
-                .text_size(scaled_text(22.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || palette().text),
-        )
-        .child(
-            text(subtitle)
-                .text_size(scaled_text(14.))
-                .text_color(move || palette().muted),
-        )
-}
-
 pub fn button(
     label: &'static str,
     selected: impl Fn() -> bool + Copy + 'static,
@@ -117,46 +99,6 @@ pub fn nav_button(
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     ui_nav_button(palette, label, glyph_path, selected, press)
-}
-
-pub fn color_field(
-    label: &'static str,
-    value: impl Fn() -> String + Copy + 'static,
-    change: impl Fn(&str) + 'static,
-) -> impl IntoElement {
-    let valid = move || {
-        let s = value();
-        s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
-    };
-    let swatch = view()
-        .size(px(22.))
-        .rounded_full()
-        .border_1()
-        .border_color(move || palette().border)
-        .bg(move || {
-            if !valid() {
-                return palette().error;
-            }
-            let c = u32::from_str_radix(&value()[1..], 16).unwrap();
-            AdaptiveColor::rgb(c, c)
-        });
-    let field = ui_input(palette, label)
-        .value(value)
-        .invalid(move || !valid())
-        .monospace()
-        .width(116.)
-        .on_change(change);
-    setting_row(
-        palette,
-        label,
-        view()
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .child(swatch)
-            .child(field),
-    )
-    .divided(true)
 }
 
 pub fn section(label: &'static str) -> ::ui::setting::SectionCard<fn() -> SurfacePalette> {
@@ -207,67 +149,45 @@ pub fn title_bar(label: &'static str) -> impl IntoElement {
         .child(title_bar(palette, Labels::ZH_CN, title, view()))
 }
 
-pub fn key_row(
-    id: String,
-    title: String,
-    selected: impl Fn() -> bool + Copy + 'static,
-    keys: impl Fn() -> Option<Vec<String>> + Copy + 'static,
-    press: impl Fn() + 'static,
+/// Keep page keys and buttons on the same selection path in both search panels.
+pub fn page_controls(
+    selected: Signal<usize>,
+    count: impl Fn() -> usize + Copy + 'static,
+    size: usize,
+    [previous, next]: [&'static str; 2],
 ) -> impl IntoElement {
-    use ::ui::keycap::{KeycapColors, keycap_parts};
-    let spoken = title.clone();
-    surface_button(palette)
-        .test_id(id)
-        .spoken(move || {
-            format!(
-                "{} {}",
-                spoken,
-                keys().map_or("未注册".into(), |v| v.join("+"))
-            )
-            .into()
+    let step = move |delta| {
+        selected.update(|i| {
+            *i = i
+                .saturating_add_signed(delta)
+                .min(count().saturating_sub(1))
         })
-        .selected(selected)
-        .height(38.)
-        .padding(14., 0.)
-        .justify_between()
-        .fill(move || {
-            let p = palette();
-            if selected() {
-                p.tinted(p.primary)
-            } else {
-                p.panel
-            }
-        })
-        .border_color(move || {
-            let p = palette();
-            if selected() {
-                p.primary.opacity(0.35)
-            } else {
-                p.panel.opacity(0.)
-            }
-        })
-        .child(
-            text(title)
-                .text_size(scaled_text(14.5))
-                .text_color(move || palette().text),
-        )
-        .child(dynamic(move || match keys() {
-            Some(parts) => keycap_parts(
-                parts,
-                move || {
-                    let p = palette();
-                    KeycapColors {
-                        bg: p.raised,
-                        border: p.border,
-                        text: p.text,
-                    }
-                },
-                || px(5.).into(),
-            ),
-            None => text("未注册")
-                .text_size(scaled_text(13.5))
-                .text_color(move || palette().error)
-                .into_element(),
-        }))
-        .on_press(press)
+    };
+    let page = size as isize;
+    on_key("down", move |_| step(1));
+    on_key("up", move |_| step(-1));
+    on_key("pagedown", move |_| step(page));
+    on_key("pageup", move |_| step(-page));
+    when(
+        move || count() > size,
+        move || {
+            view()
+                .flex_row()
+                .gap_2()
+                .child(labelled_button(
+                    "上一页",
+                    previous,
+                    "上一页",
+                    || false,
+                    move || step(-page),
+                ))
+                .child(labelled_button(
+                    "下一页",
+                    next,
+                    "下一页",
+                    || false,
+                    move || step(page),
+                ))
+        },
+    )
 }

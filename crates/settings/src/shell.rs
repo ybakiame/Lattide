@@ -1,5 +1,5 @@
 use crate::ui::*;
-use ::ui::{button::surface_button, icon, input::input as ui_input, scaled_text};
+use ::ui::{button::surface_button, icon, input::input as ui_input, scaled_text, search as panel};
 use lattide_control::{Command, send, snapshot};
 use lattide_desktop_shell::{focus_label, programs, search};
 use nsh_core::element::ImageSrc;
@@ -206,7 +206,17 @@ pub(crate) fn fallback_icon(name: &str) -> impl IntoElement {
 
 pub fn launcher() -> impl IntoElement {
     load_theme();
-    const PAGE: usize = 8;
+    const ROWS: [&str; 8] = [
+        "app-first",
+        "app-second",
+        "app-third",
+        "app-fourth",
+        "app-fifth",
+        "app-sixth",
+        "app-seventh",
+        "app-eighth",
+    ];
+    const PAGE: usize = ROWS.len();
     let win = nsh_core::element::desktop::current_window();
     on_key("escape", move |_| win.close());
     let entries = signal(programs());
@@ -261,14 +271,9 @@ pub fn launcher() -> impl IntoElement {
             }
         }
     };
-    let step = move |n: isize| {
-        if count() > 0 {
-            selected.set(selected.get().saturating_add_signed(n).min(count() - 1));
-        }
-    };
-    on_key("down", move |_| step(1));
-    on_key("up", move |_| step(-1));
+    let pages = page_controls(selected, count, PAGE, ["launcher-prev", "launcher-next"]);
     let input = ui_input(palette, "搜索应用")
+        .test_id("launcher-query")
         .auto_focus(true)
         .placeholder("搜索开始菜单")
         .large()
@@ -279,7 +284,7 @@ pub fn launcher() -> impl IntoElement {
         })
         .on_submit(move |_: &str| open(selected.get()));
     let mut rows = view().gap_2();
-    for n in 0..PAGE {
+    for (n, id) in ROWS.into_iter().enumerate() {
         let index = move || selected.get() / PAGE * PAGE + n;
         let name = move || {
             hits.with(|v| {
@@ -292,46 +297,22 @@ pub fn launcher() -> impl IntoElement {
         rows = rows.child(when(
             move || index() < count(),
             move || {
-                surface_button(palette)
+                let leading = show_icons.then(|| {
+                    dynamic(move || {
+                        let src = hits.with(|ids| {
+                            ids.get(index())
+                                .and_then(|id| icons.with(|cache| cache.get(id).cloned()))
+                        });
+                        match src {
+                            Some(src) => image(src).size(px(26.)).into_element(),
+                            None => fallback_icon(&name()).into_element(),
+                        }
+                    })
+                    .into_element()
+                });
+                panel::result_row(palette, name, active, || false, leading)
+                    .test_id(id)
                     .spoken(move || name().into())
-                    .selected(active)
-                    .height(46.)
-                    .padding(16., 0.)
-                    .fill(move || {
-                        let p = palette();
-                        if active() { p.primary } else { p.panel }
-                    })
-                    .border_color(move || {
-                        let p = palette();
-                        if active() { p.primary } else { p.hairline }
-                    })
-                    .child(when(
-                        move || show_icons,
-                        move || {
-                            dynamic(move || {
-                                let src = hits.with(|ids| {
-                                    ids.get(index())
-                                        .and_then(|id| icons.with(|cache| cache.get(id).cloned()))
-                                });
-                                match src {
-                                    Some(src) => image(src).size(px(26.)).into_element(),
-                                    None => fallback_icon(&name()).into_element(),
-                                }
-                            })
-                        },
-                    ))
-                    .child(
-                        text(name)
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || {
-                                let p = palette();
-                                if active() { p.on_primary } else { p.text }
-                            })
-                            .text_size(scaled_text(15.5)),
-                    )
                     .on_press(move || open(index()))
             },
         ));
@@ -340,56 +321,30 @@ pub fn launcher() -> impl IntoElement {
         .size_full()
         .bg(move || palette().background)
         .child(title_bar("应用启动器"))
+        .child(panel::body(input, None, rows))
         .child(
-            view()
-                .px_6()
-                .pt_5()
-                .pb_3()
-                .gap_4()
-                .flex_1()
-                .min_h_0()
-                .child(input)
-                .child(scroll().flex_1().min_h_0().child(rows)),
-        )
-        .child(
-            view()
-                .flex_shrink_0()
-                .border_t_1()
-                .border_color(move || palette().hairline)
-                .px_6()
-                .py_3p5()
-                .gap_2()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            text(move || {
-                                if count() == 0 {
-                                    "未找到应用".into()
-                                } else {
-                                    format!(
-                                        "{} / {}  ·  ↑ ↓ 选择  ·  Enter 打开",
-                                        selected.get() + 1,
-                                        count()
-                                    )
-                                }
-                            })
-                            .text_color(move || palette().muted)
-                            .text_size(scaled_text(13.5)),
+            panel::footer(
+                palette,
+                move || {
+                    if count() == 0 {
+                        "未找到应用".into()
+                    } else {
+                        format!(
+                            "{} / {}  ·  ↑ ↓ 选择  ·  Enter 打开",
+                            selected.get() + 1,
+                            count()
                         )
-                        .child(view().flex_1())
-                        .child(button("上一页", || false, move || step(-(PAGE as isize))))
-                        .child(button("下一页", || false, move || step(PAGE as isize))),
-                )
-                .child(when(
-                    move || !error.get().is_empty(),
-                    move || {
-                        text(move || error.get())
-                            .text_color(move || palette().error)
-                            .text_size(scaled_text(13.5))
-                    },
-                )),
+                    }
+                },
+                pages,
+            )
+            .child(when(
+                move || !error.get().is_empty(),
+                move || {
+                    text(move || error.get())
+                        .text_color(move || palette().error)
+                        .text_size(scaled_text(13.5))
+                },
+            )),
         )
 }

@@ -53,7 +53,8 @@ try{
         Start-Sleep -Milliseconds 850
         $root=[Windows.Automation.AutomationElement]::FromHandle($h)
         Find-Control Slider '聚焦不透明度'|Out-Null
-        Find-Control Edit '失焦边框'|Out-Null
+        Find-StaticControl Edit 'border-inactive'|Out-Null
+        Find-StaticControl Edit 'border-active'|Out-Null
         Save-Window "global-$theme"
         # Off-screen sections only join the accessibility tree near the viewport.
         $condition=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Pane)
@@ -82,7 +83,10 @@ try{
         Find-Control Slider '状态栏圆角' |Out-Null
         Save-Window "bar-$theme"
         Press-Button '启动器'
-        $toggle=Find-Control Button '显示应用图标'
+        $sample=Find-StaticControl Button 'sample-calculator'
+        $sample.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Milliseconds 220
+        $toggle=Find-StaticControl Button 'launcher-icons'
         $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
         Start-Sleep -Milliseconds 350
         Save-Window "launcher-settings-$theme"

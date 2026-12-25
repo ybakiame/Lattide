@@ -287,7 +287,8 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             .py_6()
             .gap_6()
             .max_w(px(760.))
-            .child(page_header(
+            .child(::ui::chrome::page_header(
+                palette,
                 "状态栏与主题",
                 "切换桌面预设，定制顶部状态栏样式与右侧组件",
             ))
@@ -550,35 +551,32 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
         .border_1()
         .border_color(move || palette().hairline)
         .bg(move || palette().tinted(palette().primary));
-    for (i, name) in ["记事本", "计算器", "命令提示符"].into_iter().enumerate() {
-        let active = i == 0;
+    let cursor = signal(0);
+    for (i, (id, name)) in [
+        ("sample-notes", "记事本"),
+        ("sample-calculator", "计算器"),
+        ("sample-terminal", "命令提示符"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let leading = when(icons, move || {
+            dynamic(move || match samples.with(|v| v[i].clone()) {
+                Some(src) => image(src).size(px(26.)).into_element(),
+                None => crate::shell::fallback_icon(name).into_element(),
+            })
+        });
         preview = preview.child(
-            view()
-                .flex_row()
-                .items_center()
-                .h(px(46.))
-                .px_4()
-                .gap_3()
-                .rounded_lg()
-                .bg(move || {
-                    let p = palette();
-                    if active { p.primary } else { p.panel }
-                })
-                .child(when(icons, move || {
-                    dynamic(move || match samples.with(|v| v[i].clone()) {
-                        Some(src) => image(src).size(px(26.)).into_element(),
-                        None => crate::shell::fallback_icon(name).into_element(),
-                    })
-                }))
-                .child(
-                    text(name)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(scaled_text(15.))
-                        .text_color(move || {
-                            let p = palette();
-                            if active { p.on_primary } else { p.text }
-                        }),
-                ),
+            ::ui::search::result_row(
+                palette,
+                name,
+                move || cursor.get() == i,
+                || false,
+                Some(leading.into_element()),
+            )
+            .test_id(id)
+            .spoken(move || format!("预览 {name}").into())
+            .on_press(move || cursor.set(i)),
         );
     }
     scroll().flex_1().min_h_0().child(
@@ -587,9 +585,10 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
             .py_6()
             .gap_6()
             .max_w(px(760.))
-            .child(page_header(
+            .child(::ui::chrome::page_header(
+                palette,
                 "应用启动器",
-                "预览搜索结果样式与开始菜单图标显示",
+                "点击示例预览选中效果，不会启动应用",
             ))
             .child(preview)
             .child(

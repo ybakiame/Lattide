@@ -129,16 +129,34 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
                 .child(effect!("窗口圆角", 0., 32., 1., " px", corner_radius)),
         )
         .child(effect!("过渡时长", 0., 1000., 5., " ms", animation_ms))
-        .child(color_field(
-            "聚焦边框",
-            move || scoped().active_border,
-            move |s| assign!(active_border, s.into()),
-        ))
-        .child(color_field(
-            "失焦边框",
-            move || scoped().inactive_border,
-            move |s| assign!(inactive_border, s.into()),
-        ));
+        .child(
+            setting_row(
+                palette,
+                "聚焦边框",
+                ::ui::input::hex_color(
+                    palette,
+                    "border-active",
+                    "聚焦边框",
+                    move || scoped().active_border,
+                    move |s| assign!(active_border, s.into()),
+                ),
+            )
+            .divided(true),
+        )
+        .child(
+            setting_row(
+                palette,
+                "失焦边框",
+                ::ui::input::hex_color(
+                    palette,
+                    "border-inactive",
+                    "失焦边框",
+                    move || scoped().inactive_border,
+                    move |s| assign!(inactive_border, s.into()),
+                ),
+            )
+            .divided(true),
+        );
     let layout = section("滚动平铺")
         .hidden_when(move || index.get() != rules::Scope::Global)
         .child(
@@ -166,7 +184,8 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
             .py_6()
             .gap_6()
             .max_w(px(760.))
-            .child(page_header(
+            .child(::ui::chrome::page_header(
+                palette,
                 "窗口与平铺",
                 "配置材质、圆角、滚动平铺、列标签与应用规则",
             ))
