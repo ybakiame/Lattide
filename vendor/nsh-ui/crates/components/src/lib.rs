@@ -92,6 +92,7 @@ pub struct SliderStyle<C, D> {
     pub duration: D,
 }
 pub mod appearance;
+pub mod arrange;
 pub mod button;
 pub mod callout;
 pub mod chip;
