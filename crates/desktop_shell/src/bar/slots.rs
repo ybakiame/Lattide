@@ -1,57 +1,27 @@
 //! One geometry snapshot drives both rendering and pointer input.
+use crate::WidgetSkin;
+use Widget::*;
+use lattide_config::{Config, Widget};
 use lattide_control::Command;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Widget {
-    Media,
-    Center,
-    Clock,
-    Cpu,
-    Memory,
-}
-
-impl Widget {
-    pub(super) fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "media" => Self::Media,
-            "center" => Self::Center,
-            "clock" => Self::Clock,
-            "cpu" => Self::Cpu,
-            "memory" => Self::Memory,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Part {
-    Launcher,
-    Workspace(usize, bool),
-    Title,
-    Right(Widget),
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Slot {
     pub left: i32,
     pub right: i32,
-    pub part: Part,
+    pub widget: Widget,
+    pub workspace: Option<(usize, bool)>,
+    pub skin: WidgetSkin,
 }
-
-impl Part {
-    /// Media buttons use a sub-region of the slot and are handled by the player.
+impl Slot {
     pub fn command(self) -> Option<Command> {
-        match self {
-            Self::Launcher => Some(Command::Launcher),
-            Self::Workspace(i, _) => Some(Command::Workspace(i as u8)),
-            Self::Title => Some(Command::Overview),
-            Self::Right(Widget::Center | Widget::Clock) => Some(Command::Center),
-            Self::Right(Widget::Cpu | Widget::Memory | Widget::Media) => None,
+        match self.widget {
+            Launcher => Some(Command::Launcher),
+            Workspaces => self.workspace.map(|(i, _)| Command::Workspace(i as u8)),
+            Title => Some(Command::Overview),
+            Center | Clock => Some(Command::Center),
+            Cpu | Memory | Media => None,
         }
     }
-}
-
-impl Slot {
     pub fn contains(&self, x: i32) -> bool {
         (self.left..self.right).contains(&x)
     }
@@ -61,77 +31,116 @@ pub(super) struct Layout<'a> {
     pub width: i32,
     pub height: i32,
     pub names: &'a [String],
-    pub widgets: &'a [Widget],
+    pub zones: &'a [Vec<Widget>; 3],
+    pub config: &'a Config,
 }
+
 impl Layout<'_> {
     pub fn slots(&self) -> Vec<Slot> {
         let h = self.height.max(1);
         let width = self.width.max(0);
-        let mut slots = Vec::with_capacity(20);
-        let mut start = 0;
-        let mut push = |part, end: i32| {
-            let end = end.min(width);
-            if end > start {
-                slots.push(Slot {
-                    part,
-                    left: start,
-                    right: end,
-                });
-                start = end;
+        let has = |w| self.zones.iter().any(|z| z.contains(&w));
+        let mut spare = width;
+        let mut sizes = [0; Widget::ALL.len()];
+        let mut gaps = sizes;
+        let mut names = vec![];
+        let mut unit = 0;
+        // Compact workspaces before sacrificing actions. Never leave a clipped media button.
+        let units =
+            2 * i32::from(has(Launcher)) + self.names.len() as i32 * i32::from(has(Workspaces));
+        if units > 0 {
+            unit = h.min((width * 2 / 3) / units).max(1);
+            if has(Launcher) {
+                sizes[Launcher as usize] = 2 * unit;
             }
-        };
-        // At unusually high DPI shorten the workspace buttons before hiding actions.
-        let unit = h
-            .min((width * 2 / 3) / (2 + self.names.len() as i32))
-            .max(1);
-        let mut left = 2 * unit;
-        push(Part::Launcher, left);
-        let mut spare = (width - left - unit * self.names.len() as i32 - 4 * h).max(0);
-        let mut sizes = Vec::with_capacity(self.widgets.len());
-        for &kind in self.widgets {
-            let size = if kind == Widget::Clock { 2 * h } else { 3 * h };
-            sizes.push((kind, size));
+            if has(Workspaces) {
+                names = vec![unit; self.names.len()];
+                sizes[Workspaces as usize] = unit * names.len() as i32;
+            }
+            spare = (width - units * unit).max(0);
         }
-        // Reserve essential widgets first. Preserve the configured visual order.
-        for priority in [
-            Widget::Clock,
-            Widget::Center,
-            Widget::Media,
-            Widget::Cpu,
-            Widget::Memory,
+        for (w, n) in [
+            (Title, 4),
+            (Clock, 2),
+            (Center, 3),
+            (Media, 3),
+            (Cpu, 3),
+            (Memory, 3),
         ] {
-            if let Some((_, size)) = sizes.iter_mut().find(|(kind, _)| *kind == priority) {
-                if spare >= *size {
-                    spare -= *size;
-                } else {
-                    *size = 0;
-                }
+            if has(w) && spare >= n * h {
+                sizes[w as usize] = n * h;
+                spare -= n * h;
             }
         }
-        let mut names = vec![unit; self.names.len()];
-        for (i, name) in self.names.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+        for w in Widget::ALL {
+            if sizes[w as usize] > 0 {
+                let gap = (WidgetSkin::new(self.config, w, h).gap).min(spare / 2);
+                gaps[w as usize] = gap;
+                spare -= 2 * gap;
+            }
+        }
+        for (size, name) in names
+            .iter_mut()
+            .zip(self.names)
+            .filter(|(_, n)| !n.is_empty())
+        {
             let chars: i32 = name.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
             let extra = ((chars + 2) * h / 4 - unit).clamp(h / 2, 3 * h);
             if spare >= extra {
-                names[i] += extra;
+                *size += extra;
+                sizes[Workspaces as usize] += extra;
                 spare -= extra;
             }
         }
-        for (index, size) in names.into_iter().enumerate() {
-            left += size;
-            push(Part::Workspace(index, size > unit), left);
+        if sizes[Media as usize] > 0 && spare >= 4 * h {
+            let extra = (spare / 2).clamp(4 * h, 9 * h);
+            sizes[Media as usize] += extra;
+            spare -= extra;
         }
-        if let Some((_, size)) = sizes.iter_mut().find(|(w, _)| *w == Widget::Media)
-            && *size > 0
-            && spare >= 4 * h
+        if has(Title) {
+            sizes[Title as usize] += spare.min(14 * h);
+        }
+        let [left, middle, right] = self.zones.each_ref().map(|z| {
+            z.iter()
+                .map(|&w| sizes[w as usize] + 2 * gaps[w as usize])
+                .sum::<i32>()
+        });
+        let center = ((width - middle) / 2)
+            .max(left)
+            .min(width - right - middle)
+            .max(left);
+        let mut slots = Vec::with_capacity(20);
+        for (zone, mut x) in
+            self.zones
+                .iter()
+                .zip([0, center, (width - right).max(center + middle)])
         {
-            *size += ((spare) / 2).clamp(4 * h, 9 * h);
-        }
-        let mut right = width - sizes.iter().map(|(_, size)| *size).sum::<i32>();
-        push(Part::Title, right);
-        for (kind, size) in sizes {
-            right += size;
-            push(Part::Right(kind), right);
+            for &widget in zone {
+                let skin = WidgetSkin::new(self.config, widget, h);
+                let gap = gaps[widget as usize];
+                x += gap;
+                let mut push = |size: i32, workspace| {
+                    let end = (x + size).min(width);
+                    if end > x {
+                        slots.push(Slot {
+                            left: x,
+                            right: end,
+                            widget,
+                            workspace,
+                            skin,
+                        });
+                    }
+                    x = end;
+                };
+                if widget == Workspaces {
+                    for (i, &size) in names.iter().enumerate() {
+                        push(size, Some((i, size > unit)));
+                    }
+                } else {
+                    push(sizes[widget as usize], None);
+                }
+                x += gap;
+            }
         }
         slots
     }
@@ -140,86 +149,81 @@ impl Layout<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Widget::*;
+    use lattide_config::{DEFAULT, WidgetStyle, Zone};
     #[test]
     fn order_and_narrow_hit_targets() {
+        let mut c = Config::parse(DEFAULT).unwrap();
         let names = vec![String::new(); 9];
-        let widgets: Vec<_> = ["clock", "cpu", "media", "memory", "center"]
-            .iter()
-            .filter_map(|id| Widget::parse(id))
-            .collect();
-        assert_eq!(widgets, [Clock, Cpu, Media, Memory, Center]);
-        for h in [36, 54, 72] {
-            for units in [8, 14, 23, 32, 70] {
-                let w = units * h;
-                let slots = Layout {
-                    width: w,
-                    height: h,
-                    names: &names,
-                    widgets: &widgets,
-                }
-                .slots();
-                assert_eq!(slots[0].left, 0);
-                assert_eq!(slots.last().unwrap().right, w);
-                for pair in slots.windows(2) {
-                    let x = pair[0].right;
-                    assert_eq!(x, pair[1].left);
-                    assert!(!pair[0].contains(x));
-                    assert!(pair[1].contains(x));
-                }
-                if units == 70 {
-                    let right: Vec<_> = slots
-                        .iter()
-                        .filter_map(|slot| match slot.part {
-                            Part::Right(w) => Some(w),
-                            _ => None,
-                        })
-                        .collect();
-                    assert_eq!(right, widgets);
-                }
-            }
-        }
-    }
-    #[test]
-    fn title_hit_region_follows_dynamic_neighbours() {
-        for count in [1, 4, 9] {
-            let names = vec!["Code".to_owned(); count];
-            let slots = Layout {
-                width: 1600,
-                height: 36,
-                names: &names,
-                widgets: &[Clock, Media],
-            }
-            .slots();
-            let title = slots.iter().find(|s| s.part == Part::Title).unwrap();
-            let click = |x| {
-                slots
-                    .iter()
-                    .find(|s| s.contains(x))
-                    .and_then(|s| s.part.command())
-            };
-            assert_eq!(
-                click(title.left - 1),
-                Some(Command::Workspace(count as u8 - 1))
+        c.widgets = vec![Clock, Cpu, Media, Memory, Center];
+        for w in Widget::ALL {
+            c.widget_styles.insert(
+                w,
+                WidgetStyle {
+                    gap: 6,
+                    ..Default::default()
+                },
             );
-            assert_eq!(click(title.left), Some(Command::Overview));
-            assert_eq!(click(title.right - 1), Some(Command::Overview));
-            assert_eq!(click(title.right), Some(Command::Center));
-            assert_eq!(click(1599), None);
+            c.place_widget(w, Some(Zone::Middle), 0);
+            for h in [36, 54, 72] {
+                for units in [1, 8, 14, 23, 32, 70] {
+                    let width = units * h;
+                    let zones = c.bar_zones();
+                    let slots = Layout {
+                        width,
+                        height: h,
+                        names: &names,
+                        zones: &zones,
+                        config: &c,
+                    }
+                    .slots();
+                    for s in &slots {
+                        assert!(
+                            s.left >= 0
+                                && s.contains(s.left)
+                                && !s.contains(s.right)
+                                && s.right <= width
+                        );
+                        if s.widget == Media {
+                            assert!(s.right - s.left >= 3 * h);
+                        }
+                    }
+                    assert!(slots.windows(2).all(|s| s[0].right <= s[1].left));
+                    if units == 70 {
+                        let mut order = slots.iter().map(|s| s.widget).collect::<Vec<_>>();
+                        order.dedup();
+                        assert_eq!(order, zones.concat());
+                        assert_eq!(slots.iter().filter(|s| s.widget == Workspaces).count(), 9);
+                    }
+                }
+            }
         }
     }
     #[test]
-    fn workspace_names_and_dynamic_count() {
-        let names = ["开发".to_owned(), String::new()];
+    fn commands_follow_moved_widgets_and_ignore_gaps() {
+        let mut c = Config::parse(DEFAULT).unwrap();
+        c.place_widget(Workspaces, Some(Zone::Right), 99);
+        c.place_widget(Clock, Some(Zone::Left), 0);
+        c.widget_styles.entry(Clock).or_default().gap = 5;
+        let names = ["开发".into(), String::new()];
         let slots = Layout {
-            width: 1280,
+            width: 2000,
             height: 36,
             names: &names,
-            widgets: &[Clock],
+            zones: &c.bar_zones(),
+            config: &c,
         }
         .slots();
-        assert_eq!(slots[1].part, Part::Workspace(0, true));
-        assert_eq!(slots[2].part, Part::Workspace(1, false));
-        assert_eq!(slots[3].part, Part::Title);
+        let click = |x| {
+            slots
+                .iter()
+                .find(|s| s.contains(x))
+                .and_then(|s| s.command())
+        };
+        assert_eq!(click(4), None);
+        assert_eq!(click(5), Some(Command::Center));
+        assert_eq!(click(1000), Some(Command::Overview));
+        assert_eq!(click(1999), Some(Command::Workspace(1)));
+        assert_eq!(slots[slots.len() - 2].workspace, Some((0, true)));
+        assert_eq!(slots.last().unwrap().workspace, Some((1, false)));
     }
 }

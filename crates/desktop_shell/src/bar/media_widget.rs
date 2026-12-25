@@ -125,7 +125,9 @@ fn media_controls_follow_layout() {
     let slot = Slot {
         left: 100,
         right: 100 + 8 * h,
-        part: Part::Right(Widget::Media),
+        widget: Widget::Media,
+        workspace: None,
+        skin: Default::default(),
     };
     let buttons = MediaSlot::new(slot, h);
     assert_eq!(buttons.button(slot.left, h), None);

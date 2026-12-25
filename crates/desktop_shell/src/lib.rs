@@ -43,6 +43,29 @@ pub fn bar_palette(theme: lattide_config::Theme) -> BarPalette {
         },
     }
 }
+/// Per-widget overrides shared by the live bar and the editor sample, in RGB.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WidgetSkin {
+    pub gap: i32,
+    pub radius: i32,
+    pub foreground: Option<u32>,
+    pub background: Option<u32>,
+}
+impl WidgetSkin {
+    pub fn new(c: &Config, w: lattide_config::Widget, h: i32) -> Self {
+        let Some(s) = c.widget_styles.get(&w) else {
+            return Self::default();
+        };
+        let scale = |n: u8| (i32::from(n) * h + 18) / 36;
+        let rgb = |v: &str| u32::from_str_radix(v.strip_prefix('#')?, 16).ok();
+        Self {
+            gap: scale(s.gap),
+            radius: scale(s.radius),
+            foreground: s.foreground.as_deref().and_then(rgb),
+            background: s.background.as_deref().and_then(rgb),
+        }
+    }
+}
 pub fn focus_label(s: &Snapshot, config: Option<&Config>) -> String {
     let Some(exe) = &s.exe else {
         return "当前工作区暂无平铺窗口".into();

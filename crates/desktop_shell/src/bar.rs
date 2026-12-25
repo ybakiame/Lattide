@@ -3,9 +3,10 @@ mod slots;
 mod usage;
 use crate::media::Track;
 use lattide_config::Config;
+use lattide_config::Widget;
 use lattide_control::Command;
 use media_widget::MediaSlot;
-use slots::{Layout, Part, Slot, Widget};
+use slots::{Layout, Slot};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::{
@@ -45,9 +46,9 @@ impl Model {
         let Some(&slot) = self.slots.iter().find(|slot| slot.contains(x)) else {
             return;
         };
-        if let Some(cmd) = slot.part.command() {
+        if let Some(cmd) = slot.command() {
             CLICK.set(Some(cmd));
-        } else if slot.part == Part::Right(Widget::Media)
+        } else if slot.widget == Widget::Media
             && let Some(track) = &self.track
         {
             MediaSlot::new(slot, self.height).click(track, x, self.height);
@@ -157,24 +158,23 @@ impl Bar {
         {
             self.echo = None;
         }
-        let mut widgets: Vec<_> = config
-            .widgets
-            .iter()
-            .filter_map(|name| Widget::parse(name))
-            .collect();
-        let track = media_widget::snapshot(config.bar_media && widgets.contains(&Widget::Media));
+        let mut zones = config.bar_zones();
+        let track = media_widget::snapshot(zones.iter().any(|z| z.contains(&Widget::Media)));
         if track.is_none() {
-            widgets.retain(|w| *w != Widget::Media);
+            for zone in &mut zones {
+                zone.retain(|w| *w != Widget::Media);
+            }
         }
-        if warning && !widgets.contains(&Widget::Center) {
-            widgets.push(Widget::Center);
+        if warning && !zones.iter().any(|z| z.contains(&Widget::Center)) {
+            zones[2].push(Widget::Center);
         }
-        let (cpu, memory) = self.meter.read(&widgets);
+        let (cpu, memory) = self.meter.read(&zones.concat());
         let slots = Layout {
             width,
             height,
             names: &config.workspace_names[..config.workspace_count(current, &counts)],
-            widgets: &widgets,
+            zones: &zones,
+            config,
         }
         .slots();
         let m = Model {
@@ -317,26 +317,62 @@ fn paint(dc: HDC, m: &Model) {
             },
             gdi(colors.base),
         );
-        let muted = gdi(colors.muted);
+        let panel = |l: i32, r: i32, inset: i32, c: u32, radius: i32| {
+            if r <= l {
+                return;
+            }
+            let diameter = (2 * radius).min(h - 2 * inset).min(r - l);
+            if diameter <= 1 {
+                fill(
+                    RECT {
+                        left: l,
+                        right: r,
+                        top: inset,
+                        bottom: h - inset,
+                    },
+                    gdi(c),
+                );
+                return;
+            }
+            let brush = CreateSolidBrush(gdi(c));
+            let old_brush = SelectObject(dc, brush);
+            let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+            RoundRect(dc, l, inset, r, h - inset, diameter, diameter);
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+            DeleteObject(brush);
+        };
         for &slot in &m.slots {
             let Slot {
                 left: l,
                 right: r,
-                part,
+                widget,
+                skin,
+                ..
             } = slot;
-            match part {
-                Part::Launcher => label("LT", l, r, gdi(colors.accent)),
-                Part::Workspace(index, named) => {
+            let mut colors = colors;
+            if let Some(fg) = skin.foreground {
+                colors.accent = fg;
+                colors.text = fg;
+                colors.muted = fg;
+            }
+            if let Some(bg) = skin.background {
+                panel(l, r, 2, bg, skin.radius);
+            }
+            match widget {
+                Widget::Launcher => label("LT", l, r, gdi(colors.accent)),
+                Widget::Workspaces => {
+                    let Some((index, named)) = slot.workspace else {
+                        continue;
+                    };
                     let selected = m.current == index;
                     if selected {
-                        fill(
-                            RECT {
-                                left: l + 2,
-                                right: r - 2,
-                                top: 4,
-                                bottom: h - 4,
-                            },
-                            gdi(colors.accent),
+                        panel(
+                            l + 2,
+                            r - 2,
+                            4,
+                            crate::bar_palette(m.theme).accent,
+                            skin.radius,
                         );
                     }
                     let name = if named {
@@ -353,11 +389,11 @@ fn paint(dc: HDC, m: &Model) {
                         } else if m.counts[index] > 0 {
                             gdi(colors.text)
                         } else {
-                            muted
+                            gdi(colors.muted)
                         },
                     );
                 }
-                Part::Title => {
+                Widget::Title => {
                     if let Some(echo) = &m.echo {
                         let mid = (l + r) / 2;
                         let radius = (r - l).min((echo.chars().count() as i32 + 6) * h / 3) / 2;
@@ -375,7 +411,7 @@ fn paint(dc: HDC, m: &Model) {
                         label(&m.title, l, r, gdi(colors.text));
                     }
                 }
-                Part::Right(Widget::Center) => label(
+                Widget::Center => label(
                     if m.warning { "! TOML" } else { "控制中心" },
                     l,
                     r,
@@ -385,10 +421,10 @@ fn paint(dc: HDC, m: &Model) {
                         gdi(colors.accent)
                     },
                 ),
-                Part::Right(Widget::Clock) => label(&m.clock, l, r, gdi(colors.text)),
-                Part::Right(Widget::Cpu) => label(&m.cpu, l, r, gdi(colors.text)),
-                Part::Right(Widget::Memory) => label(&m.memory, l, r, gdi(colors.text)),
-                Part::Right(Widget::Media) => {
+                Widget::Clock => label(&m.clock, l, r, gdi(colors.text)),
+                Widget::Cpu => label(&m.cpu, l, r, gdi(colors.text)),
+                Widget::Memory => label(&m.memory, l, r, gdi(colors.text)),
+                Widget::Media => {
                     if let Some(track) = &m.track {
                         MediaSlot::new(slot, h).draw(track, dc, h, colors, label);
                     }
@@ -401,8 +437,16 @@ fn paint(dc: HDC, m: &Model) {
 }
 impl Bar {
     pub fn probe_click(&self) {
-        unsafe {
-            SendMessageW(self.hwnd, WM_LBUTTONUP, 0, (height() * 2 + 4) as _);
+        let x = MODEL.with_borrow(|m| {
+            m.slots
+                .iter()
+                .find(|s| matches!(s.workspace, Some((0, _))))
+                .map(|s| (s.left + s.right) / 2)
+        });
+        if let Some(x) = x {
+            unsafe {
+                SendMessageW(self.hwnd, WM_LBUTTONUP, 0, x as _);
+            }
         }
     }
 }

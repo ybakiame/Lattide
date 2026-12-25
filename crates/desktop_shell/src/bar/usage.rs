@@ -1,4 +1,4 @@
-use super::slots::Widget;
+use lattide_config::Widget;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
     Foundation::FILETIME,
