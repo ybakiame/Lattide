@@ -83,7 +83,7 @@ fn sample(
                 Title => "桌面设置",
                 Media => "♪ 媒体",
                 Center => "控制中心",
-                Volume => "音量",
+                Volume => "音量 50%",
                 Clock => "09:41",
                 Cpu => "CPU 12%",
                 Memory => "内存 36%",

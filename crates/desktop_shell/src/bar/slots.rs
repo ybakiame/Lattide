@@ -74,7 +74,7 @@ impl Layout<'_> {
             (Title, 4),
             (Clock, 2),
             (Center, 3),
-            (Volume, 2),
+            (Volume, 3),
             (Media, 3),
             (Cpu, 3),
             (Memory, 3),

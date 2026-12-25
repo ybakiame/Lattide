@@ -3,6 +3,7 @@ mod slots;
 mod switcher;
 pub use switcher::panel_anchor;
 mod usage;
+mod volume;
 use crate::media::Track;
 use lattide_config::Config;
 use lattide_config::Widget;
@@ -16,7 +17,10 @@ use windows_sys::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            SystemServices::{MK_CONTROL, MK_SHIFT},
+        },
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
     core::w,
@@ -37,6 +41,7 @@ struct Model {
     cpu: String,
     memory: String,
     clock: String,
+    volume: String,
     counts: [usize; 9],
     current: usize,
     height: i32,
@@ -90,6 +95,7 @@ impl Drop for Bar {
         unsafe {
             DestroyWindow(self.hwnd);
             media_widget::stop();
+            volume::stop();
         }
     }
 }
@@ -185,6 +191,7 @@ impl Bar {
         .slots();
         let m = Model {
             theme: config.theme,
+            volume: volume::label(slots.iter().any(|s| s.widget == Widget::Volume)),
             slots,
             workspace_names: config.workspace_names.clone(),
             cpu,
@@ -256,6 +263,25 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 EndPaint(h, &ps);
             }
             0
+        }
+        WM_MOUSEWHEEL => {
+            let mut point = POINT {
+                x: lp as i16 as i32,
+                y: (lp >> 16) as i16 as i32,
+            };
+            if wp as u32 & (MK_CONTROL | MK_SHIFT) == 0
+                && unsafe { ScreenToClient(h, &mut point) } != 0
+                && MODEL.with_borrow(|m| {
+                    (0..m.height).contains(&point.y)
+                        && m.slots
+                            .iter()
+                            .any(|s| s.widget == Widget::Volume && s.contains(point.x))
+                })
+            {
+                volume::wheel((wp >> 16) as i16);
+                return 0;
+            }
+            unsafe { DefWindowProcW(h, msg, wp, lp) }
         }
         WM_LBUTTONUP => {
             let x = (lp & 65535) as i32;
@@ -428,7 +454,7 @@ fn paint(dc: HDC, m: &Model) {
                         gdi(colors.accent)
                     },
                 ),
-                Widget::Volume => label("音量", l, r, gdi(colors.text)),
+                Widget::Volume => label(&m.volume, l, r, gdi(colors.text)),
                 Widget::Clock => label(&m.clock, l, r, gdi(colors.text)),
                 Widget::Cpu => label(&m.cpu, l, r, gdi(colors.text)),
                 Widget::Memory => label(&m.memory, l, r, gdi(colors.text)),
