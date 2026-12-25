@@ -115,6 +115,13 @@ focus_on_open = false
     Wait-Layout { $b.Right -lt 0 -and [Demo]::GetForegroundWindow() -eq $a.Handle } "previous tab"
     Invoke-Key 'T'
     Wait-Layout { $a.Bounds -eq $first -and $b.Bounds -eq $second } "restore stack"
+    # Bounds may be visible before the tab toggle finishes restoring focus.
+    # Start the next client only after the manager has published the stack.
+    Wait-Layout {
+        $state=& "$Bin\lattidectl.exe" watch --once | ConvertFrom-Json
+        $rows=@($state.windows | Where-Object { $_.rows -eq 2 -and !$_.tabbed })
+        $rows.Count -eq 2 -and $rows[0].active -and $rows[0].id -eq $a.Handle.ToInt64()
+    } "published stack and focus"
     Write-Output "PASS stack, tab selection and original heights"
 
     $c=New-Client "C"

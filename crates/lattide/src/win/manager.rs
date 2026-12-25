@@ -472,11 +472,11 @@ impl Manager {
                 return;
             }
             Request::Workspace(n) => {
-                self.key((b'1' + n) as usize);
+                self.apply_layout(Workspace(usize::from(n)), false);
                 return;
             }
             Request::Width => {
-                self.key(b'R' as usize);
+                self.apply_layout(Width, false);
                 return;
             }
         };
@@ -514,8 +514,14 @@ impl Manager {
                 self.switch_layer();
                 return true;
             }
-            b'H' | 33 => Left,
-            b'L' | 34 => Right,
+            33 | 34 => {
+                self.sync_layout();
+                self.desk.turn_page(self.area(), self.config.gap, key == 34);
+                self.finish_navigation();
+                return true;
+            }
+            b'H' => Left,
+            b'L' => Right,
             b'K' => Up,
             b'J' => Down,
             b'R' => Width,
@@ -534,21 +540,25 @@ impl Manager {
             b'1'..=b'9' => Workspace((key - b'1') as usize),
             _ => return true,
         };
+        self.apply_layout(action, id >= 256);
+        true
+    }
+
+    fn apply_layout(&mut self, action: Action, move_window: bool) {
         if let Workspace(n) = action
-            && id >= 256
+            && move_window
             && let Some(a) = self.life.away.get_mut(&self.last_fg)
             && !a.suspended
         {
             a.slot.workspace = n;
             self.desk.command(Workspace(n), false);
-            return true;
+            return;
         }
-        if matches!(key, 33 | 34) {
-            self.sync_layout();
-            self.desk.turn_page(self.area(), self.config.gap, key == 34);
-        } else {
-            self.desk.command(action, id >= 256);
-        }
+        self.desk.command(action, move_window);
+        self.finish_navigation();
+    }
+
+    fn finish_navigation(&mut self) {
         self.render(Instant::now(), true);
         if let Some(i) = self.desk.focused().or_else(|| {
             self.life.away.iter().find_map(|(&id, a)| {
@@ -567,7 +577,6 @@ impl Manager {
             }
         }
         self.last_fg = unsafe { GetForegroundWindow() } as usize;
-        true
     }
 }
 impl Drop for Manager {
