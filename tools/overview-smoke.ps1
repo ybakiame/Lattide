@@ -21,9 +21,15 @@ try {
     $ctl="$Bin\lattidectl.exe"
     Wait-Condition { (& $ctl status | ConvertFrom-Json).workspace -eq 1 } "initial workspace"
     foreach($index in 2,1){
-        & $ctl workspace $index
-        if($LASTEXITCODE -ne 0){throw 'workspace command'}
+        $reply=& $ctl workspace $index --result |ConvertFrom-Json
+        if($LASTEXITCODE -ne 0 -or $reply.result -ne 'applied'){throw 'workspace command'}
         Wait-Condition { (& $ctl status | ConvertFrom-Json).workspace -eq $index } "workspace $index"
+        $reply=& $ctl workspace $index --result |ConvertFrom-Json
+        if($reply.result -ne 'unchanged'){throw 'workspace idempotence'}
+        if($index -eq 2){
+            $reply=& $ctl width --result |ConvertFrom-Json
+            if($LASTEXITCODE -eq 0 -or $reply.result -ne 'rejected'){throw 'empty workspace width'}
+        }
     }
     $watch=Start-Process "$Bin\lattidectl.exe" -ArgumentList watch -RedirectStandardOutput $events -PassThru -NoNewWindow
     Start-Sleep -Milliseconds 800
@@ -54,7 +60,9 @@ try {
         $layout.windows |Select-Object id,workspace,column,row,rows,width,tabbed,selected |ConvertTo-Json -Compress
     }
     $original=Get-Columns
-    & $ctl overview
+    $reply=& $ctl overview --result |ConvertFrom-Json
+    if($reply.result -ne 'accepted'){throw 'overview receipt'}
+    Write-Output 'PASS applied, unchanged, rejected and accepted command receipts'
     Wait-Overview
     Close-Overview
     # The native bar has no UIA children. Deliver the title hit only to this demo.
