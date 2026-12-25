@@ -8,7 +8,10 @@ mod window_page;
 pub mod windows;
 pub use shortcuts::overview;
 mod ui;
-use ::ui::scaled_text;
+use ::ui::{
+    scaled_text,
+    status::{StatusTone, status_dot},
+};
 use lattide_config::{Config, open, save};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
@@ -45,6 +48,7 @@ fn save_preferences(
     draft.set(next);
     Ok(s)
 }
+
 pub fn editor(path: PathBuf) -> impl IntoElement {
     let input = open(&path);
     let initial = input
@@ -61,24 +65,20 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let path = std::rc::Rc::new(path);
     let reload = path.clone();
     let save_path = path.clone();
-    let window = nsh_core::element::desktop::current_window();
     let running = signal(lattide_control::status().is_some());
     set_interval(std::time::Duration::from_secs(1), move || {
         running.set(lattide_control::status().is_some())
     });
-    let exit = button(
-        "退出 Lattide",
-        || false,
-        move || {
-            if lattide_control::status().is_some()
-                && let Err(e) = lattide_control::quit()
-            {
-                error.set(e);
-                return;
-            }
-            window.close();
-        },
-    );
+    let compact = || window().width.0 < 700.;
+    let quit_action = move || {
+        if lattide_control::status().is_some()
+            && let Err(e) = lattide_control::quit()
+        {
+            error.set(e);
+            return;
+        }
+        nsh_core::element::desktop::current_window().close();
+    };
     let open_keys = move || {
         if let Err(e) = std::env::current_exe()
             .and_then(|exe| std::process::Command::new(exe).arg("--shortcuts").spawn())
@@ -89,7 +89,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let actions = view()
         .flex_row()
         .items_center()
-        .gap_2()
+        .gap_2p5()
         .child(button(
             "重新加载",
             || false,
@@ -118,63 +118,124 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 Err(e) => error.set(e),
             },
         ));
-    let footer = view()
-        .pt_2()
-        .px_5()
-        .pb_3()
-        .gap_2()
-        .child(
-            text(move || -> SharedString {
-                if !error.get().is_empty() {
-                    return error.get().into();
-                }
-                if draft.get() != saved.get() {
-                    return "有未保存的修改".into();
-                }
-                if !status.get().is_empty() {
-                    return status.get();
-                }
-                format!(
-                    "{} 条应用规则 · {}",
-                    draft.with(|c| c.rules.len()),
-                    if running.get() {
-                        "管理器运行中"
-                    } else {
-                        "管理器未运行"
-                    }
-                )
-                .into()
-            })
-            .text_color(move || {
-                let p = palette();
-                if error.get().is_empty() {
-                    p.muted
+    let status_line = text(move || -> SharedString {
+        if !error.get().is_empty() {
+            return error.get().into();
+        }
+        if draft.get() != saved.get() {
+            return "有未保存的修改".into();
+        }
+        if !status.get().is_empty() {
+            return status.get();
+        }
+        if compact() {
+            format!(
+                "{} 条应用规则 · {}",
+                draft.with(|c| c.rules.len()),
+                if running.get() {
+                    "管理器运行中"
                 } else {
-                    p.error
+                    "管理器未运行"
                 }
-            })
-            .text_size(scaled_text(12.)),
-        )
+            )
+            .into()
+        } else {
+            format!("{} 条应用规则", draft.with(|c| c.rules.len())).into()
+        }
+    })
+    .text_color(move || {
+        let p = palette();
+        if error.get().is_empty() {
+            p.muted
+        } else {
+            p.error
+        }
+    })
+    .text_size(scaled_text(13.5));
+
+    let page = signal(pages::Page::Windows);
+
+    let sidebar_footer = move || {
+        view()
+            .gap_3()
+            .pt_3()
+            .border_t_1()
+            .border_color(move || palette().hairline)
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .child(status_dot(
+                        move || {
+                            if running.get() {
+                                StatusTone::Live
+                            } else {
+                                StatusTone::Idle
+                            }
+                        },
+                        palette,
+                        reduce_motion,
+                    ))
+                    .child(
+                        text(move || {
+                            if running.get() {
+                                "管理器运行中"
+                            } else {
+                                "管理器未运行"
+                            }
+                        })
+                        .text_size(scaled_text(13.5))
+                        .text_color(move || palette().muted),
+                    ),
+            )
+            .child(danger_button("退出 Lattide", quit_action))
+    };
+
+    let footer = view()
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(move || palette().hairline)
+        .bg(move || palette().background)
+        .px_6()
+        .py_3p5()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(when(compact, move || {
+            danger_button("退出 Lattide", quit_action)
+        }))
+        .child(view().flex_1().min_w_0().child(status_line))
+        .child(actions);
+
+    let body = view()
+        .flex_1()
+        .min_h_0()
+        .style_when(move || !compact(), |s| s.flex_row())
+        .child(when(
+            move || !compact(),
+            move || pages::sidebar(page, open_keys, sidebar_footer()),
+        ))
+        .child(when(compact, move || pages::navigation(page, open_keys)))
         .child(
             view()
-                .flex_row()
-                .items_center()
-                .child(exit)
-                .child(view().flex_1())
-                .child(actions),
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(dynamic(move || match page.get() {
+                    pages::Page::Windows => window_page::page(draft, index).into_element(),
+                    pages::Page::Bar => pages::bar(draft).into_element(),
+                    pages::Page::Launcher => pages::launcher(draft).into_element(),
+                }))
+                .child(footer),
         );
-    let page = signal(pages::Page::Windows);
+
     view()
         .size_full()
         .bg(move || palette().background)
         .child(title_bar("桌面设置"))
-        .child(pages::navigation(page, open_keys))
-        .child(dynamic(move || match page.get() {
-            pages::Page::Windows => window_page::page(draft, index).into_element(),
-            pages::Page::Bar => pages::bar(draft).into_element(),
-            pages::Page::Launcher => pages::launcher(draft).into_element(),
-        }))
-        .child(footer)
+        .child(body)
 }
 
 #[cfg(test)]

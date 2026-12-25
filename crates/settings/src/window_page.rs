@@ -53,7 +53,9 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
                 (false, Backdrop::Mica) => "失焦云母",
                 (false, Backdrop::Acrylic) => "失焦磨砂",
             };
-            named_button(
+            option_button_named(
+                palette,
+                id,
                 name,
                 id,
                 move || scoped().material(focused) == b,
@@ -74,9 +76,7 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
                 },
             )
         };
-        view()
-            .flex_row()
-            .gap_1()
+        option_group(palette)
             .child(material("关闭", Backdrop::Off))
             .child(material("云母", Backdrop::Mica))
             .child(material("磨砂", Backdrop::Acrylic))
@@ -90,16 +90,13 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
     )
     .test_id("effects");
     let visuals = section("窗口效果")
-        .style_when(
-            move || {
-                draft.with(|c| match index.get() {
-                    rules::Scope::Global => false,
-                    rules::Scope::Group(i) => i >= c.groups.len(),
-                    rules::Scope::App(i) => i >= c.rules.len(),
-                })
-            },
-            |s| s.hidden(),
-        )
+        .hidden_when(move || {
+            draft.with(|c| match index.get() {
+                rules::Scope::Global => false,
+                rules::Scope::Group(i) => i >= c.groups.len(),
+                rules::Scope::App(i) => i >= c.rules.len(),
+            })
+        })
         .child(
             setting_row(palette, "启用效果", enabled)
                 .help("关闭后仍可平铺窗口")
@@ -143,7 +140,7 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
             move |s| assign!(inactive_border, s.into()),
         ));
     let layout = section("滚动平铺")
-        .style_when(move || index.get() != rules::Scope::Global, |s| s.hidden())
+        .hidden_when(move || index.get() != rules::Scope::Global)
         .child(
             setting_row(
                 palette,
@@ -163,41 +160,38 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
         .child(layout::centering(draft))
         .child(number!("默认列宽", 20., 100., 1., "%", column_width))
         .child(number!("窗口间距", 0., 64., 1., " px", gap));
-    view()
-        .flex_1()
-        .min_h_0()
-        .child(preview::preview(draft, index))
-        .child(
-            scroll().flex_1().min_h_0().child(
-                view()
-                    .px_5()
-                    .pt_3()
-                    .gap_4()
-                    .pb_3()
-                    .child(rules::controls(draft, index))
-                    .child(visuals)
-                    .child(layout)
-                    .child(when(
-                        move || index.get() == rules::Scope::Global,
-                        move || {
-                            view()
-                                .gap_4()
-                                .child(tabs::settings(draft))
-                                .child(layout::presets(draft))
-                                .child(layout::workspaces(draft))
-                                .child(layout::timing(draft))
-                        },
-                    ))
-                    .child(when(
-                        move || {
-                            draft.with(|c| {
-                                index.get().style_ref(c).is_some() && !index.get().values(c).0
-                            })
-                        },
-                        move || layout::opening(draft, index),
-                    )),
-            ),
-        )
+    scroll().flex_1().min_h_0().child(
+        view()
+            .px_7()
+            .py_6()
+            .gap_6()
+            .max_w(px(760.))
+            .child(page_header(
+                "窗口与平铺",
+                "配置材质、圆角、滚动平铺、列标签与应用规则",
+            ))
+            .child(rules::controls(draft, index))
+            .child(preview::preview(draft, index))
+            .child(visuals)
+            .child(layout)
+            .child(when(
+                move || index.get() == rules::Scope::Global,
+                move || {
+                    view()
+                        .gap_6()
+                        .child(tabs::settings(draft))
+                        .child(layout::presets(draft))
+                        .child(layout::workspaces(draft))
+                        .child(layout::timing(draft))
+                },
+            ))
+            .child(when(
+                move || {
+                    draft.with(|c| index.get().style_ref(c).is_some() && !index.get().values(c).0)
+                },
+                move || layout::opening(draft, index),
+            )),
+    )
 }
 
 #[cfg(test)]

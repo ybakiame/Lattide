@@ -67,29 +67,37 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
         });
         select(count() - 1);
     };
-    let toolbar = view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(button(
-            "全局",
-            move || scope.get() == Global,
-            move || scope.set(Global),
-        ))
-        .child(button("应用分组", groups, move || {
-            scope.set(Scope::Group(0))
-        }))
-        .child(button(
-            "应用规则",
-            move || matches!(scope.get(), App(_)),
-            move || scope.set(App(0)),
-        ));
+    let toolbar = view().flex_row().items_center().child(
+        option_group(palette)
+            .child(option_button(
+                palette,
+                "全局",
+                "全局",
+                move || scope.get() == Global,
+                move || scope.set(Global),
+            ))
+            .child(option_button(
+                palette,
+                "应用分组",
+                "应用分组",
+                groups,
+                move || scope.set(Scope::Group(0)),
+            ))
+            .child(option_button(
+                palette,
+                "应用规则",
+                "应用规则",
+                move || matches!(scope.get(), App(_)),
+                move || scope.set(App(0)),
+            )),
+    );
     let current = move || scope.get().index();
     let actions = when(
         move || scope.get() != Global,
         move || {
             view()
                 .flex_row()
+                .flex_wrap()
                 .gap_2()
                 .items_center()
                 .child(when(groups, move || button("新增分组", || false, add)))
@@ -122,8 +130,11 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
                             .child(button("上一条", || false, move || nav(-1)))
                             .child(
                                 text(move || format!("{} / {}", current() + 1, count()))
-                                    .text_size(scaled_text(13.))
-                                    .text_color(palette().muted),
+                                    .tabular_nums()
+                                    .px_1()
+                                    .text_size(scaled_text(14.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || palette().muted),
                             )
                             .child(button("下一条", || false, move || nav(1)))
                             .child(button(
@@ -140,21 +151,17 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
                                     })
                                 },
                             ))
-                            .child(button(
-                                "删除",
-                                || false,
-                                move || {
-                                    let i = current();
-                                    select(0);
-                                    draft.update(|c| {
-                                        if groups() {
-                                            c.groups.remove(i);
-                                        } else {
-                                            c.rules.remove(i);
-                                        }
-                                    });
-                                },
-                            ))
+                            .child(danger_button("删除", move || {
+                                let i = current();
+                                select(0);
+                                draft.update(|c| {
+                                    if groups() {
+                                        c.groups.remove(i);
+                                    } else {
+                                        c.rules.remove(i);
+                                    }
+                                });
+                            }))
                     },
                 ))
         },
@@ -228,10 +235,10 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
                                         })
                                 })
                             })
-                            .px_4()
-                            .pb_2()
-                            .text_color(palette().muted)
-                            .text_size(scaled_text(13.)),
+                            .px_5()
+                            .pb_3()
+                            .text_color(move || palette().muted)
+                            .text_size(scaled_text(13.5)),
                         )
                 },
             );
@@ -295,19 +302,21 @@ pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement
                     })
                 },
             );
-            view()
-                .rounded_lg()
-                .bg(palette().panel)
-                .border_1()
-                .border_color(palette().hairline)
-                .child(app)
-                .child(group)
-                .child(
-                    setting_row(palette, "保持浮动", floating)
-                        .help("浮动窗口保留应用原有外观和位置")
-                        .divided(true),
-                )
+            section_card(palette, move || {
+                if groups() {
+                    "分组匹配"
+                } else {
+                    "规则匹配"
+                }
+            })
+            .child(app)
+            .child(group)
+            .child(
+                setting_row(palette, "保持浮动", floating)
+                    .help("浮动窗口保留应用原有外观和位置")
+                    .divided(true),
+            )
         },
     );
-    view().gap_3().child(toolbar).child(actions).child(panel)
+    view().gap_3p5().child(toolbar).child(actions).child(panel)
 }

@@ -95,8 +95,7 @@ fn window_list(
     selected: Signal<usize>,
     open: impl Fn(usize) + Copy + 'static,
 ) -> impl IntoElement {
-    let p = palette();
-    let mut list = view().gap_1();
+    let mut list = view().gap_2();
     for (n, (id, group_id)) in ROWS.into_iter().enumerate() {
         let index = move || selected.get() / ROWS.len() * ROWS.len() + n;
         let cursor = move || selected.get() == index();
@@ -113,8 +112,12 @@ fn window_list(
                 })
             })
         };
-        let color = move || if cursor() { p.on_primary } else { p.text };
+        let color = move || {
+            let p = palette();
+            if cursor() { p.on_primary } else { p.text }
+        };
         let fill = move || {
+            let p = palette();
             if cursor() {
                 p.primary
             } else if marked() {
@@ -128,12 +131,13 @@ fn window_list(
             move || {
                 text(heading)
                     .test_id(group_id)
-                    .h(px(20.))
-                    .px_2()
+                    .pt(px(if n == 0 { 2. } else { 10. }))
+                    .pb_1()
+                    .px_1()
                     .truncate()
-                    .text_size(scaled_text(13.))
+                    .text_size(scaled_text(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.muted)
+                    .text_color(move || palette().muted)
             },
         ));
         list = list.child(when(
@@ -144,30 +148,44 @@ fn window_list(
                     .accessibility_label(move || {
                         Some(format!("{}，{}，{}", heading(), title(), details()).into())
                     })
+                    .selected(cursor)
                     .flex_row()
                     .items_center()
-                    .gap_3()
-                    .h(px(38.))
-                    .px_3()
-                    .rounded_md()
+                    .gap_4()
+                    .h(px(46.))
+                    .px_4()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(move || {
+                        let p = palette();
+                        if cursor() {
+                            p.primary
+                        } else if marked() {
+                            p.primary.opacity(0.4)
+                        } else {
+                            p.hairline
+                        }
+                    })
                     .bg(fill)
                     .transition_colors()
                     .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-                    .hover(move |s| s.bg(move || p.hover(fill())))
-                    .active(move |s| s.bg(move || p.press(fill())))
-                    .focus_visible(move |s| s.ring(px(2.)).ring_color(p.primary))
+                    .hover(move |s| s.bg(move || palette().hover(fill())))
+                    .active(move |s| s.bg(move || palette().press(fill())))
+                    .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
                     .child(
                         text(title)
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(scaled_text(15.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(scaled_text(15.5))
                             .text_color(color),
                     )
                     .child(
                         text(details)
-                            .text_size(scaled_text(13.))
+                            .text_size(scaled_text(13.5))
                             .text_color(move || {
+                                let p = palette();
                                 if cursor() {
                                     p.on_primary
                                 } else if marked() {
@@ -186,7 +204,6 @@ fn window_list(
 
 pub fn panel() -> impl IntoElement {
     load_theme();
-    let p = palette();
     let win = nsh_core::element::desktop::current_window();
     on_key("escape", move |_| win.close());
     let config = lattide_config::open(&lattide_config::path())
@@ -291,30 +308,26 @@ pub fn panel() -> impl IntoElement {
             selected.set(0);
         })
         .on_submit(move |_: &str| open(selected.get()))
-        .h(px(44.))
-        .px_3()
-        .rounded_md()
-        .bg(p.inset)
+        .h(px(48.))
+        .px_4()
+        .rounded_xl()
+        .bg(move || palette().inset)
         .border_1()
-        .border_color(p.border)
-        .focus(move |s| s.ring(px(2.)).ring_color(p.primary))
-        .text_color(p.text)
+        .border_color(move || palette().border)
+        .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .text_color(move || palette().text)
         .text_size(scaled_text(16.));
     let choose = move |ws| {
         filter.set(ws);
         selected.set(0);
     };
-    let mut tabs = view()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .child(labelled_button(
-            "全部",
-            "overview-all",
-            "全部工作区",
-            move || filter.get().is_none(),
-            move || choose(None),
-        ));
+    let mut tabs = option_group(palette).child(option_button(
+        palette,
+        "overview-all",
+        "全部",
+        move || filter.get().is_none(),
+        move || choose(None),
+    ));
     for (i, (label, id)) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
         .into_iter()
         .zip([
@@ -326,10 +339,10 @@ pub fn panel() -> impl IntoElement {
         tabs = tabs.child(when(
             move || i < slots.get(),
             move || {
-                labelled_button(
-                    label,
+                option_button(
+                    palette,
                     id,
-                    format!("工作区 {label}"),
+                    label,
                     move || filter.get() == Some(i),
                     move || choose(Some(i)),
                 )
@@ -339,60 +352,73 @@ pub fn panel() -> impl IntoElement {
     let list = window_list(hits, selected, open);
     view()
         .size_full()
-        .bg(p.background)
+        .bg(move || palette().background)
         .child(title_bar("窗口概览"))
         .child(
             view()
-                .p_4()
-                .gap_3()
+                .px_6()
+                .pt_5()
+                .pb_3()
+                .gap_4()
                 .flex_1()
                 .min_h_0()
                 .child(input)
-                .child(tabs)
+                .child(view().flex_row().child(tabs))
                 .child(scroll().flex_1().min_h_0().child(list).child(when(
                     move || count() == 0,
-                    move || text("没有匹配的窗口").px_4().py_5().text_color(p.muted),
-                )))
+                    move || {
+                        text("没有匹配的窗口")
+                            .px_4()
+                            .py_6()
+                            .text_size(scaled_text(15.))
+                            .text_color(move || palette().muted)
+                    },
+                ))),
+        )
+        .child(
+            view()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(move || palette().hairline)
+                .px_6()
+                .py_3p5()
+                .flex_row()
+                .items_center()
+                .gap_3()
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            text(move || {
-                                if error.get().is_empty() {
-                                    format!("{} 个窗口    ↑ ↓ 选择    Enter 切换", count())
-                                } else {
-                                    error.get()
-                                }
-                            })
-                            .flex_1()
-                            .text_color(p.muted)
-                            .text_size(scaled_text(13.)),
-                        )
-                        .child(when(
-                            move || count() > ROWS.len(),
-                            move || {
-                                view()
-                                    .flex_row()
-                                    .gap_2()
-                                    .child(labelled_button(
-                                        "上一页",
-                                        "overview-prev",
-                                        "上一页",
-                                        || false,
-                                        move || step(-(ROWS.len() as isize)),
-                                    ))
-                                    .child(labelled_button(
-                                        "下一页",
-                                        "overview-next",
-                                        "下一页",
-                                        || false,
-                                        move || step(ROWS.len() as isize),
-                                    ))
-                            },
-                        )),
-                ),
+                    text(move || {
+                        if error.get().is_empty() {
+                            format!("{} 个窗口  ·  ↑ ↓ 选择  ·  Enter 切换", count())
+                        } else {
+                            error.get()
+                        }
+                    })
+                    .flex_1()
+                    .text_color(move || palette().muted)
+                    .text_size(scaled_text(13.5)),
+                )
+                .child(when(
+                    move || count() > ROWS.len(),
+                    move || {
+                        view()
+                            .flex_row()
+                            .gap_2()
+                            .child(labelled_button(
+                                "上一页",
+                                "overview-prev",
+                                "上一页",
+                                || false,
+                                move || step(-(ROWS.len() as isize)),
+                            ))
+                            .child(labelled_button(
+                                "下一页",
+                                "overview-next",
+                                "下一页",
+                                || false,
+                                move || step(ROWS.len() as isize),
+                            ))
+                    },
+                )),
         )
 }
 

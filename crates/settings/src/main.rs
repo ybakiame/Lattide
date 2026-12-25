@@ -29,15 +29,15 @@ fn mode() -> String {
 fn main() -> impl std::process::Termination {
     use nsh_platform_windows as platform;
     let (title, size, min) = if mode() == "--launcher" {
-        ("Lattide · 应用启动器", (560, 572), 500)
+        ("Lattide · 应用启动器", (620, 620), 500)
     } else if mode() == "--overview" {
-        ("Lattide · 窗口概览", (760, 628), 600)
+        ("Lattide · 窗口概览", (800, 660), 600)
     } else if mode() == "--center" {
-        ("Lattide · 控制中心", (530, 480), 470)
+        ("Lattide · 控制中心", (580, 560), 470)
     } else if mode() == "--shortcuts" {
-        ("Lattide · 快捷键总览", (904, 780), 840)
+        ("Lattide · 快捷键总览", (980, 820), 840)
     } else {
-        ("Lattide · 桌面设置", (620, 816), 530)
+        ("Lattide · 桌面设置", (840, 860), 530)
     };
     let mut options = nsh_core::desktop::MainWindowOptions::from_json(&serde_json::json!({
         "title":title,"minSize":{"width":min,"height":440},"defaultPosition":"center"

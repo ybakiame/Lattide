@@ -1,6 +1,6 @@
 use crate::ui::*;
-use ::ui::scaled_text;
-use lattide_config::Config;
+use ::ui::{icon, motion, nav::nav_group_header, scaled_text};
+use lattide_config::{Config, Theme};
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -8,6 +8,51 @@ pub enum Page {
     Windows,
     Bar,
     Launcher,
+}
+
+pub fn sidebar(
+    page: Signal<Page>,
+    keys: impl Fn() + Copy + 'static,
+    footer: impl IntoElement,
+) -> impl IntoElement {
+    let dest = move |label, glyph, target| {
+        nav_button(
+            label,
+            glyph,
+            move || page.get() == target,
+            move || page.set(target),
+        )
+    };
+    view()
+        .w(px(212.))
+        .flex_shrink_0()
+        .bg(move || palette().sidebar)
+        .border_r_1()
+        .border_color(move || palette().hairline)
+        .px_3()
+        .py_4()
+        .gap_4()
+        .child(
+            view()
+                .flex_1()
+                .min_h_0()
+                .gap_4()
+                .child(
+                    view()
+                        .gap_1()
+                        .child(nav_group_header(palette, "桌面设置"))
+                        .child(dest("窗口", icon::icons::COLUMNS, Page::Windows))
+                        .child(dest("状态栏", icon::icons::SLIDERS, Page::Bar))
+                        .child(dest("启动器", icon::icons::SEARCH, Page::Launcher)),
+                )
+                .child(
+                    view()
+                        .gap_1()
+                        .child(nav_group_header(palette, "快捷入口"))
+                        .child(nav_button("快捷键", icon::icons::COMMAND, || false, keys)),
+                ),
+        )
+        .child(footer)
 }
 
 pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoElement {
@@ -22,9 +67,12 @@ pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoEle
         .flex_row()
         .items_center()
         .px_5()
-        .py_2()
+        .py_2p5()
         .gap_2()
         .flex_shrink_0()
+        .border_b_1()
+        .border_color(move || palette().hairline)
+        .bg(move || palette().sidebar)
         .child(tab("窗口", Page::Windows))
         .child(tab("状态栏", Page::Bar))
         .child(tab("启动器", Page::Launcher))
@@ -32,11 +80,100 @@ pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoEle
         .child(button("快捷键", || false, keys))
 }
 
+fn theme_card(
+    draft: Signal<Config>,
+    id: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    theme: Theme,
+) -> impl IntoElement {
+    let selected = move || draft.with(|c| c.theme == theme);
+    let colors = lattide_desktop_shell::bar_palette(theme);
+    let swatch = |rgb| AdaptiveColor::rgb(rgb, rgb);
+    nsh_base::button()
+        .test_id(id)
+        .accessibility_label(move || Some(format!("{title}，{subtitle}").into()))
+        .selected(selected)
+        .flex_1()
+        .min_w_0()
+        .p_4()
+        .rounded_xl()
+        .border(move || px(if selected() { 2. } else { 1. }))
+        .border_color(move || {
+            let p = palette();
+            if selected() { p.primary } else { p.hairline }
+        })
+        .bg(move || {
+            let p = palette();
+            if selected() {
+                p.tinted(p.primary)
+            } else {
+                p.inset.opacity(0.65)
+            }
+        })
+        .transition_colors()
+        .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+        .hover(move |s| {
+            s.bg(move || {
+                let p = palette();
+                if selected() {
+                    p.tinted(p.primary)
+                } else {
+                    p.hover(p.inset)
+                }
+            })
+        })
+        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .child(
+            view()
+                .w_full()
+                .gap_2()
+                .items_start()
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            view()
+                                .size(px(16.))
+                                .rounded_full()
+                                .bg(swatch(colors.accent))
+                                .border_1()
+                                .border_color(swatch(colors.base)),
+                        )
+                        .child(
+                            view()
+                                .size(px(16.))
+                                .rounded_full()
+                                .bg(swatch(colors.base))
+                                .border_1()
+                                .border_color(move || palette().border),
+                        )
+                        .child(
+                            text(title)
+                                .text_size(scaled_text(15.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || palette().text),
+                        ),
+                )
+                .child(
+                    text(subtitle)
+                        .text_size(scaled_text(13.5))
+                        .text_color(move || palette().muted),
+                ),
+        )
+        .on_press(move || draft.update(|c| c.set_theme(theme)))
+}
+
 pub fn bar(draft: Signal<Config>) -> impl IntoElement {
     let enabled = move || draft.with(|c| c.bar);
     let floating = move || draft.with(|c| c.bar_floating);
     let mode = move |label, f| {
-        button(
+        option_button(
+            palette,
+            label,
             label,
             move || floating() == f,
             move || draft.update(|c| c.bar_floating = f),
@@ -50,22 +187,15 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
         move |v| draft.update(|c| c.bar = v),
     )
     .test_id("bar");
-    use lattide_config::Theme;
     let colors = move || draft.with(|c| lattide_desktop_shell::bar_palette(c.theme));
-    let preset = move |id, label, theme| {
-        crate::window_page::layout::choice(
-            id,
-            label,
-            move || draft.with(|c| c.theme == theme),
-            move || draft.update(|c| c.set_theme(theme)),
-        )
-    };
     let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
     let preview = view()
-        .rounded_lg()
-        .bg(move || palette().primary.opacity(0.22))
+        .rounded_xl()
+        .border_1()
+        .border_color(move || palette().hairline)
+        .bg(move || palette().primary.opacity(0.18))
         .overflow_hidden()
-        .h(px(126.))
+        .h(px(148.))
         .child(when(enabled, move || {
             let inset = move || {
                 px(if floating() {
@@ -77,7 +207,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             view()
                 .mt(inset)
                 .mx(inset)
-                .h(px(36.))
+                .h(px(38.))
                 .bg(move || color(colors().base))
                 .rounded(move || {
                     px(if floating() {
@@ -93,12 +223,12 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                 .child(
                     text("LT")
                         .text_color(move || color(colors().accent))
-                        .text_size(scaled_text(14.))
+                        .text_size(scaled_text(14.5))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(
                     view()
-                        .size(px(24.))
+                        .size(px(26.))
                         .rounded_md()
                         .items_center()
                         .justify_center()
@@ -106,13 +236,14 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                         .child(
                             text("1")
                                 .text_color(move || color(colors().base))
-                                .text_size(scaled_text(13.)),
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(scaled_text(13.5)),
                         ),
                 )
                 .child(
                     text("2    3")
                         .text_color(move || color(colors().muted))
-                        .text_size(scaled_text(13.)),
+                        .text_size(scaled_text(13.5)),
                 )
                 .child(
                     view().flex_1().min_w_0().items_center().child(
@@ -125,7 +256,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                         })
                         .truncate()
                         .text_color(move || color(colors().text))
-                        .text_size(scaled_text(13.)),
+                        .text_size(scaled_text(13.5)),
                     ),
                 )
                 .child(
@@ -139,47 +270,65 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                         })
                     })
                     .text_color(move || color(colors().accent))
-                    .text_size(scaled_text(13.)),
+                    .text_size(scaled_text(13.5)),
                 )
         }))
         .child(
             view()
                 .flex_row()
                 .flex_1()
-                .gap_2()
-                .p_2()
+                .gap_3()
+                .p_3()
                 .child(
                     view()
                         .flex_1()
-                        .rounded_md()
-                        .bg(move || palette().panel.opacity(0.72)),
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(move || color(colors().accent).opacity(0.45))
+                        .bg(move || palette().panel.opacity(0.76)),
                 )
                 .child(
                     view()
                         .flex_1()
-                        .rounded_md()
+                        .rounded_lg()
                         .bg(move || palette().panel.opacity(0.48)),
                 ),
         );
     scroll().flex_1().min_h_0().child(
         view()
-            .px_5()
-            .py_3()
-            .gap_4()
+            .px_7()
+            .py_6()
+            .gap_6()
+            .max_w(px(760.))
+            .child(page_header(
+                "状态栏与主题",
+                "切换桌面预设，定制顶部状态栏样式与右侧组件",
+            ))
             .child(preview)
             .child(
-                section("桌面预设").child(
-                    setting_row(
-                        palette,
-                        "主题",
+                section("桌面预设")
+                    .description("联动状态栏、列标签、界面配色与默认描边色，保留布局和应用规则")
+                    .child(
                         view()
                             .flex_row()
-                            .gap_1()
-                            .child(preset("theme-minamo", "Minamo", Theme::Minamo))
-                            .child(preset("theme-yunagi", "Yunagi", Theme::Yunagi)),
-                    )
-                    .help("水面沿用窗口动效，夕凪使用暗色并关闭窗口过渡"),
-                ),
+                            .gap_3()
+                            .px_5()
+                            .pb_4()
+                            .child(theme_card(
+                                draft,
+                                "theme-minamo",
+                                "Minamo · 水面",
+                                "青绿色点缀，保留流畅过渡",
+                                Theme::Minamo,
+                            ))
+                            .child(theme_card(
+                                draft,
+                                "theme-yunagi",
+                                "Yunagi · 夕凪",
+                                "静谧暗色与淡紫点缀，关闭过渡",
+                                Theme::Yunagi,
+                            )),
+                    ),
             )
             .child(
                 section("显示与布局")
@@ -194,9 +343,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                                 setting_row(
                                     palette,
                                     "显示模式",
-                                    view()
-                                        .flex_row()
-                                        .gap_1()
+                                    option_group(palette)
                                         .child(mode("贴边", false))
                                         .child(mode("悬浮圆角", true)),
                                 )
@@ -305,66 +452,68 @@ fn move_widget(c: &mut Config, key: &str, direction: isize) {
 }
 
 fn widgets(draft: Signal<Config>) -> impl IntoElement {
-    section("右侧组件 · 从左到右").child(each(
-        move || {
-            draft.with(|c| {
-                let mut rows = visible(c);
-                for key in lattide_config::WIDGETS {
-                    if !rows.contains(&key) {
-                        rows.push(key);
+    section("右侧组件")
+        .description("开启需要显示的模块，按从左到右的顺序排列")
+        .child(each(
+            move || {
+                draft.with(|c| {
+                    let mut rows = visible(c);
+                    for key in lattide_config::WIDGETS {
+                        if !rows.contains(&key) {
+                            rows.push(key);
+                        }
                     }
-                }
-                rows
-            })
-        },
-        |key| *key,
-        move |item, index| {
-            let key = item.get();
-            let WidgetRow {
-                name,
-                ids: [id, left, right],
-                ..
-            } = widget(key);
-            let count = move || draft.with(|c| visible(c).len());
-            let active = move || index.get() < count();
-            let order = move |label, id, step| {
-                labelled_button(
-                    label,
-                    id,
-                    format!("{label}{name}"),
-                    || false,
-                    move || draft.update(|c| move_widget(c, key, step)),
+                    rows
+                })
+            },
+            |key| *key,
+            move |item, index| {
+                let key = item.get();
+                let WidgetRow {
+                    name,
+                    ids: [id, left, right],
+                    ..
+                } = widget(key);
+                let count = move || draft.with(|c| visible(c).len());
+                let active = move || index.get() < count();
+                let order = move |label, id, step| {
+                    labelled_button(
+                        label,
+                        id,
+                        format!("{label}{name}"),
+                        || false,
+                        move || draft.update(|c| move_widget(c, key, step)),
+                    )
+                };
+                setting_row(
+                    palette,
+                    name,
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(when(
+                            move || active() && index.get() > 0,
+                            move || order("左移", left, -1),
+                        ))
+                        .child(when(
+                            move || index.get() + 1 < count(),
+                            move || order("右移", right, 1),
+                        ))
+                        .child(
+                            switch(
+                                palette,
+                                move || name.into(),
+                                move || draft.with(|c| visible(c).contains(&key)),
+                                || false,
+                                move |v| draft.update(|c| toggle_widget(c, key, v)),
+                            )
+                            .test_id(id),
+                        ),
                 )
-            };
-            setting_row(
-                palette,
-                name,
-                view()
-                    .flex_row()
-                    .gap_2()
-                    .items_center()
-                    .child(when(
-                        move || active() && index.get() > 0,
-                        move || order("左移", left, -1),
-                    ))
-                    .child(when(
-                        move || index.get() + 1 < count(),
-                        move || order("右移", right, 1),
-                    ))
-                    .child(
-                        switch(
-                            palette,
-                            move || name.into(),
-                            move || draft.with(|c| visible(c).contains(&key)),
-                            || false,
-                            move |v| draft.update(|c| toggle_widget(c, key, v)),
-                        )
-                        .test_id(id),
-                    ),
-            )
-            .divided(true)
-        },
-    ))
+                .divided(true)
+            },
+        ))
 }
 
 #[test]
@@ -408,9 +557,11 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
         }
     });
     let mut preview = view()
-        .gap_1()
-        .p_3()
-        .rounded_lg()
+        .gap_2()
+        .p_4()
+        .rounded_xl()
+        .border_1()
+        .border_color(move || palette().hairline)
         .bg(move || palette().tinted(palette().primary));
     for (i, name) in ["记事本", "计算器", "命令提示符"].into_iter().enumerate() {
         let active = i == 0;
@@ -418,34 +569,49 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
             view()
                 .flex_row()
                 .items_center()
-                .h(px(40.))
-                .px_3()
+                .h(px(46.))
+                .px_4()
                 .gap_3()
-                .rounded_md()
+                .rounded_lg()
                 .bg(move || {
                     let p = palette();
                     if active { p.primary } else { p.panel }
                 })
                 .child(when(icons, move || {
                     dynamic(move || match samples.with(|v| v[i].clone()) {
-                        Some(src) => image(src).size(px(24.)).into_element(),
+                        Some(src) => image(src).size(px(26.)).into_element(),
                         None => crate::shell::fallback_icon(name).into_element(),
                     })
                 }))
-                .child(text(name).text_size(scaled_text(15.)).text_color(move || {
-                    let p = palette();
-                    if active { p.on_primary } else { p.text }
-                })),
+                .child(
+                    text(name)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(scaled_text(15.))
+                        .text_color(move || {
+                            let p = palette();
+                            if active { p.on_primary } else { p.text }
+                        }),
+                ),
         );
     }
     scroll().flex_1().min_h_0().child(
-        view().px_5().py_3().gap_4().child(preview).child(
-            section("搜索结果").child(
-                setting_row(palette, "显示应用图标", toggle)
-                    .help("保存后，下次打开启动器时生效")
-                    .divided(true),
+        view()
+            .px_7()
+            .py_6()
+            .gap_6()
+            .max_w(px(760.))
+            .child(page_header(
+                "应用启动器",
+                "预览搜索结果样式与开始菜单图标显示",
+            ))
+            .child(preview)
+            .child(
+                section("搜索结果").child(
+                    setting_row(palette, "显示应用图标", toggle)
+                        .help("保存后，下次打开启动器时生效")
+                        .divided(true),
+                ),
             ),
-        ),
     )
 }
 

@@ -7,7 +7,6 @@ use nsh_core::prelude::*;
 
 fn sample(t: TabSettings, single: bool, theme: lattide_config::Theme) -> impl IntoElement {
     let colors = lattide_desktop_shell::bar_palette(theme);
-    let p = palette();
     let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
     let hidden = t.mode == TabMode::Hidden || (single && t.hide_single);
     let side = t.mode == TabMode::Indicator;
@@ -67,14 +66,14 @@ fn sample(t: TabSettings, single: bool, theme: lattide_config::Theme) -> impl In
                                 .flex_1()
                                 .flex_row()
                                 .items_center()
-                                .px_2p5()
+                                .px_3()
                                 .gap_2()
                                 .text_color(ink)
                                 .children(t.icons.then(|| icon::glyph(glyph, 16.)))
                                 .child(
                                     text(title)
                                         .text_color(ink)
-                                        .text_size(scaled_text(13.))
+                                        .text_size(scaled_text(14.))
                                         .truncate(),
                                 ),
                         )
@@ -83,25 +82,28 @@ fn sample(t: TabSettings, single: bool, theme: lattide_config::Theme) -> impl In
                 }),
         );
     let body = view()
-        .rounded_md()
-        .bg(p.panel)
+        .rounded_lg()
+        .bg(move || palette().panel)
         .items_center()
         .justify_center()
-        .min_h(px(54.))
-        .style_when(move || side, |s| s.flex_1().h(px(88.)))
+        .min_h(px(68.))
+        .style_when(move || side, |s| s.flex_1().h(px(96.)))
         .child(
             text(if hidden {
                 "编辑器 · 标签已隐藏"
             } else {
                 "编辑器"
             })
-            .text_size(scaled_text(13.))
-            .text_color(p.text),
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(scaled_text(14.))
+            .text_color(move || palette().text),
         );
     view()
-        .rounded_lg()
-        .bg(p.primary.opacity(0.18))
-        .p_3()
+        .rounded_xl()
+        .border_1()
+        .border_color(move || palette().hairline)
+        .bg(move || palette().primary.opacity(0.16))
+        .p_4()
         .gap(gap)
         .style_when(move || side, |s| s.flex_row())
         .children((!hidden).then_some(titles))
@@ -143,16 +145,12 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
             .test_id(id);
             setting_row(palette, label, control).divided(true)
         };
-    let modes = view()
-        .flex_row()
-        .gap_1()
+    let modes = option_group(palette)
         .child(mode("tabs-tabbed", "横向标题", TabMode::Tabbed))
         .child(mode("tabs-stacked", "堆叠标题", TabMode::Stacked))
         .child(mode("tabs-indicator", "指示条", TabMode::Indicator))
         .child(mode("tabs-hidden", "隐藏", TabMode::Hidden));
-    let samples = view()
-        .flex_row()
-        .gap_1()
+    let samples = option_group(palette)
         .child(choice(
             "tabs-preview-one",
             "单窗口",
@@ -165,49 +163,34 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
             move || !single.get(),
             move || single.set(false),
         ));
-    let materials = view()
-        .flex_row()
-        .gap_1()
+    let materials = option_group(palette)
         .child(material("tabs-solid", "纯色", Backdrop::Off))
         .child(material("tabs-mica", "云母", Backdrop::Mica))
         .child(material("tabs-acrylic", "磨砂", Backdrop::Acrylic));
     section("列标签")
-        .child(
-            text(move || {
-                let key = match &registered {
-                    Some(Some(key)) => key.clone(),
-                    Some(None) => {
-                        return "切换列标签的快捷键未注册，请在快捷键总览中重新绑定。".into();
-                    }
-                    None => draft
-                        .with(|c| c.shortcuts.get("toggle_tabs").cloned())
-                        .unwrap_or_else(|| "Ctrl+Alt+T".into()),
-                };
-                format!("先合并窗口到同一列，按 {key} 在标签列与普通堆叠之间切换。")
-            })
-            .px_4()
-            .pb_3()
-            .text_color(palette().muted)
-            .text_size(scaled_text(13.)),
-        )
+        .description(move || {
+            let key = match &registered {
+                Some(Some(key)) => key.clone(),
+                Some(None) => {
+                    return "切换列标签的快捷键未注册，请在快捷键总览中重新绑定。".into();
+                }
+                None => draft
+                    .with(|c| c.shortcuts.get("toggle_tabs").cloned())
+                    .unwrap_or_else(|| "Ctrl+Alt+T".into()),
+            };
+            format!("先合并窗口到同一列，按 {key} 在标签列与普通堆叠之间切换。")
+        })
         .child(setting_row(palette, "标签样式", modes).divided(true))
         .child(
             setting_row(palette, "样式预览", samples)
-                .help("材质仅作示意")
+                .help("左键切换，拖动换序或拖出拆列，中键关闭")
                 .divided(true),
         )
-        .child(view().px_4().pb_3().child(dynamic(move || {
+        .child(view().px_5().pb_4().child(dynamic(move || {
             sample(tabs.get(), single.get(), draft.with(|c| c.theme))
         })))
         .child(when(visible, move || {
             view()
-                .child(
-                    text("左键选择，拖动换序，拖出标签栏拆为新列。中键关闭窗口。")
-                        .px_4()
-                        .pb_3()
-                        .text_color(palette().muted)
-                        .text_size(scaled_text(13.)),
-                )
                 .child(toggle(
                     "tabs-hide-single",
                     "单窗口时隐藏",

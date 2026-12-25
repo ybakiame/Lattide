@@ -50,14 +50,14 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
         let ink = move || crate::ui::preview_foreground(dim());
         let dot = || {
             view()
-                .size(px(6.))
+                .size(px(7.))
                 .rounded_full()
                 .bg(move || palette().muted.opacity(0.55))
         };
         view()
             .flex_1()
             .min_w_0()
-            .h(px(76.))
+            .h(px(96.))
             .rounded(move || px(radius()))
             .border(px(2.))
             .border_color(move || {
@@ -100,12 +100,12 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                             .bg(move || crate::ui::preview_shade().opacity(dim() as f32 / 100.))
                             .px_5()
                             .justify_center()
-                            .gap_1()
+                            .gap_2()
                             .child(
                                 view()
                                     .flex_row()
                                     .items_center()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .child(dot())
                                     .child(dot())
                                     .child(dot())
@@ -114,7 +114,7 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                                         text(label)
                                             .text_color(ink)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(scaled_text(14.)),
+                                            .text_size(scaled_text(15.)),
                                     ),
                             )
                             .child(
@@ -127,15 +127,13 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                                     format!("{name} · {}%", alpha()).into()
                                 })
                                 .text_color(ink)
-                                .text_size(scaled_text(12.)),
+                                .text_size(scaled_text(13.5)),
                             ),
                     ),
             )
     };
     view()
-        .px_5()
-        .pt_2()
-        .gap_2()
+        .gap_2p5()
         .flex_shrink_0()
         .child(
             view()
@@ -143,7 +141,7 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                 .items_center()
                 .child(
                     text("效果预览")
-                        .text_size(scaled_text(14.))
+                        .text_size(scaled_text(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || palette().text),
                 )
@@ -161,17 +159,19 @@ pub fn preview(draft: Signal<Config>, index: Signal<Scope>) -> impl IntoElement 
                             format!("圆角 {} px · 材质示意", e.corner_radius).into()
                         }
                     })
-                    .text_size(scaled_text(12.))
+                    .text_size(scaled_text(13.5))
                     .text_color(move || palette().muted),
                 ),
         )
         .child(
             view()
                 .flex_row()
-                .gap_3()
-                .rounded_lg()
+                .gap_4()
+                .rounded_xl()
+                .border_1()
+                .border_color(move || palette().hairline)
                 .bg(move || palette().primary.opacity(0.12))
-                .p_3()
+                .p_4()
                 .child(sample(true))
                 .child(sample(false)),
         )

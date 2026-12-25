@@ -76,24 +76,17 @@ impl Model {
         )
     }
     fn group(self, label: &'static str, range: std::ops::Range<usize>) -> impl IntoElement {
-        let p = palette();
-        view()
-            .rounded_lg()
-            .bg(p.panel)
-            .p_2()
-            .child(
-                text(label)
-                    .text_color(p.muted)
-                    .text_size(scaled_text(12.))
-                    .px_3()
-                    .py_1(),
-            )
-            .children(range.map(|i| self.row(i)))
+        section(label).child(
+            view()
+                .px_2p5()
+                .pb_2p5()
+                .gap_0p5()
+                .children(range.map(|i| self.row(i))),
+        )
     }
 }
 pub fn overview(path: PathBuf) -> impl IntoElement {
     load_theme();
-    let p = palette();
     let start = open(&path)
         .and_then(|s| Config::parse(&s))
         .and_then(|c| resolve(&c.shortcuts));
@@ -119,18 +112,22 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
         }
     };
     let editor = view()
-        .px_5()
-        .py_3()
-        .gap_2()
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(move || palette().hairline)
+        .bg(move || palette().background)
+        .px_6()
+        .py_4()
+        .gap_2p5()
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .child(
                     text(move || list.with(|v| v[m.selected.get()].title.clone()))
-                        .text_color(p.text)
-                        .text_size(scaled_text(14.))
+                        .text_color(move || palette().text)
+                        .text_size(scaled_text(15.5))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(view().flex_1())
@@ -169,10 +166,11 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
                 } else {
                     "管理器未运行，显示配置值"
                 };
-                format!("{source} · 选择操作后输入组合键，如 Ctrl+Alt+H，Esc 关闭")
+                format!("{source}  ·  选择操作后输入组合键，如 Ctrl+Alt+H，Esc 关闭")
             })
-            .text_size(scaled_text(12.))
+            .text_size(scaled_text(13.5))
             .text_color(move || {
+                let p = palette();
                 if error.get().is_empty() {
                     p.muted
                 } else {
@@ -182,20 +180,21 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
         );
     view()
         .size_full()
-        .bg(p.background)
+        .bg(move || palette().background)
         .child(title_bar("快捷键总览"))
         .child(
             scroll().flex_1().min_h_0().child(
                 view()
                     .flex_row()
                     .items_start()
-                    .gap_3()
-                    .px_5()
-                    .pt_2()
+                    .gap_5()
+                    .px_6()
+                    .py_5()
                     .child(
                         view()
                             .flex_1()
-                            .gap_3()
+                            .min_w_0()
+                            .gap_4()
                             .child(m.group("聚焦与移动", 0..8))
                             .child(m.group("布局", 8..13))
                             .child(m.group("整页切换", 18..20))
@@ -204,7 +203,8 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
                     .child(
                         view()
                             .flex_1()
-                            .gap_3()
+                            .min_w_0()
+                            .gap_4()
                             .child(m.group("切换工作区", 20..29))
                             .child(m.group("移动窗口到工作区", 29..38))
                             .child(m.group("导航与标签", 38..43)),

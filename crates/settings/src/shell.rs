@@ -1,5 +1,5 @@
 use crate::ui::*;
-use ::ui::{motion, scaled_text};
+use ::ui::{icon, motion, scaled_text};
 use lattide_control::{Command, send, snapshot};
 use lattide_desktop_shell::{focus_label, programs, search};
 use nsh_core::element::ImageSrc;
@@ -7,7 +7,6 @@ use nsh_core::prelude::*;
 
 pub fn center() -> impl IntoElement {
     load_theme();
-    let p = palette();
     let win = nsh_core::element::desktop::current_window();
     on_key("escape", move |_| win.close());
     let state = signal(snapshot());
@@ -50,7 +49,7 @@ pub fn center() -> impl IntoElement {
         Ok(()) if cmd == Command::ToggleEffects => error.set(String::new()),
         Ok(()) => nsh_core::element::desktop::current_window().close(),
     };
-    let mut workspaces = view().flex_row().gap_1().px_4().pb_3();
+    let mut workspaces = option_group(palette);
     for (i, key) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
         .into_iter()
         .enumerate()
@@ -69,8 +68,8 @@ pub fn center() -> impl IntoElement {
         workspaces = workspaces.child(when(
             move || i < visible.get(),
             move || {
-                labelled_button(
-                    key,
+                option_button(
+                    palette,
                     IDS[i],
                     key,
                     move || state.with(|s| s.as_ref().is_some_and(|s| s.current == i)),
@@ -81,23 +80,52 @@ pub fn center() -> impl IntoElement {
     }
     let paused = move || state.with(|s| s.as_ref().is_some_and(|s| s.paused));
     let action = move |label, cmd| button(label, || false, move || run(cmd));
+    let quick_tile = move |label: &'static str, glyph: &'static str, cmd| {
+        nsh_base::button()
+            .test_id(label)
+            .accessibility_label(move || Some(label.into()))
+            .flex_1()
+            .min_w_0()
+            .h(px(48.))
+            .px_4()
+            .rounded_xl()
+            .border_1()
+            .border_color(move || palette().hairline)
+            .bg(move || palette().panel)
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .transition_colors()
+            .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+            .hover(move |s| s.bg(move || palette().hover(palette().panel)))
+            .active(move |s| s.bg(move || palette().press(palette().panel)))
+            .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+            .child(
+                view()
+                    .text_color(move || palette().primary)
+                    .child(icon::glyph(glyph, 18.)),
+            )
+            .child(
+                text(label)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(scaled_text(15.))
+                    .text_color(move || palette().text),
+            )
+            .on_press(move || run(cmd))
+    };
     view()
         .size_full()
-        .bg(p.background)
+        .bg(move || palette().background)
         .child(title_bar("控制中心"))
         .child(
             scroll().flex_1().child(
                 view()
-                    .p_5()
-                    .gap_4()
+                    .p_6()
+                    .gap_5()
                     .child(
-                        section("工作区").child(workspaces).child(
-                            text(move || label.get())
-                                .px_4()
-                                .pb_3()
-                                .text_color(p.muted)
-                                .text_size(scaled_text(14.)),
-                        ),
+                        section("工作区")
+                            .description(move || label.get())
+                            .child(view().px_5().pb_4().flex_row().child(workspaces)),
                     )
                     .child(
                         section("当前会话")
@@ -128,38 +156,69 @@ pub fn center() -> impl IntoElement {
                     )
                     .child(
                         view()
-                            .flex_row()
-                            .gap_2()
-                            .child(action("窗口概览", Command::Overview))
-                            .child(action("应用启动器", Command::Launcher))
-                            .child(action("快捷键总览", Command::Shortcuts))
-                            .child(action("桌面设置", Command::Settings)),
+                            .gap_2p5()
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .gap_2p5()
+                                    .child(quick_tile(
+                                        "窗口概览",
+                                        icon::icons::LAYERS,
+                                        Command::Overview,
+                                    ))
+                                    .child(quick_tile(
+                                        "应用启动器",
+                                        icon::icons::SEARCH,
+                                        Command::Launcher,
+                                    )),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .gap_2p5()
+                                    .child(quick_tile(
+                                        "快捷键总览",
+                                        icon::icons::COMMAND,
+                                        Command::Shortcuts,
+                                    ))
+                                    .child(quick_tile(
+                                        "桌面设置",
+                                        icon::icons::SLIDERS,
+                                        Command::Settings,
+                                    )),
+                            ),
                     )
-                    .child(
-                        text(move || error.get())
-                            .text_color(p.error)
-                            .text_size(scaled_text(13.)),
-                    ),
+                    .child(when(
+                        move || !error.get().is_empty(),
+                        move || {
+                            text(move || error.get())
+                                .text_color(move || palette().error)
+                                .text_size(scaled_text(13.5))
+                        },
+                    )),
             ),
         )
 }
 
 pub(crate) fn fallback_icon(name: &str) -> impl IntoElement {
-    let p = palette();
     let letter = name.chars().next().unwrap_or('?').to_string();
     view()
-        .size(px(24.))
+        .size(px(26.))
         .rounded_md()
-        .bg(p.inset)
+        .bg(move || palette().inset)
         .items_center()
         .justify_center()
-        .child(text(letter).text_color(p.text).text_size(scaled_text(13.)))
+        .child(
+            text(letter)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || palette().text)
+                .text_size(scaled_text(13.5)),
+        )
 }
 
 pub fn launcher() -> impl IntoElement {
     load_theme();
     const PAGE: usize = 8;
-    let p = palette();
     let win = nsh_core::element::desktop::current_window();
     on_key("escape", move |_| win.close());
     let entries = signal(programs());
@@ -231,16 +290,16 @@ pub fn launcher() -> impl IntoElement {
             error.set(String::new())
         })
         .on_submit(move |_: &str| open(selected.get()))
-        .h(px(44.))
-        .px_3()
-        .rounded_md()
-        .bg(p.inset)
+        .h(px(48.))
+        .px_4()
+        .rounded_xl()
+        .bg(move || palette().inset)
         .border_1()
-        .border_color(p.border)
-        .focus(move |s| s.ring(px(2.)).ring_color(p.primary))
-        .text_color(p.text)
+        .border_color(move || palette().border)
+        .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .text_color(move || palette().text)
         .text_size(scaled_text(16.));
-    let mut rows = view().gap_1();
+    let mut rows = view().gap_2();
     for n in 0..PAGE {
         let index = move || selected.get() / PAGE * PAGE + n;
         let name = move || {
@@ -251,24 +310,33 @@ pub fn launcher() -> impl IntoElement {
             })
         };
         let active = move || selected.get() == index();
-        let fill = move || if active() { p.primary } else { p.panel };
+        let fill = move || {
+            let p = palette();
+            if active() { p.primary } else { p.panel }
+        };
         rows = rows.child(when(
             move || index() < count(),
             move || {
                 nsh_base::button()
                     .accessibility_label(move || Some(name().into()))
-                    .rounded_md()
-                    .px_3()
-                    .h(px(40.))
+                    .selected(active)
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(move || {
+                        let p = palette();
+                        if active() { p.primary } else { p.hairline }
+                    })
+                    .px_4()
+                    .h(px(46.))
                     .flex_row()
                     .items_center()
                     .gap_3()
                     .bg(fill)
                     .transition_colors()
                     .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-                    .active(move |s| s.bg(move || p.press(fill())))
-                    .hover(move |s| s.bg(move || p.hover(fill())))
-                    .focus_visible(move |s| s.ring(px(2.)).ring_color(p.primary))
+                    .active(move |s| s.bg(move || palette().press(fill())))
+                    .hover(move |s| s.bg(move || palette().hover(fill())))
+                    .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
                     .child(when(
                         move || show_icons,
                         move || {
@@ -278,7 +346,7 @@ pub fn launcher() -> impl IntoElement {
                                         .and_then(|id| icons.with(|cache| cache.get(id).cloned()))
                                 });
                                 match src {
-                                    Some(src) => image(src).size(px(24.)).into_element(),
+                                    Some(src) => image(src).size(px(26.)).into_element(),
                                     None => fallback_icon(&name()).into_element(),
                                 }
                             })
@@ -289,8 +357,12 @@ pub fn launcher() -> impl IntoElement {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(move || if active() { p.on_primary } else { p.text })
-                            .text_size(scaled_text(15.)),
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                let p = palette();
+                                if active() { p.on_primary } else { p.text }
+                            })
+                            .text_size(scaled_text(15.5)),
                     )
                     .on_press(move || open(index()))
             },
@@ -298,16 +370,27 @@ pub fn launcher() -> impl IntoElement {
     }
     view()
         .size_full()
-        .bg(p.background)
+        .bg(move || palette().background)
         .child(title_bar("应用启动器"))
         .child(
             view()
-                .p_4()
-                .gap_3()
+                .px_6()
+                .pt_5()
+                .pb_3()
+                .gap_4()
                 .flex_1()
                 .min_h_0()
                 .child(input)
-                .child(scroll().flex_1().min_h_0().child(rows))
+                .child(scroll().flex_1().min_h_0().child(rows)),
+        )
+        .child(
+            view()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(move || palette().hairline)
+                .px_6()
+                .py_3p5()
+                .gap_2()
                 .child(
                     view()
                         .flex_row()
@@ -319,23 +402,26 @@ pub fn launcher() -> impl IntoElement {
                                     "未找到应用".into()
                                 } else {
                                     format!(
-                                        "{} / {}    ↑ ↓ 选择    Enter 打开",
+                                        "{} / {}  ·  ↑ ↓ 选择  ·  Enter 打开",
                                         selected.get() + 1,
                                         count()
                                     )
                                 }
                             })
-                            .text_color(p.muted)
-                            .text_size(scaled_text(13.)),
+                            .text_color(move || palette().muted)
+                            .text_size(scaled_text(13.5)),
                         )
                         .child(view().flex_1())
                         .child(button("上一页", || false, move || step(-(PAGE as isize))))
                         .child(button("下一页", || false, move || step(PAGE as isize))),
                 )
-                .child(
-                    text(move || error.get())
-                        .text_color(p.error)
-                        .text_size(scaled_text(13.)),
-                ),
+                .child(when(
+                    move || !error.get().is_empty(),
+                    move || {
+                        text(move || error.get())
+                            .text_color(move || palette().error)
+                            .text_size(scaled_text(13.5))
+                    },
+                )),
         )
 }

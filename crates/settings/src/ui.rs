@@ -1,6 +1,8 @@
-use ::ui::{SurfacePalette, motion, operator_palette, operator_palette_pair, scaled_text};
+use ::ui::{SurfacePalette, icon, motion, operator_palette, operator_palette_pair, scaled_text};
 pub use ::ui::{
-    setting::{numeric_row, setting_row},
+    setting::{
+        numeric_row, option_button, option_button_named, option_group, section_card, setting_row,
+    },
     switch::switch,
 };
 use nsh_core::prelude::*;
@@ -45,6 +47,25 @@ pub fn palette() -> SurfacePalette {
         _ => operator_palette_pair(&l, &d),
     }
 }
+
+pub fn page_header(title: &'static str, subtitle: &'static str) -> impl IntoElement {
+    view()
+        .gap_1p5()
+        .pb_1()
+        .child(
+            text(title)
+                .role(AccessibilityRole::Header)
+                .text_size(scaled_text(22.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || palette().text),
+        )
+        .child(
+            text(subtitle)
+                .text_size(scaled_text(14.))
+                .text_color(move || palette().muted),
+        )
+}
+
 pub fn button(
     label: &'static str,
     selected: impl Fn() -> bool + Copy + 'static,
@@ -52,6 +73,7 @@ pub fn button(
 ) -> impl IntoElement {
     named_button(label, label, selected, press)
 }
+
 pub fn named_button(
     label: &'static str,
     id: &'static str,
@@ -60,6 +82,7 @@ pub fn named_button(
 ) -> impl IntoElement {
     labelled_button(label, id, id, selected, press)
 }
+
 pub fn labelled_button(
     label: &'static str,
     id: &'static str,
@@ -75,23 +98,121 @@ pub fn labelled_button(
     nsh_base::button()
         .test_id(id)
         .accessibility_label(move || Some(name.clone()))
-        .rounded_md()
-        .h(px(34.))
-        .px_3()
+        .selected(selected)
+        .rounded_lg()
+        .h(px(36.))
+        .px_4()
         .items_center()
         .justify_center()
+        .border_1()
+        .border_color(move || {
+            let p = palette();
+            if selected() { p.primary } else { p.hairline }
+        })
         .bg(fill)
         .transition_colors()
         .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
         .hover(move |s| s.bg(move || palette().hover(fill())))
         .active(move |s| s.bg(move || palette().press(fill())))
         .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
-        .child(text(label).text_size(scaled_text(14.)).text_color(move || {
-            let p = palette();
-            if selected() { p.on_primary } else { p.text }
-        }))
+        .child(
+            text(label)
+                .text_size(scaled_text(14.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    let p = palette();
+                    if selected() { p.on_primary } else { p.text }
+                }),
+        )
         .on_press(press)
 }
+
+pub fn danger_button(label: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
+    nsh_base::button()
+        .test_id(label)
+        .accessibility_label(move || Some(label.into()))
+        .rounded_lg()
+        .h(px(36.))
+        .px_4()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(move || palette().danger.opacity(0.35))
+        .bg(move || palette().danger.opacity(0.08))
+        .transition_colors()
+        .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+        .hover(move |s| s.bg(move || palette().danger.opacity(0.18)))
+        .active(move |s| s.bg(move || palette().danger.opacity(0.28)))
+        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().danger))
+        .child(
+            text(label)
+                .text_size(scaled_text(14.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || palette().danger),
+        )
+        .on_press(press)
+}
+
+pub fn nav_button(
+    label: &'static str,
+    glyph_path: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let fill = move || {
+        let p = palette();
+        if selected() {
+            p.tinted(p.primary)
+        } else {
+            p.sidebar.opacity(0.)
+        }
+    };
+    nsh_base::button()
+        .test_id(label)
+        .accessibility_label(move || Some(label.into()))
+        .selected(selected)
+        .w_full()
+        .h(px(40.))
+        .px_3p5()
+        .rounded_lg()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .bg(fill)
+        .transition_colors()
+        .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+        .hover(move |s| {
+            s.bg(move || {
+                let p = palette();
+                if selected() {
+                    p.tinted(p.primary)
+                } else {
+                    p.hover(p.sidebar)
+                }
+            })
+        })
+        .active(move |s| s.bg(move || palette().press(fill())))
+        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .child(
+            view()
+                .text_color(move || {
+                    let p = palette();
+                    if selected() { p.primary } else { p.muted }
+                })
+                .child(icon::glyph(glyph_path, 18.)),
+        )
+        .child(
+            text(label)
+                .text_size(scaled_text(15.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    let p = palette();
+                    if selected() { p.text } else { p.muted }
+                }),
+        )
+        .on_press(press)
+}
+
 pub fn color_field(
     label: &'static str,
     value: impl Fn() -> String + Copy + 'static,
@@ -102,7 +223,7 @@ pub fn color_field(
         s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
     };
     let swatch = view()
-        .size(px(18.))
+        .size(px(22.))
         .rounded_full()
         .border_1()
         .border_color(move || palette().border)
@@ -117,10 +238,10 @@ pub fn color_field(
         .label(move || SharedString::from(label))
         .value(value)
         .on_change(move |v: &str| change(v))
-        .w(px(108.))
-        .h(px(34.))
-        .px_2()
-        .rounded_md()
+        .w(px(116.))
+        .h(px(38.))
+        .px_3()
+        .rounded_lg()
         .bg(move || palette().inset)
         .border_1()
         .border_color(move || {
@@ -128,8 +249,9 @@ pub fn color_field(
             if valid() { p.border } else { p.error }
         })
         .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .font_family("monospace")
         .text_color(move || palette().text)
-        .text_size(scaled_text(14.));
+        .text_size(scaled_text(14.5));
     setting_row(
         palette,
         label,
@@ -142,20 +264,9 @@ pub fn color_field(
     )
     .divided(true)
 }
-pub fn section(label: &'static str) -> nsh_core::element::View {
-    view()
-        .bg(move || palette().panel)
-        .border_1()
-        .border_color(move || palette().hairline)
-        .rounded_lg()
-        .child(
-            text(label)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(scaled_text(14.))
-                .text_color(move || palette().text)
-                .px_4()
-                .py_3(),
-        )
+
+pub fn section(label: &'static str) -> ::ui::setting::SectionCard<fn() -> SurfacePalette> {
+    section_card(palette, label)
 }
 
 pub fn field(
@@ -169,28 +280,25 @@ pub fn field(
         .label(move || SharedString::from(label))
         .value(value)
         .on_change(move |s: &str| change(s))
-        .h(px(34.))
-        .w(px(240.))
-        .px_2()
-        .rounded_md()
+        .h(px(38.))
+        .w(px(260.))
+        .px_3()
+        .rounded_lg()
         .bg(move || palette().inset)
         .border_1()
         .border_color(move || palette().border)
         .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
         .text_color(move || palette().text)
-        .text_size(scaled_text(14.))
+        .text_size(scaled_text(14.5))
 }
 
 pub fn title_bar(label: &'static str) -> impl IntoElement {
-    use ::ui::{
-        icon,
-        title_bar::{Labels, title_bar},
-    };
+    use ::ui::title_bar::{Labels, title_bar};
     let title = view()
         .flex_row()
         .min_w_0()
         .items_center()
-        .gap_2()
+        .gap_2p5()
         .child(
             view()
                 .text_color(move || palette().primary)
@@ -198,7 +306,7 @@ pub fn title_bar(label: &'static str) -> impl IntoElement {
         )
         .child(
             text("Lattide")
-                .text_size(scaled_text(14.))
+                .text_size(scaled_text(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || palette().text),
         )
@@ -208,7 +316,11 @@ pub fn title_bar(label: &'static str) -> impl IntoElement {
                 .text_color(move || palette().muted)
                 .truncate(),
         );
-    title_bar(palette, Labels::ZH_CN, title, view())
+    view()
+        .flex_shrink_0()
+        .border_b_1()
+        .border_color(move || palette().hairline)
+        .child(title_bar(palette, Labels::ZH_CN, title, view()))
 }
 
 pub fn key_row(
@@ -240,12 +352,14 @@ pub fn key_row(
                 .into(),
             )
         })
+        .selected(selected)
         .flex_row()
         .items_center()
         .justify_between()
-        .px_3()
-        .h(px(31.))
-        .rounded_md()
+        .gap_3()
+        .px_3p5()
+        .h(px(38.))
+        .rounded_lg()
         .bg(fill)
         .transition_colors()
         .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
@@ -254,7 +368,7 @@ pub fn key_row(
         .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
         .child(
             text(title)
-                .text_size(scaled_text(14.))
+                .text_size(scaled_text(14.5))
                 .text_color(move || palette().text),
         )
         .child(dynamic(move || match keys() {
@@ -268,10 +382,10 @@ pub fn key_row(
                         text: p.text,
                     }
                 },
-                || px(4.).into(),
+                || px(5.).into(),
             ),
             None => text("未注册")
-                .text_size(scaled_text(12.))
+                .text_size(scaled_text(13.5))
                 .text_color(move || palette().error)
                 .into_element(),
         }))

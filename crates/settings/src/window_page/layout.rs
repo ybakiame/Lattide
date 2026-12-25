@@ -1,19 +1,16 @@
 //! Controls shared between global layout and per-window placement.
 use crate::{rules::Scope, ui::*};
-use ::ui::{chip::chip, motion, scaled_text};
+use ::ui::{motion, scaled_text};
 use lattide_config::{Center, Config, Placement, Style, WorkspaceLayout};
 use nsh_core::prelude::*;
 
 pub(crate) fn choice(
     id: &'static str,
     label: &'static str,
-    selected: impl Fn() -> bool + 'static,
+    selected: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    chip(palette, label, || px(6.).into())
-        .test_id(id)
-        .selected(selected)
-        .on_press(press)
+    option_button(palette, id, label, selected, press)
 }
 
 pub(super) fn slider(
@@ -40,8 +37,10 @@ pub(super) fn slider(
     )
     .test_id(id);
     let value = text(move || format!("{}{unit}", get()))
-        .text_size(scaled_text(14.))
-        .text_color(palette().text);
+        .tabular_nums()
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(scaled_text(15.))
+        .text_color(move || palette().text);
     setting_row(
         palette,
         label,
@@ -49,9 +48,9 @@ pub(super) fn slider(
             .flex_row()
             .items_center()
             .gap_3()
-            .w(px(294.))
+            .w(px(300.))
             .child(view().flex_1().min_w_0().child(track))
-            .child(view().w(px(64.)).items_end().child(value)),
+            .child(view().w(px(68.)).items_end().child(value)),
     )
     .divided(true)
 }
@@ -70,9 +69,7 @@ pub(super) fn centering(draft: Signal<Config>) -> impl IntoElement {
             setting_row(
                 palette,
                 "聚焦列居中",
-                view()
-                    .flex_row()
-                    .gap_1()
+                option_group(palette)
                     .child(mode("center-never", "关闭", Center::Never))
                     .child(mode("center-overflow", "按需", Center::OnOverflow))
                     .child(mode("center-always", "始终", Center::Always)),
@@ -133,35 +130,35 @@ pub(super) fn presets(draft: Signal<Config>) -> impl IntoElement {
     };
     let tools = view()
         .flex_row()
-        .gap_1()
-        .child(choice(
-            "preset-back",
+        .gap_1p5()
+        .child(named_button(
             "上一档",
+            "preset-back",
             || false,
             move || selected.set((at() + count() - 1) % count()),
         ))
-        .child(choice(
-            "preset-next",
+        .child(named_button(
             "下一档",
+            "preset-next",
             || false,
             move || selected.set((at() + 1) % count()),
         ))
         .child(when(
             move || count() < 81,
-            move || choice("preset-add", "新增", || false, add),
+            move || named_button("新增", "preset-add", || false, add),
         ))
         .child(when(
             move || count() > 1,
-            move || choice("preset-remove", "删除", || false, remove),
+            move || named_button("删除", "preset-remove", || false, remove),
         ));
     section("列宽预设")
+        .description("切换列宽时按顺序循环")
         .child(
             setting_row(
                 palette,
                 move || format!("第 {} 档，共 {} 档", at() + 1, count()),
                 tools,
             )
-            .help("切换列宽时按顺序循环")
             .divided(true),
         )
         .child(slider(
@@ -184,14 +181,18 @@ pub(super) fn presets(draft: Signal<Config>) -> impl IntoElement {
                 "循环顺序",
                 view()
                     .flex_row()
-                    .gap_1()
+                    .gap_1p5()
                     .child(when(
                         move || at() > 0,
-                        move || choice("preset-earlier", "向前移", || false, move || reorder(-1)),
+                        move || {
+                            named_button("向前移", "preset-earlier", || false, move || reorder(-1))
+                        },
                     ))
                     .child(when(
                         move || at() + 1 < count(),
-                        move || choice("preset-later", "向后移", || false, move || reorder(1)),
+                        move || {
+                            named_button("向后移", "preset-later", || false, move || reorder(1))
+                        },
                     )),
             )
             .help(move || {
@@ -225,9 +226,7 @@ pub(super) fn workspaces(draft: Signal<Config>) -> impl IntoElement {
             move || draft.update(|c| c.set_workspace_layout(index.get(), layout)),
         )
     };
-    let modes = view()
-        .flex_row()
-        .gap_1()
+    let modes = option_group(palette)
         .child(mode("workspace-layout-inherit", "跟随全局", None))
         .child(mode(
             "workspace-layout-scroll",
@@ -325,13 +324,7 @@ pub(super) fn timing(draft: Signal<Config>) -> impl IntoElement {
             }))
     };
     section("独立动画时长")
-        .child(
-            text("未单独设置时沿用窗口效果的过渡时长")
-                .px_4()
-                .pb_3()
-                .text_size(scaled_text(13.))
-                .text_color(palette().muted),
-        )
+        .description("未单独设置时沿用窗口效果的过渡时长")
         .child(row(
             "scroll-timing",
             "单独设置滚动",
@@ -439,18 +432,14 @@ pub(super) fn opening(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoE
                     .gap_2()
                     .items_end()
                     .child(
-                        view()
-                            .flex_row()
-                            .gap_1()
+                        option_group(palette)
                             .child(position("open-inherit", "继承", None))
                             .child(position("open-left", "左侧", Some(Placement::Left)))
                             .child(position("open-right", "右侧", Some(Placement::Right)))
                             .child(position("open-first", "首列", Some(Placement::First))),
                     )
                     .child(
-                        view()
-                            .flex_row()
-                            .gap_1()
+                        option_group(palette)
                             .child(position("open-last", "末列", Some(Placement::Last)))
                             .child(position("open-stack", "堆叠", Some(Placement::Stack)))
                             .child(position("open-tab", "标签页", Some(Placement::Tab))),
@@ -463,9 +452,7 @@ pub(super) fn opening(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoE
             setting_row(
                 palette,
                 "打开时聚焦",
-                view()
-                    .flex_row()
-                    .gap_1()
+                option_group(palette)
                     .child(focus("focus-inherit", "继承", None))
                     .child(focus("focus-yes", "聚焦", Some(true)))
                     .child(focus("focus-no", "后台", Some(false))),
