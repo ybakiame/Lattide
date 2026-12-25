@@ -84,7 +84,7 @@ try{
  Save-Window "shortcuts-$Theme"
  $all=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
  $keys=@($all |Where-Object {$_.Current.ControlType.ProgrammaticName -eq "ControlType.Button" -and $_.Current.Name -match "(Ctrl\+|未注册)"})
- if($keys.Count -ne 36){throw "shortcut count $($keys.Count)"}
+ if($keys.Count -ne 43){throw "shortcut count $($keys.Count)"}
  Edit-Key 'Ctrl+Alt+Q'
  if([IO.File]::ReadAllText($env:NHWM_CONFIG) -match '(?m)^focus_left'){throw 'duplicate saved'}
  Edit-Key 'Ctrl+Shift+F9'
@@ -108,7 +108,7 @@ try{
  Wait-Condition { [Demo]::FindWindow("NHWM.Bar","NHWM") -eq [IntPtr]::Zero } "bar off"
  Press-Button '退出 NHWM'
  if(!$p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw "exit"}
- Write-Output "PASS global overview, 36 actions, duplicate check, live remap, reset, exit without bar"
+ Write-Output "PASS global overview, 43 actions, duplicate check, live remap, reset, exit without bar"
 }finally{
  if(!$p.HasExited){$p.Kill();$p.WaitForExit()}
  if($h){

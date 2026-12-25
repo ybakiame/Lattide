@@ -39,3 +39,9 @@ function Press-Button([string]$label){
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 350
 }
+function Find-StaticControl([string]$type,[string]$id){
+    $list=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+    $item=$list|Where-Object {$_.Current.AutomationId -eq $id -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.$type"}|Select-Object -First 1
+    if(!$item){throw "Missing $type $id"}
+    return $item
+}

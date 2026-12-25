@@ -55,6 +55,21 @@ try{
         Find-Control Slider '聚焦不透明度'|Out-Null
         Find-Control Edit '失焦边框'|Out-Null
         Save-Window "global-$theme"
+        # Off-screen sections only join the accessibility tree near the viewport.
+        $condition=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Pane)
+        $pane=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+        $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+        $scroll.SetScrollPercent(-1,55)
+        Start-Sleep -Milliseconds 400
+        foreach($id in 'tabs-stacked','tabs-preview-one','tabs-preview-many','tabs-indicator','tabs-hidden','tabs-stacked','tabs-mica'){
+            $tab=Find-StaticControl Button $id
+            $tab.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds 220
+        }
+        Save-Window "column-tabs-$theme"
+        $scroll.SetScrollPercent(-1,0)
+        Start-Sleep -Milliseconds 400
+        if([IO.File]::ReadAllText($env:NHWM_CONFIG) -match 'mode = "stacked"'){throw 'Preview wrote tabs before save'}
         Press-Button '状态栏'
         Press-Button '悬浮圆角'
         Find-Control Slider '外边距' |Out-Null
@@ -70,6 +85,8 @@ try{
         $shell=[IO.File]::ReadAllText($env:NHWM_CONFIG)
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
 
+        if($shell -notmatch '(?s)\[tabs\].*mode = "stacked"' -or $shell -notmatch 'backdrop = "mica"'){throw 'Missing column style'}
+        Write-Output "PASS $theme tab preview and saved layout"
         $radius=Find-Control Slider '窗口圆角'
         $range=$radius.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
         # The NSH slider may advance a single step per UIA request.
