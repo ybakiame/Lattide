@@ -1,0 +1,411 @@
+use super::*;
+use Widget::*;
+use lattide_config::{Widget, WidgetStyle, Zone};
+use lattide_desktop_shell::{WidgetSkin, bar_palette};
+
+fn describe(w: Widget) -> (&'static str, &'static str) {
+    match w {
+        Launcher => ("启动器", "bar-launcher"),
+        Workspaces => ("工作区", "bar-workspaces"),
+        Title => ("窗口标题", "bar-title"),
+        Media => ("媒体", "bar-media"),
+        Center => ("控制中心", "bar-center"),
+        Clock => ("时钟", "bar-clock"),
+        Cpu => ("CPU", "bar-cpu"),
+        Memory => ("内存", "bar-memory"),
+    }
+}
+
+fn lanes(c: &Config) -> [Vec<Widget>; 4] {
+    let zones = c.bar_zones();
+    let hidden = Widget::ALL
+        .into_iter()
+        .filter(|w| !zones.iter().any(|z| z.contains(w)))
+        .collect();
+    let [left, middle, right] = zones;
+    [left, middle, right, hidden]
+}
+
+fn sample(
+    draft: Signal<Config>,
+    widget: impl Fn() -> Widget + Copy + 'static,
+    preview: impl Fn() -> Option<(bool, u32)> + Copy + 'static,
+) -> impl IntoElement {
+    let skin = move || draft.with(|c| WidgetSkin::new(c, widget(), 36));
+    let colors = move || draft.with(|c| bar_palette(c.theme));
+    let rgb = |v| AdaptiveColor::rgb(v, v);
+    let color = move |fg| {
+        preview()
+            .filter(|(text, _)| *text == fg)
+            .map(|(_, rgb)| rgb)
+            .or_else(|| {
+                if fg {
+                    skin().foreground
+                } else {
+                    skin().background
+                }
+            })
+    };
+    view()
+        .mx(move || px(skin().gap as f32))
+        .h(px(32.))
+        .px(px(5.))
+        .min_w_0()
+        .flex_row()
+        .flex_shrink(1.)
+        .items_center()
+        .justify_center()
+        .rounded(move || px(skin().radius as f32))
+        .bg(move || rgb(color(false).unwrap_or(colors().base)))
+        .child(when(
+            move || widget() == Workspaces,
+            move || {
+                view()
+                    .w(px(22.))
+                    .h(px(26.))
+                    .justify_center()
+                    .items_center()
+                    .rounded(move || px(skin().radius as f32))
+                    .bg(move || rgb(colors().accent))
+                    .child(
+                        text("1")
+                            .text_size(scaled_text(13.))
+                            .text_color(move || rgb(colors().base)),
+                    )
+            },
+        ))
+        .child(
+            text(move || match widget() {
+                Launcher => "LT",
+                Workspaces => "  2  3",
+                Title if draft.with(|c| c.key_echo) => "Ctrl+Alt+L · 聚焦右列",
+                Title => "桌面设置",
+                Media => "♪ 媒体",
+                Center => "控制中心",
+                Clock => "09:41",
+                Cpu => "CPU 12%",
+                Memory => "内存 36%",
+            })
+            .truncate()
+            .text_size(scaled_text(13.))
+            .text_color(move || {
+                rgb(color(true).unwrap_or_else(|| match widget() {
+                    Launcher | Center => colors().accent,
+                    _ => colors().text,
+                }))
+            }),
+        )
+}
+
+pub(super) fn preview(draft: Signal<Config>) -> impl IntoElement {
+    let mut row = view()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .justify_between()
+        .gap_1();
+    for i in 0..3 {
+        row = row.child(
+            view()
+                .flex_row()
+                .min_w_0()
+                .flex_shrink(1.)
+                .items_center()
+                .child(each(
+                    move || draft.with(|c| c.bar_zones()[i].clone()),
+                    |w| *w,
+                    move |item, _| sample(draft, move || item.get(), || None),
+                )),
+        );
+    }
+    row
+}
+
+pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
+    let selected = signal(Clock);
+    let arrangement = move || draft.with(lanes);
+    let location = move || {
+        arrangement()
+            .into_iter()
+            .enumerate()
+            .find_map(|(lane, items)| {
+                items
+                    .iter()
+                    .position(|w| *w == selected.get())
+                    .map(|i| (lane, i, items.len()))
+            })
+            .unwrap()
+    };
+    let place = move |w, lane: usize, index| {
+        draft.update(|c| c.place_widget(w, Zone::ALL.get(lane).copied(), index))
+    };
+    let zone = move |lane, id, label| {
+        option_button(
+            palette,
+            id,
+            label,
+            move || location().0 == lane,
+            move || {
+                if location().0 != lane {
+                    place(selected.get(), lane, usize::MAX);
+                }
+            },
+        )
+    };
+    let step = move |by: isize| {
+        let (lane, index, count) = location();
+        if lane < 3
+            && let Some(next) = index.checked_add_signed(by).filter(|&i| i < count)
+        {
+            place(selected.get(), lane, next);
+        }
+    };
+    let style = move || {
+        draft.with(|c| {
+            c.widget_styles
+                .get(&selected.get())
+                .cloned()
+                .unwrap_or_default()
+        })
+    };
+    let update = move |edit: &dyn Fn(&mut WidgetStyle)| {
+        draft.update(|c| {
+            let key = selected.get();
+            let style = c.widget_styles.entry(key).or_default();
+            edit(style);
+            if *style == WidgetStyle::default() {
+                c.widget_styles.remove(&key);
+            }
+        })
+    };
+    let preview_color = signal(None);
+    let picker = move |fg, id, label| {
+        let value = move || {
+            let custom = if fg {
+                style().foreground
+            } else {
+                style().background
+            };
+            custom.unwrap_or_else(|| {
+                let p = draft.with(|c| bar_palette(c.theme));
+                let rgb = if !fg {
+                    p.base
+                } else if matches!(selected.get(), Launcher | Center) {
+                    p.accent
+                } else {
+                    p.text
+                };
+                format!("#{rgb:06X}")
+            })
+        };
+        setting_row(
+            palette,
+            label,
+            ::ui::picker::color_button(
+                palette,
+                id,
+                label,
+                color_labels(),
+                value,
+                move |color| preview_color.set(color.map(|v| (fg, v))),
+                move |color| {
+                    update(&|s| {
+                        if fg {
+                            s.foreground = Some(color.clone())
+                        } else {
+                            s.background = Some(color.clone())
+                        }
+                    })
+                },
+            ),
+        )
+        .divided(true)
+    };
+    let controls = view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(when(
+            move || location().0 < 3 && location().1 > 0,
+            move || {
+                labelled_button(
+                    "左移",
+                    "widget-earlier",
+                    "在当前区左移",
+                    || false,
+                    move || step(-1),
+                )
+            },
+        ))
+        .child(when(
+            move || {
+                let (lane, i, n) = location();
+                lane < 3 && i + 1 < n
+            },
+            move || {
+                labelled_button(
+                    "右移",
+                    "widget-later",
+                    "在当前区右移",
+                    || false,
+                    move || step(1),
+                )
+            },
+        ));
+    let board = ::ui::arrange::board(
+        palette,
+        ["左区", "中区", "右区", "已隐藏"],
+        arrangement,
+        describe,
+        selected,
+        move |w, p| place(w, p.lane, p.index),
+    );
+    let arrange = section("组件编排")
+        .description("拖动组件或选中后调整位置。每列从上到下，对应预览中从左到右。")
+        .child(view().px_4().child(board))
+        .child(
+            view()
+                .mx_5()
+                .mb_3()
+                .h(px(36.))
+                .rounded_lg()
+                .overflow_hidden()
+                .justify_center()
+                .px_2()
+                .bg(move || {
+                    let base = draft.with(|c| bar_palette(c.theme)).base;
+                    AdaptiveColor::rgb(base, base)
+                })
+                .child(preview(draft)),
+        )
+        .child(
+            setting_row(
+                palette,
+                "放置区域",
+                option_group(palette)
+                    .child(zone(0, "widget-left", "左区"))
+                    .child(zone(1, "widget-middle", "中区"))
+                    .child(zone(2, "widget-right", "右区"))
+                    .child(zone(3, "widget-hide", "隐藏")),
+            )
+            .divided(true),
+        )
+        .child(
+            setting_row(palette, "区内顺序", controls)
+                .help(move || {
+                    let (lane, i, count) = location();
+                    if lane == 3 {
+                        format!("{}已隐藏", describe(selected.get()).0)
+                    } else {
+                        format!(
+                            "{} · 第 {} 个，共 {} 个",
+                            describe(selected.get()).0,
+                            i + 1,
+                            count
+                        )
+                    }
+                })
+                .divided(true),
+        );
+    let preview = view()
+        .h(px(42.))
+        .min_w_0()
+        .flex_row()
+        .items_center()
+        .px_3()
+        .rounded_lg()
+        .bg(move || {
+            let v = draft.with(|c| bar_palette(c.theme)).base;
+            AdaptiveColor::rgb(v, v)
+        })
+        .child(sample(
+            draft,
+            move || selected.get(),
+            move || preview_color.get(),
+        ));
+    let appearance = section("组件样式")
+        .description(move || format!("{} · 设置背景色后可见圆角", describe(selected.get()).0))
+        .trailing(preview)
+        .child(::ui::setting::numeric_row_named(
+            palette,
+            "widget-gap",
+            "两侧间距",
+            (0., 16., 1.),
+            " px",
+            move || style().gap as f64,
+            move |v| update(&|s| s.gap = v as u8),
+        ))
+        .child(::ui::setting::numeric_row_named(
+            palette,
+            "widget-radius",
+            "背景圆角",
+            (0., 18., 1.),
+            " px",
+            move || style().radius as f64,
+            move |v| update(&|s| s.radius = v as u8),
+        ))
+        .child(picker(true, "widget-foreground", "文字颜色"))
+        .child(picker(false, "widget-background", "背景颜色"))
+        .child(
+            setting_row(
+                palette,
+                "默认样式",
+                labelled_button(
+                    "恢复默认",
+                    "widget-reset",
+                    "恢复当前组件默认样式",
+                    || false,
+                    move || {
+                        draft.update(|c| {
+                            c.widget_styles.remove(&selected.get());
+                        })
+                    },
+                ),
+            )
+            .help("清除当前组件的颜色、间距和圆角")
+            .divided(true),
+        );
+    view().gap_6().child(arrange).child(appearance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[component]
+    fn Harness() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("editor")
+            .content(|| {
+                let draft = signal(Config::parse(lattide_config::DEFAULT).unwrap());
+                view()
+                    .child(editor(draft))
+                    .child(text(move || draft.with(|c| format!("{:?}", c.bar_zones()))))
+            })
+            .into_element()
+    }
+    #[test]
+    fn drag_drop_and_cancel() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(632.), px(1150.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let wait = std::time::Duration::from_secs(1);
+        app.wait_for_within("id:bar-clock", wait).unwrap();
+        let drag = |app: &mut nsh_testing::Headless, x, y| {
+            app.drag("id:bar-clock", Point::new(px(x), px(y)), Default::default())
+                .unwrap()
+        };
+        drag(&mut app, -150., -96.);
+        let moved = "[[Launcher, Workspaces], [Clock, Title], [Media, Center]]";
+        app.wait_for_within(moved, wait).unwrap();
+        drag(&mut app, -320., 0.);
+        app.wait_for_within(moved, wait).unwrap();
+        drag(&mut app, 0., 52.);
+        app.wait_for_within(
+            "[[Launcher, Workspaces], [Title, Clock], [Media, Center]]",
+            wait,
+        )
+        .unwrap();
+    }
+}

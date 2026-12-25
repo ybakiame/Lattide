@@ -1,3 +1,4 @@
+mod bar_editor;
 use crate::ui::*;
 use ::ui::{button::surface_button, icon, nav::nav_group_header, scaled_text};
 use lattide_config::{Config, Theme};
@@ -205,60 +206,9 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                 })
                 .flex_row()
                 .items_center()
-                .px_4()
-                .gap_3()
-                .child(
-                    text("LT")
-                        .text_color(move || color(colors().accent))
-                        .text_size(scaled_text(14.5))
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(
-                    view()
-                        .size(px(26.))
-                        .rounded_md()
-                        .items_center()
-                        .justify_center()
-                        .bg(move || color(colors().accent))
-                        .child(
-                            text("1")
-                                .text_color(move || color(colors().base))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(scaled_text(13.5)),
-                        ),
-                )
-                .child(
-                    text("2    3")
-                        .text_color(move || color(colors().muted))
-                        .text_size(scaled_text(13.5)),
-                )
-                .child(
-                    view().flex_1().min_w_0().items_center().child(
-                        text(move || -> SharedString {
-                            if draft.with(|c| c.key_echo) {
-                                "Ctrl+Alt+L · 聚焦右列".into()
-                            } else {
-                                "桌面设置".into()
-                            }
-                        })
-                        .truncate()
-                        .text_color(move || color(colors().text))
-                        .text_size(scaled_text(13.5)),
-                    ),
-                )
-                .child(
-                    text(move || {
-                        draft.with(|c| {
-                            visible(c)
-                                .into_iter()
-                                .map(|key| widget(key).sample)
-                                .collect::<Vec<_>>()
-                                .join("   ")
-                        })
-                    })
-                    .text_color(move || color(colors().accent))
-                    .text_size(scaled_text(13.5)),
-                )
+                .px_2()
+                .overflow_hidden()
+                .child(bar_editor::preview(draft))
         }))
         .child(
             view()
@@ -290,7 +240,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             .child(::ui::chrome::page_header(
                 palette,
                 "状态栏与主题",
-                "切换桌面预设，定制顶部状态栏样式与右侧组件",
+                "切换桌面预设，调整状态栏样式和组件位置",
             ))
             .child(preview)
             .child(
@@ -374,151 +324,8 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                             }))
                     })),
             )
-            .child(when(enabled, move || widgets(draft))),
+            .child(when(enabled, move || bar_editor::editor(draft))),
     )
-}
-
-struct WidgetRow {
-    name: &'static str,
-    sample: &'static str,
-    ids: [&'static str; 3],
-}
-fn widget(key: &str) -> WidgetRow {
-    let (name, sample, ids) = match key {
-        "media" => (
-            "媒体控制",
-            "♪ 媒体",
-            ["bar-media", "media-left", "media-right"],
-        ),
-        "center" => (
-            "控制中心",
-            "控制中心",
-            ["bar-center", "center-left", "center-right"],
-        ),
-        "clock" => ("时钟", "09:41", ["bar-clock", "clock-left", "clock-right"]),
-        "cpu" => (
-            "CPU 使用率",
-            "CPU 12%",
-            ["bar-cpu", "cpu-left", "cpu-right"],
-        ),
-        "memory" => (
-            "内存使用率",
-            "内存 36%",
-            ["bar-memory", "memory-left", "memory-right"],
-        ),
-        _ => unreachable!("validated widget"),
-    };
-    WidgetRow { name, sample, ids }
-}
-fn visible(c: &Config) -> Vec<&'static str> {
-    c.widgets
-        .iter()
-        .filter(|key| key.as_str() != "media" || c.bar_media)
-        .filter_map(|key| lattide_config::WIDGETS.into_iter().find(|&k| k == key))
-        .collect()
-}
-
-fn toggle_widget(c: &mut Config, key: &str, enabled: bool) {
-    if key == "media" {
-        c.bar_media = enabled;
-    }
-    c.widgets.retain(|k| k != key);
-    if enabled {
-        c.widgets.push(key.into());
-    }
-}
-
-fn move_widget(c: &mut Config, key: &str, direction: isize) {
-    let order = visible(c);
-    if let Some(i) = order.iter().position(|&k| k == key)
-        && let Some(target) = i.checked_add_signed(direction).and_then(|i| order.get(i))
-        && let Some(a) = c.widgets.iter().position(|k| k == key)
-        && let Some(b) = c.widgets.iter().position(|k| k == *target)
-    {
-        c.widgets.swap(a, b);
-    }
-}
-
-fn widgets(draft: Signal<Config>) -> impl IntoElement {
-    section("右侧组件")
-        .description("开启需要显示的模块，按从左到右的顺序排列")
-        .child(each(
-            move || {
-                draft.with(|c| {
-                    let mut rows = visible(c);
-                    for key in lattide_config::WIDGETS {
-                        if !rows.contains(&key) {
-                            rows.push(key);
-                        }
-                    }
-                    rows
-                })
-            },
-            |key| *key,
-            move |item, index| {
-                let key = item.get();
-                let WidgetRow {
-                    name,
-                    ids: [id, left, right],
-                    ..
-                } = widget(key);
-                let count = move || draft.with(|c| visible(c).len());
-                let active = move || index.get() < count();
-                let order = move |label, id, step| {
-                    labelled_button(
-                        label,
-                        id,
-                        format!("{label}{name}"),
-                        || false,
-                        move || draft.update(|c| move_widget(c, key, step)),
-                    )
-                };
-                setting_row(
-                    palette,
-                    name,
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .items_center()
-                        .child(when(
-                            move || active() && index.get() > 0,
-                            move || order("左移", left, -1),
-                        ))
-                        .child(when(
-                            move || index.get() + 1 < count(),
-                            move || order("右移", right, 1),
-                        ))
-                        .child(
-                            switch(
-                                palette,
-                                move || name.into(),
-                                move || draft.with(|c| visible(c).contains(&key)),
-                                || false,
-                                move |v| draft.update(|c| toggle_widget(c, key, v)),
-                            )
-                            .test_id(id),
-                        ),
-                )
-                .divided(true)
-            },
-        ))
-}
-
-#[test]
-fn widget_order_and_visibility_roundtrip() {
-    let mut c = Config::parse(lattide_config::DEFAULT).unwrap();
-    toggle_widget(&mut c, "cpu", true);
-    move_widget(&mut c, "cpu", -1);
-    move_widget(&mut c, "media", -1);
-    assert_eq!(visible(&c), ["media", "center", "cpu", "clock"]);
-    toggle_widget(&mut c, "media", false);
-    assert_eq!(visible(&c), ["center", "cpu", "clock"]);
-    assert!(!c.bar_media);
-    toggle_widget(&mut c, "media", true);
-    assert_eq!(visible(&c), ["center", "cpu", "clock", "media"]);
-    assert!(c.bar_media);
-    let saved = c.edit(lattide_config::DEFAULT).unwrap();
-    assert_eq!(Config::parse(&saved).unwrap().widgets, c.widgets);
 }
 
 pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
@@ -626,15 +433,12 @@ mod widget_tests {
         let wait = std::time::Duration::from_secs(3);
         app.wait_for_within("id:bar-cpu", wait).unwrap();
         app.press("id:bar-cpu").unwrap();
-        app.wait_for_within("id:cpu-left", wait).unwrap();
-        app.press("id:cpu-left").unwrap();
-        app.wait_for_within("♪ 媒体   控制中心   CPU 12%   09:41", wait)
-            .unwrap();
+        app.press("id:widget-right").unwrap();
+        app.wait_for_within("CPU 12%", wait).unwrap();
+        app.press("id:widget-earlier").unwrap();
         app.press("id:bar-media").unwrap();
-        app.wait_for_within("控制中心   CPU 12%   09:41", wait)
-            .unwrap();
-        app.press("id:cpu-left").unwrap();
-        app.wait_for_within("CPU 12%   控制中心   09:41", wait)
-            .unwrap();
+        app.press("id:widget-hide").unwrap();
+        app.press("id:widget-middle").unwrap();
+        app.wait_for_within("♪ 媒体", wait).unwrap();
     }
 }

@@ -170,7 +170,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                         // Initial control values must not subscribe the page switch to edits.
                         untracked(|| window_page::page(draft, index).into_element())
                     }
-                    pages::Page::Bar => pages::bar(draft).into_element(),
+                    pages::Page::Bar => untracked(|| pages::bar(draft).into_element()),
                     pages::Page::Launcher => pages::launcher(draft).into_element(),
                 }))
                 .child(footer),
@@ -216,6 +216,7 @@ mod tests {
         app.press("id:状态栏").unwrap();
         app.press("id:key-echo").unwrap();
         app.press("id:bar-media").unwrap();
+        app.press("id:widget-hide").unwrap();
         app.press("id:悬浮圆角").unwrap();
         app.press("id:bar").unwrap();
         app.press("id:启动器").unwrap();

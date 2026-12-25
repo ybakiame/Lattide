@@ -191,3 +191,30 @@ pub fn page_controls(
         },
     )
 }
+
+pub fn color_labels() -> ::ui::picker::ColorLabels {
+    ::ui::picker::ColorLabels {
+        channel: |key| {
+            use ::ui::picker::Label;
+            match key {
+                Label::Area => "饱和度与亮度",
+                Label::Lightness => "明度",
+                Label::Chroma => "彩度",
+                Label::Hue => "色相",
+            }
+            .into()
+        },
+        presets: &[
+            (0x76DACC, "水绿"),
+            (0x60A5FA, "天蓝"),
+            (0xA78BFA, "紫罗兰"),
+            (0xFB7185, "玫红"),
+            (0xFBBF24, "琥珀"),
+            (0xF8FAFC, "雪白"),
+            (0x94A3B8, "蓝灰"),
+            (0x414855, "深灰"),
+        ],
+        cancel: "取消",
+        confirm: "确定",
+    }
+}

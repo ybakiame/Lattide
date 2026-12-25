@@ -106,6 +106,33 @@ try{
         Find-Control Slider '外边距' |Out-Null
         Find-Control Slider '状态栏圆角' |Out-Null
         Save-Window "bar-$theme"
+        $pane=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+        $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+        $scroll.SetScrollPercent(-1,100)
+        Start-Sleep -Milliseconds 450
+        Invoke-ControlId 'bar-clock'
+        Invoke-ControlId 'widget-middle'
+        Invoke-ControlId 'widget-earlier'
+        foreach($id in 'widget-gap','widget-radius'){
+            # The native thumb advances a single step per UIA request.
+            for($i=0;$i -lt 12;$i++){
+                $group=Find-StaticControl Group $id
+                $slider=$group.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Slider)))
+                $range=$slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+                if($range.Current.Value -eq 8){break}
+                $range.SetValue(8)
+                Start-Sleep -Milliseconds 150
+            }
+            if($i -eq 12){throw "Failed to adjust $id"}
+        }
+        Invoke-ControlId 'widget-background'
+        Invoke-ControlId 'color-picker-swatch-7'
+        Start-Sleep -Milliseconds 600
+        Invoke-ControlId 'color-picker-confirm'
+        if((Find-StaticControl Button 'widget-background').Current.Name -notmatch '#414855'){throw 'Widget color'}
+        Save-Window "widgets-$theme"
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'widget_styles'){throw 'Preview wrote widget styles before save'}
+        Write-Output "PASS $theme move, reorder and style clock"
         Press-Button '启动器'
         $sample=Find-StaticControl Button 'sample-calculator'
         $sample.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -118,6 +145,7 @@ try{
         Press-Button '保存'
         $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
         if($shell -notmatch 'active_border = "#A78BFA"' -or $shell -match '#FB7185'){throw 'saved colors'}
+        if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#414855"'){throw 'Widget edits missing'}
         if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
 

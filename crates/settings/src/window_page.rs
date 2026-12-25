@@ -90,30 +90,7 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
     )
     .test_id("effects");
     let preview_border = signal(None);
-    let labels = ::ui::picker::ColorLabels {
-        channel: |key| {
-            use ::ui::picker::Label;
-            match key {
-                Label::Area => "饱和度与亮度",
-                Label::Lightness => "明度",
-                Label::Chroma => "彩度",
-                Label::Hue => "色相",
-            }
-            .into()
-        },
-        presets: &[
-            (0x76DACC, "水绿"),
-            (0x60A5FA, "天蓝"),
-            (0xA78BFA, "紫罗兰"),
-            (0xFB7185, "玫红"),
-            (0xFBBF24, "琥珀"),
-            (0xF8FAFC, "雪白"),
-            (0x94A3B8, "蓝灰"),
-            (0x414855, "深灰"),
-        ],
-        cancel: "取消",
-        confirm: "确定",
-    };
+    let labels = color_labels();
     let visuals = section("窗口效果")
         .hidden_when(move || {
             draft.with(|c| match index.get() {
