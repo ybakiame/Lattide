@@ -253,6 +253,9 @@ mod tests {
             });
             let config = Config::parse(lattide_config::DEFAULT).unwrap();
             for i in 0..100 {
+                // The fixture is its own UI thread. Service messages between
+                // cycles so the hung-window guard remains meaningful under load.
+                pump();
                 let name = if i % 2 == 0 {
                     "Notepad.exe"
                 } else {
