@@ -143,3 +143,186 @@ pub fn swatch(
         .hover(move |s| s.border_color(move || colors().border))
         .focus_visible(move |s| s.ring(px(2.0)).ring_color(focus()))
 }
+
+/// Localized labels and named RGB presets for the compact editor.
+#[derive(Clone, Copy)]
+pub struct ColorLabels {
+    pub channel: fn(Label) -> SharedString,
+    pub presets: &'static [(u32, &'static str)],
+    pub cancel: &'static str,
+    pub confirm: &'static str,
+}
+
+fn rgb_value(color: Hsla) -> u32 {
+    nsh_core::Color::from(color).0 >> 8
+}
+
+/// Edit an opaque RGB value. Preview is cleared on every dismissal. Only
+/// confirmation calls the host's change handler, with a #RRGGBB string.
+pub fn color_button(
+    palette: impl crate::Palette,
+    id: &'static str,
+    title: &'static str,
+    labels: ColorLabels,
+    value: impl Fn() -> String + Copy + 'static,
+    preview: impl Fn(Option<u32>) + Copy + 'static,
+    change: impl Fn(String) + 'static,
+) -> impl IntoElement {
+    use crate::button::{ButtonVariant, button};
+    use nsh_base::{ColorPickerEvent, PopoverEvent};
+    let open = signal(false);
+    let current = move || nsh_ui_color::parse_hex(&value()).unwrap_or_default();
+    let draft = signal(Hsla::from(rgb(0)));
+    let chosen = move || rgb_value(draft.get());
+    let close = move || {
+        open.set(false);
+        preview(None);
+    };
+    let colors = move || {
+        let p = palette();
+        Colors {
+            muted: p.muted,
+            raised: p.raised,
+            border: p.border,
+        }
+    };
+    let sample = move |editing: bool| {
+        view()
+            .size(px(22.))
+            .rounded_full()
+            .border_1()
+            .border_color(move || palette().border)
+            .bg(move || {
+                let c = if editing { chosen() } else { current() };
+                AdaptiveColor::rgb(c, c)
+            })
+    };
+    let trigger = nsh_base::button()
+        .test_id(id)
+        .accessibility_label(move || Some(format!("{title} {}", value()).into()))
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .h(px(36.))
+        .rounded(px(8.))
+        .bg(move || palette().inset)
+        .border_1()
+        .border_color(move || palette().border)
+        .hover(move |s| s.bg(move || palette().hover(palette().inset)))
+        .focus_visible(move |s| s.ring(px(2.)).ring_color(palette().primary))
+        .child(sample(false))
+        .child(
+            text(value)
+                .text_size(crate::scaled_text(14.))
+                .text_color(move || palette().text),
+        );
+
+    nsh_base::popover()
+        .open(move || Some(open.get()))
+        .placement(Placement::Bottom)
+        .align(Align::End)
+        .offset(px(4.))
+        .margin(px(8.))
+        .on_open_change(move |e: &PopoverEvent| {
+            if let PopoverEvent::OpenChange(next, _) = e {
+                if *next {
+                    draft.set(rgb(current()).into());
+                    open.set(true);
+                } else {
+                    close();
+                }
+            }
+        })
+        .popup_style(move |s| crate::chrome::popup_surface(s, palette, || px(12.).into()).p_3())
+        .trigger(trigger)
+        .child(
+            picker()
+                .test_id("color-picker")
+                .w(px(284.))
+                .gap_2()
+                .value(move || Some(draft.get()))
+                .on_change(move |e: &ColorPickerEvent| {
+                    if let ColorPickerEvent::Change(color, _) = e
+                        && open.get_untracked()
+                    {
+                        draft.set(*color);
+                        preview(Some(rgb_value(*color)));
+                    }
+                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            text(title)
+                                .flex_1()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || palette().text),
+                        )
+                        .child(sample(true))
+                        .child(
+                            text(move || format!("#{:06X}", chosen()))
+                                .test_id("color-picker-value")
+                                .text_size(crate::scaled_text(14.))
+                                .text_color(move || palette().text),
+                        ),
+                )
+                .child(controls(
+                    labels.channel,
+                    colors,
+                    || px(8.).into(),
+                    crate::scaled_text(13.),
+                    (42., 24.),
+                ))
+                .child(
+                    view().flex_row().justify_between().children(
+                        labels
+                            .presets
+                            .iter()
+                            .enumerate()
+                            .map(move |(i, &(c, name))| {
+                                swatch(i, rgb(c).into(), name.into(), colors, move || {
+                                    palette().primary
+                                })
+                            }),
+                    ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .gap_2()
+                        .pt_1()
+                        .child(
+                            button(palette, labels.cancel)
+                                .test_id("color-picker-cancel")
+                                .on_press(close),
+                        )
+                        .child(
+                            button(palette, labels.confirm)
+                                .variant(ButtonVariant::Primary)
+                                .test_id("color-picker-confirm")
+                                .on_press(move || {
+                                    let next = chosen();
+                                    close();
+                                    if next != current() {
+                                        change(format!("#{next:06X}"));
+                                    }
+                                }),
+                        ),
+                ),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn picker_preserves_rgb_channels() {
+        for c in [0, 0xffffff, 0x76dacc, 0x414855, 0xfb7185, 0x123456] {
+            assert_eq!(rgb_value(rgb(c).into()), c);
+        }
+    }
+}
