@@ -267,9 +267,12 @@ pub fn numeric_row_named(
             thickness: 6.,
             duration: || motion::duration(motion::FAST_MS, reduce_motion()),
         },
-    )
-    .test_id(id);
+    );
+    // The native Adjustable node belongs to the thumb. Expose a named
+    // parent so automation can locate it without matching a translated label.
     let field = view()
+        .role(AccessibilityRole::Group)
+        .test_id(id)
         .flex_row()
         .items_center()
         .gap_3()
