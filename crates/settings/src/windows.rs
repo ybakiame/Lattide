@@ -1,6 +1,6 @@
 //! Search across Lattide workspaces on the current Windows desktop.
 use crate::ui::*;
-use ::ui::{motion, scaled_text};
+use ::ui::{button::surface_button, input::input as ui_input, scaled_text};
 use lattide_control::{Entry, layout, window_label};
 use nsh_core::prelude::*;
 use std::time::Duration;
@@ -143,19 +143,14 @@ fn window_list(
         list = list.child(when(
             move || hits.with(|v| index() < v.len()),
             move || {
-                nsh_base::button()
+                surface_button(palette)
                     .test_id(id)
-                    .accessibility_label(move || {
-                        Some(format!("{}，{}，{}", heading(), title(), details()).into())
-                    })
+                    .spoken(move || format!("{}，{}，{}", heading(), title(), details()).into())
                     .selected(cursor)
-                    .flex_row()
-                    .items_center()
-                    .gap_4()
-                    .h(px(46.))
-                    .px_4()
-                    .rounded_lg()
-                    .border_1()
+                    .height(46.)
+                    .padding(16., 0.)
+                    .gap(16.)
+                    .fill(fill)
                     .border_color(move || {
                         let p = palette();
                         if cursor() {
@@ -166,12 +161,6 @@ fn window_list(
                             p.hairline
                         }
                     })
-                    .bg(fill)
-                    .transition_colors()
-                    .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-                    .hover(move |s| s.bg(move || palette().hover(fill())))
-                    .active(move |s| s.bg(move || palette().press(fill())))
-                    .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
                     .child(
                         text(title)
                             .flex_1()
@@ -298,25 +287,16 @@ pub fn panel() -> impl IntoElement {
     on_key("up", move |_| step(-1));
     on_key("pagedown", move |_| step(ROWS.len() as isize));
     on_key("pageup", move |_| step(-(ROWS.len() as isize)));
-    let input = nsh_base::input()
+    let input = ui_input(palette, "查找窗口")
         .test_id("overview-query")
         .auto_focus(true)
-        .label(|| SharedString::from("查找窗口"))
         .placeholder("搜索窗口标题或工作区名称")
+        .large()
         .on_change(move |s: &str| {
             query.set(s.into());
             selected.set(0);
         })
-        .on_submit(move |_: &str| open(selected.get()))
-        .h(px(48.))
-        .px_4()
-        .rounded_xl()
-        .bg(move || palette().inset)
-        .border_1()
-        .border_color(move || palette().border)
-        .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
-        .text_color(move || palette().text)
-        .text_size(scaled_text(16.));
+        .on_submit(move |_: &str| open(selected.get()));
     let choose = move |ws| {
         filter.set(ws);
         selected.set(0);

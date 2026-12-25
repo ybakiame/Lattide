@@ -1,5 +1,5 @@
 use crate::ui::*;
-use ::ui::{icon, motion, nav::nav_group_header, scaled_text};
+use ::ui::{button::surface_button, icon, nav::nav_group_header, scaled_text};
 use lattide_config::{Config, Theme};
 use nsh_core::prelude::*;
 
@@ -90,20 +90,20 @@ fn theme_card(
     let selected = move || draft.with(|c| c.theme == theme);
     let colors = lattide_desktop_shell::bar_palette(theme);
     let swatch = |rgb| AdaptiveColor::rgb(rgb, rgb);
-    nsh_base::button()
+    surface_button(palette)
         .test_id(id)
-        .accessibility_label(move || Some(format!("{title}，{subtitle}").into()))
+        .spoken(move || format!("{title}，{subtitle}").into())
         .selected(selected)
         .flex_1()
-        .min_w_0()
-        .p_4()
-        .rounded_xl()
-        .border(move || px(if selected() { 2. } else { 1. }))
+        .column()
+        .padding(16., 16.)
+        .radius(12.)
+        .border_width(move || if selected() { 2. } else { 1. })
         .border_color(move || {
             let p = palette();
             if selected() { p.primary } else { p.hairline }
         })
-        .bg(move || {
+        .fill(move || {
             let p = palette();
             if selected() {
                 p.tinted(p.primary)
@@ -111,19 +111,6 @@ fn theme_card(
                 p.inset.opacity(0.65)
             }
         })
-        .transition_colors()
-        .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-        .hover(move |s| {
-            s.bg(move || {
-                let p = palette();
-                if selected() {
-                    p.tinted(p.primary)
-                } else {
-                    p.hover(p.inset)
-                }
-            })
-        })
-        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
         .child(
             view()
                 .w_full()

@@ -1,5 +1,5 @@
 use crate::ui::*;
-use ::ui::{icon, motion, scaled_text};
+use ::ui::{button::surface_button, icon, input::input as ui_input, scaled_text};
 use lattide_control::{Command, send, snapshot};
 use lattide_desktop_shell::{focus_label, programs, search};
 use nsh_core::element::ImageSrc;
@@ -81,25 +81,13 @@ pub fn center() -> impl IntoElement {
     let paused = move || state.with(|s| s.as_ref().is_some_and(|s| s.paused));
     let action = move |label, cmd| button(label, || false, move || run(cmd));
     let quick_tile = move |label: &'static str, glyph: &'static str, cmd| {
-        nsh_base::button()
+        surface_button(palette)
             .test_id(label)
-            .accessibility_label(move || Some(label.into()))
+            .spoken(move || label.into())
             .flex_1()
-            .min_w_0()
-            .h(px(48.))
-            .px_4()
-            .rounded_xl()
-            .border_1()
-            .border_color(move || palette().hairline)
-            .bg(move || palette().panel)
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .transition_colors()
-            .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-            .hover(move |s| s.bg(move || palette().hover(palette().panel)))
-            .active(move |s| s.bg(move || palette().press(palette().panel)))
-            .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+            .height(48.)
+            .radius(12.)
+            .padding(16., 0.)
             .child(
                 view()
                     .text_color(move || palette().primary)
@@ -280,25 +268,16 @@ pub fn launcher() -> impl IntoElement {
     };
     on_key("down", move |_| step(1));
     on_key("up", move |_| step(-1));
-    let input = nsh_base::input()
+    let input = ui_input(palette, "搜索应用")
         .auto_focus(true)
-        .label(|| SharedString::from("搜索应用"))
         .placeholder("搜索开始菜单")
+        .large()
         .on_change(move |s: &str| {
             selected.set(0);
             hits.set(entries.with(|v| search(v, s)));
             error.set(String::new())
         })
-        .on_submit(move |_: &str| open(selected.get()))
-        .h(px(48.))
-        .px_4()
-        .rounded_xl()
-        .bg(move || palette().inset)
-        .border_1()
-        .border_color(move || palette().border)
-        .focus(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
-        .text_color(move || palette().text)
-        .text_size(scaled_text(16.));
+        .on_submit(move |_: &str| open(selected.get()));
     let mut rows = view().gap_2();
     for n in 0..PAGE {
         let index = move || selected.get() / PAGE * PAGE + n;
@@ -310,33 +289,22 @@ pub fn launcher() -> impl IntoElement {
             })
         };
         let active = move || selected.get() == index();
-        let fill = move || {
-            let p = palette();
-            if active() { p.primary } else { p.panel }
-        };
         rows = rows.child(when(
             move || index() < count(),
             move || {
-                nsh_base::button()
-                    .accessibility_label(move || Some(name().into()))
+                surface_button(palette)
+                    .spoken(move || name().into())
                     .selected(active)
-                    .rounded_lg()
-                    .border_1()
+                    .height(46.)
+                    .padding(16., 0.)
+                    .fill(move || {
+                        let p = palette();
+                        if active() { p.primary } else { p.panel }
+                    })
                     .border_color(move || {
                         let p = palette();
                         if active() { p.primary } else { p.hairline }
                     })
-                    .px_4()
-                    .h(px(46.))
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .bg(fill)
-                    .transition_colors()
-                    .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-                    .active(move |s| s.bg(move || palette().press(fill())))
-                    .hover(move |s| s.bg(move || palette().hover(fill())))
-                    .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
                     .child(when(
                         move || show_icons,
                         move || {
