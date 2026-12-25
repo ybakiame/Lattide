@@ -1,8 +1,15 @@
 //! Desktop shell. Only start-menu entries discovered on disk can be launched.
 #[cfg(windows)]
 pub mod bar;
+#[cfg(all(test, not(windows)))]
+#[path = "bar/slots.rs"]
+mod bar_slots;
 #[cfg(windows)]
 mod icon;
+#[cfg(windows)]
+pub mod layered;
+#[cfg(windows)]
+mod media;
 use nhwm_config::Config;
 use nhwm_control::Snapshot;
 use std::path::{Path, PathBuf};
@@ -10,6 +17,7 @@ use std::path::{Path, PathBuf};
 /// RGB colours shared by the native status bar and its settings preview.
 pub mod bar_palette {
     pub const BASE: u32 = 0x161b22;
+    pub const TAB_ACTIVE: u32 = 0x24353c;
     pub const ACCENT: u32 = 0x76dacc;
     pub const TEXT: u32 = 0xeaf1f5;
     pub const MUTED: u32 = 0x88919c;
@@ -20,7 +28,9 @@ pub fn focus_label(s: &Snapshot, config: Option<&Config>) -> String {
     };
     let Some(c) = config else { return exe.clone() };
     let group = c.group(exe).map_or("未分组", |g| &g.name);
-    let (_, e) = c.resolve(exe);
+    let Some(e) = &s.effects else {
+        return exe.clone();
+    };
     let state = if s.paused {
         "已暂停".into()
     } else if e.enabled {

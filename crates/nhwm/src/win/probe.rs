@@ -186,6 +186,9 @@ fn border(c: &layers::Client, p: Plan) -> bool {
 }
 pub fn verify() -> Result<(), String> {
     let fixture = Fixture::new()?;
+    if std::env::args().nth(2).as_deref() == Some("--layout") {
+        return verify_layout(&fixture);
+    }
     let h = fixture.h;
     let id = h as usize;
     let mut guard = guard::Guard::start()?;
@@ -385,6 +388,11 @@ pub fn verify() -> Result<(), String> {
         return Err("clear fixture alpha".into());
     }
     println!("PASS pre-layered alpha, minimized restore bounds");
+    verify_layout(&fixture)
+}
+
+fn verify_layout(fixture: &Fixture) -> Result<(), String> {
+    let id = fixture.h as usize;
     let another = Fixture::new()?;
     let third = Fixture::new()?;
     let ids = [id, another.h as usize, third.h as usize];

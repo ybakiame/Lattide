@@ -1,6 +1,13 @@
+mod media_widget;
+mod slots;
+mod usage;
+use crate::media::Track;
+use media_widget::MediaSlot;
 use nhwm_config::Config;
 use nhwm_control::Command;
+use slots::{Layout, Part, Slot, Widget};
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -18,6 +25,12 @@ const CLASS: *const u16 = w!("NHWM.Bar");
 #[derive(Default, PartialEq)]
 struct Model {
     title: String,
+    echo: Option<String>,
+    track: Option<Track>,
+    slots: Vec<Slot>,
+    workspace_names: [String; 9],
+    cpu: String,
+    memory: String,
     clock: String,
     counts: [usize; 9],
     current: usize,
@@ -25,6 +38,24 @@ struct Model {
     width: i32,
     warning: bool,
     radius: i32,
+}
+impl Model {
+    fn click(&self, x: i32) {
+        let Some(&slot) = self.slots.iter().find(|slot| slot.contains(x)) else {
+            return;
+        };
+        match slot.part {
+            Part::Launcher => CLICK.set(Some(Command::Launcher)),
+            Part::Workspace(index, _) => CLICK.set(Some(Command::Workspace(index as u8))),
+            Part::Right(Widget::Center | Widget::Clock) => CLICK.set(Some(Command::Center)),
+            Part::Right(Widget::Media) => {
+                if let Some(track) = &self.track {
+                    MediaSlot::new(slot, self.height).click(track, x, self.height);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 thread_local! {
     static MODEL:RefCell<Model>=RefCell::default();
@@ -46,17 +77,23 @@ pub fn margin(c: &Config) -> i32 {
 pub fn reserved(c: &Config) -> i32 {
     height() + margin(c)
 }
-pub struct Bar(HWND, bool);
+pub struct Bar {
+    hwnd: HWND,
+    floating: bool,
+    echo: Option<(Instant, String)>,
+    meter: usage::Meter,
+}
 impl Drop for Bar {
     fn drop(&mut self) {
         unsafe {
-            DestroyWindow(self.0);
+            DestroyWindow(self.hwnd);
+            media_widget::stop();
         }
     }
 }
 impl Bar {
     pub fn floating(&self) -> bool {
-        self.1
+        self.floating
     }
     pub fn new(floating: bool) -> Result<Self, String> {
         unsafe {
@@ -86,11 +123,19 @@ impl Bar {
             if h.is_null() {
                 return Err(std::io::Error::last_os_error().to_string());
             }
-            Ok(Self(h, floating))
+            Ok(Self {
+                hwnd: h,
+                floating,
+                echo: None,
+                meter: Default::default(),
+            })
         }
     }
+    pub fn notify(&mut self, message: String) {
+        self.echo = Some((Instant::now() + Duration::from_millis(1450), message));
+    }
     pub fn update(
-        &self,
+        &mut self,
         area: [i32; 4],
         config: &Config,
         current: usize,
@@ -107,7 +152,41 @@ impl Bar {
             windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
         }
         let clock = format!("{:02}:{:02}", t.wHour, t.wMinute);
+        if !config.key_echo
+            || self
+                .echo
+                .as_ref()
+                .is_some_and(|(until, _)| Instant::now() >= *until)
+        {
+            self.echo = None;
+        }
+        let mut widgets: Vec<_> = config
+            .widgets
+            .iter()
+            .filter_map(|name| Widget::parse(name))
+            .collect();
+        let track = media_widget::snapshot(config.bar_media && widgets.contains(&Widget::Media));
+        if track.is_none() {
+            widgets.retain(|w| *w != Widget::Media);
+        }
+        if warning && !widgets.contains(&Widget::Center) {
+            widgets.push(Widget::Center);
+        }
+        let (cpu, memory) = self.meter.read(&widgets);
+        let slots = Layout {
+            width,
+            height,
+            names: &config.workspace_names[..config.workspace_count(current, &counts)],
+            widgets: &widgets,
+        }
+        .slots();
         let m = Model {
+            slots,
+            workspace_names: config.workspace_names.clone(),
+            cpu,
+            memory,
+            track,
+            echo: self.echo.as_ref().map(|(_, text)| text.clone()),
             title,
             clock,
             current,
@@ -115,7 +194,7 @@ impl Bar {
             width,
             height,
             warning,
-            radius: if self.1 {
+            radius: if self.floating {
                 (i32::from(config.bar_radius) * height + 18) / 36
             } else {
                 0
@@ -124,17 +203,21 @@ impl Bar {
         unsafe {
             let mut r = RECT::default();
             let changed = MODEL.with_borrow(|old| *old != m);
-            let moved = GetWindowRect(self.0, &mut r) == 0
+            let moved = GetWindowRect(self.hwnd, &mut r) == 0
                 || [r.left, r.top, r.right - r.left, r.bottom - r.top] != [x, y, width, height];
             if !changed && !moved {
                 return;
             }
-            if self.1 && !paint_floating(self.0, &m, x, y) {
+            if self.floating
+                && !crate::layered::paint(self.hwnd, [x, y, width, height], m.radius, 255, |dc| {
+                    paint(dc, &m)
+                })
+            {
                 return;
             }
             if moved {
                 SetWindowPos(
-                    self.0,
+                    self.hwnd,
                     HWND_TOP,
                     x,
                     y,
@@ -146,85 +229,12 @@ impl Bar {
             MODEL.with_borrow_mut(|old| {
                 if *old != m {
                     *old = m;
-                    if !self.1 {
-                        InvalidateRect(self.0, null(), 0);
+                    if !self.floating {
+                        InvalidateRect(self.hwnd, null(), 0);
                     }
                 }
             });
         }
-    }
-}
-// Draw the same content into a premultiplied DIB. A window region would
-// turn the outside curve into a staircase, especially at low display scale.
-fn paint_floating(hwnd: HWND, m: &Model, x: i32, y: i32) -> bool {
-    let (w, h) = (m.width, m.height);
-    unsafe {
-        let dc = CreateCompatibleDC(null_mut());
-        if dc.is_null() {
-            return false;
-        }
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as _,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = null_mut();
-        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if bitmap.is_null() {
-            DeleteDC(dc);
-            return false;
-        }
-        let old = SelectObject(dc, bitmap);
-        paint(dc, m);
-        GdiFlush();
-        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), w as usize * h as usize);
-        let radius = m.radius.min(w / 2).min(h / 2);
-        for (row, line) in pixels.chunks_exact_mut(w as usize).enumerate() {
-            let dy = radius - (row as i32).min(h - 1 - row as i32);
-            for px in line.iter_mut() {
-                *px |= 0xff000000;
-            }
-            if dy <= 0 {
-                continue;
-            }
-            for col in 0..radius {
-                let d = ((radius - col) as f32 - 0.5).hypot(dy as f32 - 0.5);
-                let alpha = ((radius as f32 + 0.5 - d).clamp(0., 1.) * 255.).round() as u32;
-                for i in [col, w - 1 - col] {
-                    let v = &mut line[i as usize];
-                    let channel = |shift: u32| (((*v >> shift) & 255) * alpha + 127) / 255;
-                    *v = alpha << 24 | channel(16) << 16 | channel(8) << 8 | channel(0);
-                }
-            }
-        }
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as _,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as _,
-        };
-        let ok = UpdateLayeredWindow(
-            hwnd,
-            null_mut(),
-            &POINT { x, y },
-            &SIZE { cx: w, cy: h },
-            dc,
-            &POINT::default(),
-            0,
-            &blend,
-            ULW_ALPHA,
-        ) != 0;
-        SelectObject(dc, old);
-        DeleteObject(bitmap);
-        DeleteDC(dc);
-        ok
     }
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -244,16 +254,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_LBUTTONUP => {
             let x = (lp & 65535) as i32;
-            MODEL.with_borrow(|m| {
-                let n = x / m.height.max(1);
-                if (2..11).contains(&n) {
-                    CLICK.set(Some(Command::Workspace(n as u8 - 2)))
-                } else if n < 2 {
-                    CLICK.set(Some(Command::Launcher))
-                } else if x >= m.width - 5 * m.height {
-                    CLICK.set(Some(Command::Center))
-                }
-            });
+            MODEL.with_borrow(|m| m.click(x));
             0
         }
         WM_RBUTTONUP => {
@@ -317,42 +318,80 @@ fn paint(dc: HDC, m: &Model) {
             },
             BASE,
         );
-        label("NH", 0, h * 2, ACCENT);
-        for (i, n) in m.counts.iter().enumerate() {
-            let l = (i as i32 + 2) * h;
-            let selected = m.current == i;
-            if selected {
-                fill(
-                    RECT {
-                        left: l + 2,
-                        right: l + h - 2,
-                        top: 4,
-                        bottom: h - 4,
-                    },
-                    ACCENT,
-                );
+        let muted = crate::bar_palette::MUTED.swap_bytes() >> 8;
+        for &slot in &m.slots {
+            let Slot {
+                left: l,
+                right: r,
+                part,
+            } = slot;
+            match part {
+                Part::Launcher => label("NH", l, r, ACCENT),
+                Part::Workspace(index, named) => {
+                    let selected = m.current == index;
+                    if selected {
+                        fill(
+                            RECT {
+                                left: l + 2,
+                                right: r - 2,
+                                top: 4,
+                                bottom: h - 4,
+                            },
+                            ACCENT,
+                        );
+                    }
+                    let name = if named {
+                        m.workspace_names[index].clone()
+                    } else {
+                        (index + 1).to_string()
+                    };
+                    label(
+                        &name,
+                        l + 2,
+                        r - 2,
+                        if selected {
+                            BASE
+                        } else if m.counts[index] > 0 {
+                            TEXT
+                        } else {
+                            muted
+                        },
+                    );
+                }
+                Part::Title => {
+                    if let Some(echo) = &m.echo {
+                        let mid = (l + r) / 2;
+                        let radius = (r - l).min((echo.chars().count() as i32 + 6) * h / 3) / 2;
+                        fill(
+                            RECT {
+                                left: mid - radius,
+                                right: mid + radius,
+                                top: h / 8,
+                                bottom: h - h / 8,
+                            },
+                            ACCENT,
+                        );
+                        label(echo, mid - radius, mid + radius, BASE);
+                    } else {
+                        label(&m.title, l, r, TEXT);
+                    }
+                }
+                Part::Right(Widget::Center) => label(
+                    if m.warning { "! TOML" } else { "控制中心" },
+                    l,
+                    r,
+                    if m.warning { 0x799bff } else { ACCENT },
+                ),
+                Part::Right(Widget::Clock) => label(&m.clock, l, r, TEXT),
+                Part::Right(Widget::Cpu) => label(&m.cpu, l, r, TEXT),
+                Part::Right(Widget::Memory) => label(&m.memory, l, r, TEXT),
+                Part::Right(Widget::Media) => {
+                    if let Some(track) = &m.track {
+                        MediaSlot::new(slot, h).draw(track, dc, h, label);
+                    }
+                }
             }
-            label(
-                &(i + 1).to_string(),
-                l,
-                l + h,
-                if selected {
-                    BASE
-                } else if *n > 0 {
-                    TEXT
-                } else {
-                    crate::bar_palette::MUTED.swap_bytes() >> 8
-                },
-            );
         }
-        label(&m.title, 11 * h, m.width - 5 * h, TEXT);
-        label(
-            if m.warning { "! TOML" } else { "控制中心" },
-            m.width - 5 * h,
-            m.width - 2 * h,
-            if m.warning { 0x799bff } else { ACCENT },
-        );
-        label(&m.clock, m.width - 2 * h, m.width, TEXT);
         SelectObject(dc, old);
         DeleteObject(font);
     }
@@ -360,7 +399,7 @@ fn paint(dc: HDC, m: &Model) {
 impl Bar {
     pub fn probe_click(&self) {
         unsafe {
-            SendMessageW(self.0, WM_LBUTTONUP, 0, (height() * 2 + 4) as _);
+            SendMessageW(self.hwnd, WM_LBUTTONUP, 0, (height() * 2 + 4) as _);
         }
     }
 }

@@ -239,6 +239,20 @@ impl Layers {
             self.shade.as_ref().map(|s| s.0),
         )
     }
+    pub(super) fn header_material(
+        &mut self,
+        hwnd: HWND,
+        backdrop: Backdrop,
+        area: Rect,
+        radius: i32,
+    ) -> bool {
+        self.radius = radius;
+        if !self.material(hwnd, backdrop, area) {
+            self.glass.clear();
+            return false;
+        }
+        true
+    }
     fn material(&mut self, h: HWND, b: Backdrop, r: Rect) -> bool {
         if self.material_kind != b {
             self.glass.clear();
@@ -592,6 +606,29 @@ impl Client {
     }
 }
 impl Client {
+    pub fn transition_ms(&self, next: Frame, c: &Config, fallback: u16) -> u16 {
+        if self.animation.target == next {
+            // A zero focus duration must not finish an in-flight scroll on the next frame.
+            return fallback.max(1);
+        }
+        let rect = next.rect;
+        let old = self.animation.target.rect;
+        let duration = if rect[2..] != old[2..] {
+            c.resize_ms
+        } else if rect[..2] != old[..2] {
+            c.scroll_ms
+        } else {
+            c.focus_ms
+        };
+        duration.unwrap_or(fallback)
+    }
+    // Keep column controls behind the entire client stack, including its glass.
+    pub fn stack_bottom(&self) -> HWND {
+        self.layers
+            .glass
+            .last()
+            .map_or(self.original.id as HWND, |s| s.0)
+    }
     pub fn bounds(&self) -> Rect {
         self.last.rect
     }

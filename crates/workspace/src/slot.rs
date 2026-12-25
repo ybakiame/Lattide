@@ -13,6 +13,7 @@ pub struct Slot {
     height: Option<i32>,
     order: Arc<Order>,
     focused: bool,
+    tabbed: bool,
 }
 
 impl Desktop {
@@ -48,8 +49,10 @@ impl Desktop {
                 height: s.heights.get(&id).copied(),
                 order,
                 focused: s.focus == Some(id),
+                tabbed: s.cols[i].tabbed,
             };
             s.remove(id);
+            self.forget_focus(id);
             return Some(slot);
         }
         None
@@ -64,12 +67,32 @@ impl Desktop {
         };
         // Other absent windows must be able to use a rebuilt HWND as an anchor.
         let mut order = slot.order.lock().unwrap_or_else(|e| e.into_inner());
-        order[slot.column].rows[slot.row] = id;
+        let original = &mut order[slot.column];
+        if original.selected == original.rows[slot.row] {
+            original.selected = id;
+        }
+        original.rows[slot.row] = id;
         let peers = &order[slot.column].rows;
         let locate = |other: &Id| s.find(*other);
-        let below = peers[slot.row + 1..].iter().find_map(locate);
-        let above = peers[..slot.row].iter().rev().find_map(locate);
-        if let Some((i, j)) = below.or_else(|| above.map(|(i, j)| (i, j + 1))) {
+        // A neighbour may have been detached while this tab was minimized.
+        // Prefer siblings still in the tab group before falling back to an
+        // ordinary stack if the user switched the entire column's mode.
+        let nearest = |tabs_only: bool| {
+            let peer = |other: &Id| locate(other).filter(|&(i, _)| !tabs_only || s.cols[i].tabbed);
+            peers[slot.row + 1..].iter().find_map(peer).or_else(|| {
+                peers[..slot.row]
+                    .iter()
+                    .rev()
+                    .find_map(peer)
+                    .map(|(i, j)| (i, j + 1))
+            })
+        };
+        let sibling = slot
+            .tabbed
+            .then(|| nearest(true))
+            .flatten()
+            .or_else(|| nearest(false));
+        if let Some((i, j)) = sibling {
             s.cols[i].rows.insert(j, id);
         } else {
             let anchor = |c: &Column| c.rows.iter().find_map(locate).map(|(i, _)| i);
@@ -81,18 +104,25 @@ impl Desktop {
             s.cols.insert(
                 i,
                 Column {
-                    rows: vec![id],
-                    width: slot.width,
                     pixels: slot.pixels,
+                    ..Column::new(id, slot.width, slot.tabbed)
                 },
             );
         }
         if let Some(h) = slot.height {
             s.heights.insert(id, h);
         }
+        let (column, row) = s.find(id).unwrap();
         if s.focus.is_none() || (slot.focused && self.current != slot.workspace) {
-            s.focus = Some(id)
+            s.select(column, row);
+        } else if order[slot.column].selected == id
+            && !s
+                .focus
+                .is_some_and(|focused| s.cols[column].rows.contains(&focused))
+        {
+            s.cols[column].selected = id;
         }
+        self.record_focus();
     }
 }
 

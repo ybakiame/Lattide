@@ -3,7 +3,7 @@ fn main() -> std::process::ExitCode {
     #[cfg(windows)]
     if matches!(
         std::env::args().nth(1).as_deref(),
-        Some("defaults" | "verify" | "check" | "recover" | "status")
+        Some("defaults" | "verify" | "check" | "recover" | "status" | "watch")
     ) {
         use windows_sys::Win32::System::Console::*;
         unsafe {

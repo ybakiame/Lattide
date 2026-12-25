@@ -1,14 +1,21 @@
 #![forbid(unsafe_code)]
+mod layout;
+pub use layout::{Center, Placement, ResolvedWindow, WIDGETS, WorkspaceLayout};
 pub mod shortcuts;
+mod tabs;
 use serde::Deserialize;
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
 };
+pub use tabs::{TabMode, TabSettings};
 pub use visual_effects::{Backdrop, Effects};
 pub const DEFAULT: &str = include_str!("../../../nhwm.toml");
 
+fn enabled() -> bool {
+    true
+}
 fn bar_margin() -> u8 {
     8
 }
@@ -20,7 +27,30 @@ fn bar_radius() -> u8 {
 pub struct Config {
     pub gap: i32,
     pub column_width: u8,
+    #[serde(default)]
+    pub center: Center,
+    #[serde(default)]
+    pub center_single: bool,
+    #[serde(default = "layout::default_widths")]
+    pub width_presets: Vec<u8>,
+    #[serde(default)]
+    pub dynamic_workspaces: bool,
+    #[serde(default, deserialize_with = "layout::names")]
+    pub workspace_names: [String; 9],
+    #[serde(default, deserialize_with = "layout::workspace_layouts")]
+    pub workspace_layouts: Vec<Option<WorkspaceLayout>>,
+    pub scroll_ms: Option<u16>,
+    pub focus_ms: Option<u16>,
+    pub resize_ms: Option<u16>,
+    #[serde(default = "layout::default_widgets")]
+    pub widgets: Vec<String>,
     pub bar: bool,
+    #[serde(default)]
+    pub page_columns: bool,
+    #[serde(default = "enabled")]
+    pub key_echo: bool,
+    #[serde(default = "enabled")]
+    pub bar_media: bool,
     #[serde(default)]
     pub bar_floating: bool,
     #[serde(default = "bar_margin")]
@@ -32,6 +62,8 @@ pub struct Config {
     #[serde(default)]
     pub effects: Effects,
     #[serde(default)]
+    pub tabs: TabSettings,
+    #[serde(default)]
     pub groups: Vec<Group>,
     #[serde(default)]
     pub rules: Vec<Rule>,
@@ -42,6 +74,8 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     pub exe: String,
+    pub title: Option<String>,
+    pub class: Option<String>,
     #[serde(flatten)]
     pub style: Style,
 }
@@ -61,6 +95,10 @@ impl Group {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
+    pub workspace: Option<u8>,
+    pub column_width: Option<u8>,
+    pub placement: Option<Placement>,
+    pub focus_on_open: Option<bool>,
     pub enabled: Option<bool>,
     pub active_backdrop: Option<Backdrop>,
     pub inactive_backdrop: Option<Backdrop>,
@@ -121,32 +159,21 @@ impl Config {
         (false, e)
     }
     pub fn resolve(&self, exe: &str) -> (bool, Effects) {
-        self.resolve_rules(exe, &self.rules)
-    }
-    fn resolve_rules(&self, exe: &str, rules: &[Rule]) -> (bool, Effects) {
-        let mut effects = self.effects.clone();
-        // Built-in compatibility defaults still yield to group and app rules.
-        effects.caption_compat |= ["explorer.exe", "notepad.exe"]
-            .iter()
-            .any(|name| exe.eq_ignore_ascii_case(name));
-        let mut floating = false;
-        for rule in self.group(exe).map(|g| &g.style).into_iter().chain(
-            rules
-                .iter()
-                .filter(|r| r.exe.eq_ignore_ascii_case(exe))
-                .map(|r| &r.style),
-        ) {
-            floating = rule.floating.unwrap_or(floating);
-            rule.apply(&mut effects);
-        }
-        (floating, effects)
+        let r = self.resolve_window(exe, "", "");
+        (r.floating, r.effects)
     }
     /// Values visible when editing one rule, before any subsequent overrides.
     pub fn scope(&self, index: Option<usize>) -> (bool, Effects) {
         if let Some(i) = index
             && let Some(rule) = self.rules.get(i)
         {
-            self.resolve_rules(&rule.exe, &self.rules[..=i])
+            let r = self.resolve_rules(
+                &rule.exe,
+                rule.title.as_deref().unwrap_or_default(),
+                rule.class.as_deref().unwrap_or_default(),
+                &self.rules[..=i],
+            );
+            (r.floating, r.effects)
         } else {
             (false, self.effects.clone())
         }
@@ -159,7 +186,9 @@ impl Config {
         if !(2..=32).contains(&c.bar_margin) || !(2..=18).contains(&c.bar_radius) {
             return Err("状态栏外边距需为 2–32，圆角需为 2–18".into());
         }
+        c.validate_layout()?;
         c.effects.validate()?;
+        c.tabs.validate()?;
         shortcuts::resolve(&c.shortcuts)?;
         let mut names = std::collections::HashSet::new();
         let mut apps = std::collections::HashSet::new();
@@ -176,12 +205,21 @@ impl Config {
                     return Err(format!("无效或重复的分组成员 {a}"));
                 }
             }
+            g.style.validate_layout()?;
             c.group_scope(i).1.validate()?;
         }
         for r in &c.rules {
             if r.exe.trim().is_empty() {
                 return Err("exe 不能为空".into());
             }
+            if [r.class.as_deref(), r.title.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|s| s.trim().is_empty())
+            {
+                return Err("标题和窗口类匹配条件不能为空白".into());
+            }
+            r.style.validate_layout()?;
             let mut e = c.effects.clone();
             r.style.apply(&mut e);
             e.validate()?;
@@ -192,6 +230,22 @@ impl Config {
         use toml_edit::{DocumentMut, value};
         let mut d = src.parse::<DocumentMut>().map_err(|e| e.to_string())?;
         let old = Self::parse(src)?;
+        self.edit_layout(&old, &mut d)?;
+        for (name, new, prior) in [
+            ("center_single", self.center_single, old.center_single),
+            (
+                "dynamic_workspaces",
+                self.dynamic_workspaces,
+                old.dynamic_workspaces,
+            ),
+            ("page_columns", self.page_columns, old.page_columns),
+            ("key_echo", self.key_echo, old.key_echo),
+            ("bar_media", self.bar_media, old.bar_media),
+        ] {
+            if new != prior {
+                d[name] = value(new);
+            }
+        }
         if self.bar != old.bar {
             d["bar"] = value(self.bar);
         }
@@ -213,31 +267,8 @@ impl Config {
         if self.column_width != old.column_width {
             d["column_width"] = value(i64::from(self.column_width));
         }
-        if self.effects != old.effects {
-            if !d.contains_key("effects") {
-                d["effects"] = toml_edit::Item::Table(Default::default());
-            }
-            let before = toml::Table::try_from(&old.effects).map_err(|e| e.to_string())?;
-            let after = toml::Table::try_from(&self.effects).map_err(|e| e.to_string())?;
-            for name in before.keys().filter(|k| !after.contains_key(*k)) {
-                d["effects"]
-                    .as_table_like_mut()
-                    .ok_or("效果表格式错误")?
-                    .remove(name);
-            }
-            for (name, field) in after {
-                if before.get(&name) == Some(&field) {
-                    continue;
-                }
-                let next = match field {
-                    toml::Value::Boolean(v) => value(v),
-                    toml::Value::String(v) => value(v),
-                    toml::Value::Integer(v) => value(v),
-                    _ => return Err(format!("不支持的效果字段 {name}")),
-                };
-                d["effects"][&name] = next;
-            }
-        }
+        edit_section(&mut d, "effects", &old.effects, &self.effects)?;
+        edit_section(&mut d, "tabs", &old.tabs, &self.tabs)?;
         if self.shortcuts != old.shortcuts {
             if !d.contains_key("shortcuts") {
                 d["shortcuts"] = toml_edit::Item::Table(Default::default());
@@ -295,6 +326,43 @@ impl Config {
         Ok(result)
     }
 }
+/// Update changed fields without materializing omitted defaults.
+fn edit_section<T: serde::Serialize + PartialEq>(
+    d: &mut toml_edit::DocumentMut,
+    key: &str,
+    old: &T,
+    new: &T,
+) -> Result<(), String> {
+    use toml_edit::value;
+    if old == new {
+        return Ok(());
+    }
+    if !d.contains_key(key) {
+        d[key] = toml_edit::Item::Table(Default::default());
+    }
+    let before = toml::Table::try_from(old).map_err(|e| e.to_string())?;
+    let after = toml::Table::try_from(new).map_err(|e| e.to_string())?;
+    let section = d[key]
+        .as_table_like_mut()
+        .ok_or_else(|| format!("{key} 表格式错误"))?;
+    for name in before.keys().filter(|k| !after.contains_key(*k)) {
+        section.remove(name);
+    }
+    for (name, field) in after {
+        if before.get(&name) == Some(&field) {
+            continue;
+        }
+        let next = match field {
+            toml::Value::Boolean(v) => value(v),
+            toml::Value::String(v) => value(v),
+            toml::Value::Integer(v) => value(v),
+            _ => return Err(format!("不支持的字段 {key}.{name}")),
+        };
+        section.insert(&name, next);
+    }
+    Ok(())
+}
+
 pub fn path() -> PathBuf {
     std::env::var_os("NHWM_CONFIG")
         .map(PathBuf::from)

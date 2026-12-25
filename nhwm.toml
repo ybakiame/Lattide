@@ -1,11 +1,34 @@
 # NHWM · 原生窗口管理
 gap = 10
 column_width = 50
+width_presets = [33, 50, 67, 100]
+center = "never" # never / on-overflow / always
+center_single = false
+dynamic_workspaces = false
+workspace_layouts = [] # 按编号选择 inherit / scroll / paged / adaptive
+workspace_names = [] # 按编号排列，空字符串保留数字，例如 ["开发", "", "聊天"]
+# scroll_ms = 175
+# resize_ms = 175
+# focus_ms = 175
+page_columns = false
 bar = true
+key_echo = true
+bar_media = true
+widgets = ["media", "center", "clock"] # 也可添加 cpu、memory
 bar_floating = false
 bar_margin = 8
 bar_radius = 16
 launcher_icons = false
+
+# Ctrl+Alt+T 默认切换列标签和普通堆叠。以下样式仅影响标签列。
+[tabs]
+mode = "tabbed" # tabbed / stacked / indicator / hidden
+hide_single = true
+icons = true
+height = 30
+gap = 4
+radius = 8
+backdrop = "off" # off / mica / acrylic
 
 [effects]
 active = 96
@@ -42,6 +65,9 @@ name = "视频播放器"
 apps = ["vlc.exe", "mpv.exe", "PotPlayerMini64.exe"]
 enabled = false
 
+# 应用分组和规则可设 workspace (1–9)、column_width (20–100)、focus_on_open。
+# placement 可用 right、left、first、last、stack 或 tab。
+# 规则中可用 title 匹配标题片段、class 精确匹配窗口类名。
 # 同一程序的规则按顺序叠加，使用可执行文件名。
 [[rules]]
 exe = "Taskmgr.exe"

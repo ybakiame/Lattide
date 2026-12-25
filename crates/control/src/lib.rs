@@ -29,6 +29,7 @@ pub enum Command {
     Shortcuts,
     ToggleEffects,
     Width,
+    Overview,
 }
 impl Command {
     pub fn code(self) -> usize {
@@ -40,6 +41,7 @@ impl Command {
             Self::Shortcuts => 304,
             Self::ToggleEffects => 305,
             Self::Width => 306,
+            Self::Overview => 307,
         }
     }
     pub fn decode(code: usize) -> Option<Self> {
@@ -51,9 +53,16 @@ impl Command {
             304 => Self::Shortcuts,
             305 => Self::ToggleEffects,
             306 => Self::Width,
+            307 => Self::Overview,
             _ => return None,
         })
     }
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct FocusEffects {
+    pub enabled: bool,
+    pub active: u8,
+    pub inactive: u8,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -61,6 +70,7 @@ pub struct Snapshot {
     pub paused: bool,
     pub warning: bool,
     pub exe: Option<String>,
+    pub effects: Option<FocusEffects>,
 }
 #[cfg(not(windows))]
 pub fn snapshot() -> Option<Snapshot> {
@@ -76,7 +86,45 @@ fn protocol() {
     for code in 0..=512 {
         assert_eq!(
             Command::decode(code).map(Command::code),
-            matches!(code,1..=9|301..=306).then_some(code)
+            matches!(code,1..=9|301..=307).then_some(code)
         );
     }
+}
+
+/// Numeric snapshot metadata. Window titles are queried only in the local overview.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Entry {
+    pub id: usize,
+    pub workspace: usize,
+    pub column: usize,
+    pub row: usize,
+    /// Number of windows in this column. Detached windows have no column.
+    pub rows: usize,
+    /// The selected row belongs to the column, independently of foreground focus.
+    pub selected: bool,
+    pub tabbed: bool,
+    pub floating: bool,
+    pub active: bool,
+    pub expanded: bool,
+    pub minimized: bool,
+    pub width: u8,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Layout {
+    pub current: usize,
+    pub paused: bool,
+    pub warning: bool,
+    pub windows: Vec<Entry>,
+}
+#[cfg(not(windows))]
+pub fn layout() -> Option<Layout> {
+    None
+}
+#[cfg(not(windows))]
+pub fn window_label(_: usize) -> String {
+    String::new()
+}
+#[cfg(not(windows))]
+pub fn activate(_: usize) -> Result<(), String> {
+    Err("管理器未运行".into())
 }

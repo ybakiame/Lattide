@@ -10,6 +10,8 @@ use windows_sys::{
     core::w,
 };
 
+mod layout;
+pub use layout::*;
 const CLASS: *const u16 = w!("NHWM.Manager.1");
 fn manager() -> HWND {
     unsafe { FindWindowExW(HWND_MESSAGE, null_mut(), CLASS, null()) }
@@ -76,7 +78,8 @@ unsafe extern "system" fn handler(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 pub struct Server {
     h: HWND,
     slots: BTreeMap<Chord, i32>,
-    actions: BTreeMap<i32, usize>,
+    layout: layout::Publisher,
+    actions: BTreeMap<i32, (usize, String)>,
 }
 impl Server {
     pub fn new(keys: &Overrides) -> Result<Self, String> {
@@ -112,14 +115,17 @@ impl Server {
         }
         let mut s = Self {
             h,
+            layout: Default::default(),
             slots: Default::default(),
             actions: Default::default(),
         };
         s.apply(keys)?;
         Ok(s)
     }
-    pub fn action(&self, slot: usize) -> Option<usize> {
-        self.actions.get(&(slot as i32)).copied()
+    pub fn action(&self, slot: usize) -> Option<(usize, &str)> {
+        self.actions
+            .get(&(slot as i32))
+            .map(|(id, label)| (*id, label.as_str()))
     }
     pub fn apply(&mut self, keys: &Overrides) -> Result<(), String> {
         let list = resolve(keys)?;
@@ -152,7 +158,7 @@ impl Server {
                     slot
                 };
                 next.insert(chord, slot);
-                actions.insert(slot, b.id);
+                actions.insert(slot, (b.id, format!("{}   ·   {}", chord.label(), b.title)));
                 registered = true;
                 break;
             }
@@ -176,7 +182,7 @@ impl Server {
         }
         for b in &list {
             let prop = property(b.id);
-            if let Some((chord, _)) = next.iter().find(|(_, slot)| actions[slot] == b.id) {
+            if let Some((chord, _)) = next.iter().find(|(_, slot)| actions[slot].0 == b.id) {
                 let packed = (chord.mods << 16) | chord.vk;
                 unsafe {
                     SetPropW(self.h, prop.as_ptr(), packed as HANDLE);
@@ -205,11 +211,25 @@ impl Drop for Server {
 
 const REQUEST: u32 = WM_APP + 0x148;
 const STATE: *const u16 = w!("nhwm.state.v1");
+const EFFECTS: *const u16 = w!("nhwm.effects.v1");
 const PID: *const u16 = w!("nhwm.pid.v1");
 impl Server {
-    pub fn publish(&self, current: usize, paused: bool, warning: bool, pid: u32) {
+    pub fn publish(
+        &self,
+        current: usize,
+        paused: bool,
+        warning: bool,
+        pid: u32,
+        effects: Option<&nhwm_config::Effects>,
+    ) {
         let state = (current + 1) | ((paused as usize) << 4) | ((warning as usize) << 5);
         unsafe {
+            let flags = effects.map_or(0, |e| {
+                usize::from(e.active)
+                    | (usize::from(e.inactive) << 8)
+                    | (usize::from(e.enabled) << 16)
+            });
+            SetPropW(self.h, EFFECTS, flags as HANDLE);
             SetPropW(self.h, PID, pid as HANDLE);
             SetPropW(self.h, STATE, state as HANDLE);
         }
@@ -232,7 +252,13 @@ pub fn snapshot() -> Option<Snapshot> {
     if !(1..=9).contains(&(state & 15)) {
         return None;
     }
+    let e = unsafe { GetPropW(h, EFFECTS) } as usize;
     Some(Snapshot {
+        effects: (e != 0).then_some(FocusEffects {
+            active: e as u8,
+            inactive: (e >> 8) as u8,
+            enabled: e & (1 << 16) != 0,
+        }),
         current: (state & 15) - 1,
         paused: state & 16 != 0,
         warning: state & 32 != 0,

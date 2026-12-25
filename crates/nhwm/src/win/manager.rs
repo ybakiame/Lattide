@@ -1,4 +1,5 @@
 use super::*;
+mod navigation;
 use Action::*;
 use guard::Guard;
 use layers::Client;
@@ -21,6 +22,7 @@ struct Manager {
     clients: HashMap<usize, Client>,
     life: lifecycle::Lifecycle,
     bar: Option<bar::Bar>,
+    tabs: tabs::Host,
     guard: Guard,
     last_fg: usize,
     warning: bool,
@@ -40,16 +42,36 @@ impl Manager {
         }
     }
     fn reconcile(&mut self, ids: Vec<usize>, fg: usize) {
+        let center = match self.config.center {
+            nhwm_config::Center::Always => nhwm_workspace::Center::Always,
+            nhwm_config::Center::OnOverflow => nhwm_workspace::Center::OnOverflow,
+            nhwm_config::Center::Never => nhwm_workspace::Center::Never,
+        };
+        self.desk.configure(
+            center,
+            self.config.center_single,
+            &self.config.width_presets,
+        );
         let restoring = self
             .restoring
             .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+        // Windows can foreground the taskbar target before it stops being
+        // iconic. Re-evaluate that activation once the saved slot is usable.
+        let mut resumed_focus = false;
         let live: HashSet<_> = ids.iter().copied().collect();
         self.life
             .recent
             .retain(|(t, _, _)| t.elapsed() < Duration::from_secs(2));
         for id in self.clients.keys().copied().collect::<Vec<_>>() {
             let c = self.clients.get_mut(&id).unwrap();
-            if !live.contains(&id) || !c.original.valid() || self.config.resolve(&c.name).0 {
+            if !live.contains(&id)
+                || !c.original.valid()
+                || self
+                    .life
+                    .identity
+                    .get(&id)
+                    .is_some_and(|key| key.resolve(&self.config, &c.name).floating)
+            {
                 self.detach(id);
             } else if self.life.identity.contains_key(&id) {
                 // Explorer can cloak the outgoing windows before the desktop ID changes.
@@ -62,11 +84,17 @@ impl Manager {
                     c.suspend();
                     continue;
                 }
-                self.life.update(id, &mut self.desk, c);
+                if self.life.update(id, &mut self.desk, c) && id == fg {
+                    resumed_focus = true;
+                }
             }
         }
         let mut added = false;
         let previous = self.desk.focused();
+        let mut suppress = false;
+        let mut follow = None;
+        let startup = self.life.identity.is_empty();
+        let original_workspace = self.desk.current;
         let expanded = previous.is_some_and(|id| self.desk.expanded(id));
         for id in ids {
             let h = id as HWND;
@@ -75,48 +103,103 @@ impl Manager {
             }
             // A window may have been moved in Task View or its desktop closed.
             // Keep its original recovery cookie and never attach a second time.
-            if self.clients.contains_key(&id) {
-                if self.desktops.belongs_here(id) {
-                    self.desktops.forget(id);
-                    self.life.join(id, &mut self.desk, self.config.column_width);
-                    added = true;
+            if !self.desktops.belongs_here(id) {
+                continue;
+            }
+            let key = lifecycle::Identity::read(h);
+            let rule = if let Some(c) = self.clients.get(&id) {
+                self.desktops.forget(id);
+                key.resolve(&self.config, &c.name)
+            } else {
+                if !primary(h) {
+                    continue;
                 }
-                continue;
-            }
-            if !primary(h) || !self.desktops.belongs_here(id) {
-                continue;
-            }
-            let Some(name) = exe(h) else { continue };
-            if name.eq_ignore_ascii_case("nhwm-settings.exe") || self.config.resolve(&name).0 {
-                continue;
-            }
-            if let Ok(o) = self.guard.attach(id) {
+                let Some(name) = exe(h) else { continue };
+                if name.eq_ignore_ascii_case("nhwm-settings.exe") {
+                    continue;
+                }
+                let rule = key.resolve(&self.config, &name);
+                if rule.floating {
+                    continue;
+                }
+                let Ok(o) = self.guard.attach(id) else {
+                    continue;
+                };
                 self.clients.insert(id, Client::new(o, name));
-                self.life.join(id, &mut self.desk, self.config.column_width);
-                added = true;
-            }
+                rule
+            };
+            let explicit = rule.focus_on_open;
+            let newly_focused = fg == id;
+            let focus = !restoring
+                && match explicit {
+                    Some(false) => false,
+                    Some(true) if !startup => true,
+                    _ => {
+                        newly_focused || (startup && rule.workspace.is_none() && previous.is_none())
+                    }
+                };
+            let workspace = rule.workspace.unwrap_or(original_workspace);
+            let focus = focus && (!startup || newly_focused || workspace == self.desk.current);
+            self.life.attach(id, &mut self.desk, key, |d| {
+                d.add_at(
+                    id,
+                    rule.column_width,
+                    workspace,
+                    navigation::placement(rule.placement),
+                    focus,
+                );
+                if !restoring && newly_focused && explicit == Some(false) {
+                    suppress = true;
+                }
+                if !restoring && focus && explicit == Some(true) {
+                    follow = Some(id);
+                }
+            });
+            added = true;
         }
         // Explorer may briefly foreground a different column while uncloaking.
         // Never let that transient choice collapse an expanded tile or scroll the strip.
-        if restoring && let Some(focus) = previous {
+        if restoring
+            && !resumed_focus
+            && let Some(focus) = previous
+        {
             if added {
                 restore_selection(&mut self.desk, focus, expanded);
             }
             self.last_fg = fg;
             return;
         }
-        if added {
-            if self.clients.contains_key(&fg) {
-                self.desk.focus(fg)
-            } else if let Some(id) = previous {
-                self.desk.focus(id)
+        if let Some((id, when)) = self.life.pending_focus.take()
+            && when.elapsed() < Duration::from_secs(2)
+            && self.life.identity.contains_key(&id)
+        {
+            if self.life.away.get(&id).is_some_and(|a| a.suspended) {
+                self.life.pending_focus = Some((id, when));
+            } else {
+                follow = Some(id);
             }
         }
-        if let Some(a) = self.life.away.get(&fg) {
-            if !a.suspended && fg != self.last_fg {
-                self.desk.current = a.slot.workspace;
+        if suppress || follow.is_some() {
+            self.last_fg = fg;
+            if let Some(id) = follow.or(previous) {
+                self.select(id);
+            } else if suppress {
+                unsafe {
+                    SetForegroundWindow(GetShellWindow());
+                }
             }
-        } else if self.clients.contains_key(&fg) && self.last_fg != fg {
+            return;
+        }
+        if added && self.life.identity.contains_key(&fg) {
+            self.desk.focus(fg)
+        }
+        let activated = resumed_focus || fg != self.last_fg;
+        if let Some(a) = self.life.away.get(&fg) {
+            if !a.suspended && activated {
+                self.life.last_float = Some(fg);
+                self.desk.command(Workspace(a.slot.workspace), false);
+            }
+        } else if self.life.identity.contains_key(&fg) && activated {
             self.desk.focus(fg);
         }
         self.last_fg = fg;
@@ -170,6 +253,7 @@ impl Manager {
         if switched {
             self.drag = None;
             self.bar = None;
+            self.tabs = Default::default();
             self.last_fg = 0;
             self.restoring = Some(Instant::now());
             for client in self.clients.values_mut() {
@@ -211,7 +295,14 @@ impl Manager {
     fn moving(&self, id: usize) -> bool {
         self.drag.is_some_and(|d| d.0 == id)
     }
+    fn sync_layout(&mut self) -> bool {
+        use nhwm_config::WorkspaceLayout;
+        let mode = self.config.workspace_layout(self.desk.current);
+        self.desk.set_adaptive(mode == WorkspaceLayout::Adaptive);
+        mode == WorkspaceLayout::Paged
+    }
     fn handle_drag(&mut self, id: usize, begin: bool) {
+        let paged = self.sync_layout();
         let area = self.area();
         let Some(c) = self.clients.get_mut(&id) else {
             return;
@@ -237,21 +328,24 @@ impl Manager {
                         a.finish_drag(end);
                     }
                 } else {
-                    self.desk.commit_drag(id, start, end, area, self.config.gap);
+                    self.desk
+                        .commit_drag(id, start, end, area, self.config.gap, paged);
                 }
             }
         }
     }
     fn render(&mut self, now: Instant, refresh: bool) -> bool {
+        let paged = self.sync_layout();
         let area = self.area();
-        if let Some(bar) = &self.bar
+        let counts = self.counts();
+        if let Some(bar) = &mut self.bar
             && refresh
         {
             bar.update(
                 work(),
                 &self.config,
                 self.desk.current,
-                self.desk.counts(),
+                counts,
                 self.desk
                     .focused()
                     .map(|i| title(i as HWND))
@@ -268,10 +362,16 @@ impl Manager {
                 {
                     continue;
                 }
+                let c = self.clients.get_mut(&id).unwrap();
                 busy |= a.render(
                     (self.desk.current, area),
-                    self.clients.get_mut(&id).unwrap(),
-                    &self.config,
+                    c,
+                    (
+                        &self.config,
+                        self.life.identity[&id]
+                            .resolve(&self.config, &c.name)
+                            .effects,
+                    ),
                     self.last_fg,
                     self.paused,
                     now,
@@ -279,7 +379,17 @@ impl Manager {
             }
         }
         let single = unsafe { GetSystemMetrics(SM_CMONITORS) == 1 };
-        for t in self.desk.layout(area, self.config.gap) {
+        let settings = self.config.tabs;
+        let dpi = unsafe { GetDpiForSystem() }.max(96) as i32;
+        let show = !fullscreen(unsafe { GetForegroundWindow() });
+        let snapshot = self.desk.snapshot();
+        let columns: HashMap<_, _> = snapshot
+            .chunk_by(|a, b| (a.workspace, a.column) == (b.workspace, b.column))
+            .filter(|rows| rows[0].workspace == self.desk.current && rows[0].tabbed)
+            .filter_map(|rows| rows.iter().find(|r| r.selected).map(|r| (r.id, rows)))
+            .collect();
+        self.tabs.begin();
+        for mut t in self.desk.layout_mode(area, self.config.gap, paged) {
             if self.moving(t.id) {
                 continue;
             }
@@ -287,7 +397,13 @@ impl Manager {
             if !eligible(t.id as HWND) || fullscreen(t.id as HWND) {
                 continue;
             }
-            let (_, mut e) = self.config.resolve(&c.name);
+            let header = columns.get(&t.id).and_then(|rows| {
+                tabs::Strip::reserve(rows, settings, dpi, &mut t.rect)
+                    .map(|strip| (strip, rows[0].column))
+            });
+            let mut e = self.life.identity[&t.id]
+                .resolve(&self.config, &c.name)
+                .effects;
             e.enabled &= !self.paused;
             let mut cap = c.caps;
             cap.motion = self.animate;
@@ -302,14 +418,53 @@ impl Manager {
                     unsafe { GetSystemMetrics(SM_CXSCREEN) + 32 }
                 };
             }
+            if cap.motion && e.enabled {
+                plan.ms = c.transition_ms(plan.frame, &self.config, plan.ms);
+            }
             busy |= c.render(now, plan, t.hidden && !slide, refresh, slide);
+            if !t.hidden
+                && show
+                && let Some((strip, column)) = header
+            {
+                self.tabs.update(
+                    strip,
+                    (self.desk.current, column),
+                    c,
+                    &self.life.identity,
+                    settings,
+                    dpi,
+                );
+            }
         }
+        self.tabs.end();
         busy
+    }
+    fn tab_action(&mut self, action: tabs::Action) {
+        use tabs::Action::*;
+        let (Select(id) | Close(id) | Reorder(id, _) | Detach(id)) = action;
+        if !self.clients.get(&id).is_some_and(|c| c.original.valid())
+            || !self
+                .desk
+                .snapshot()
+                .iter()
+                .any(|r| r.workspace == self.desk.current && r.tabbed && r.id == id)
+        {
+            return;
+        }
+        match action {
+            Close(_) => unsafe {
+                PostMessageW(id as HWND, WM_CLOSE, 0, 0);
+            },
+            Reorder(_, other) if !self.desk.reorder_tab(id, other) => {}
+            Detach(_) if !self.desk.detach_tab(id) => {}
+            _ => self.select(id),
+        }
     }
     fn dispatch(&mut self, cmd: Request) {
         let mode = match cmd {
             Request::Launcher => "launcher",
             Request::Center => "center",
+            Request::Overview => "overview",
             Request::Settings => "settings",
             Request::Shortcuts => "shortcuts",
             Request::ToggleEffects => {
@@ -333,10 +488,11 @@ impl Manager {
         let key = id as u8;
         let action = match key {
             b'Q' => return false,
-            b'P' | b'/' | 13 | b'C' => {
+            b'P' | b'/' | 13 | b'C' | b'O' => {
                 self.dispatch(match key {
                     13 => Request::Launcher,
                     b'C' => Request::Center,
+                    b'O' => Request::Overview,
                     b'/' => Request::Shortcuts,
                     _ => Request::Settings,
                 });
@@ -351,8 +507,15 @@ impl Manager {
                 }
                 return true;
             }
-            b'H' => Left,
-            b'L' => Right,
+            b'B' => PreviousWorkspace,
+            b'U' => PreviousFocus,
+            b'T' => ToggleTabs,
+            b'F' => {
+                self.switch_layer();
+                return true;
+            }
+            b'H' | 33 => Left,
+            b'L' | 34 => Right,
             b'K' => Up,
             b'J' => Down,
             b'R' => Width,
@@ -377,10 +540,15 @@ impl Manager {
             && !a.suspended
         {
             a.slot.workspace = n;
-            self.desk.current = n;
+            self.desk.command(Workspace(n), false);
             return true;
         }
-        self.desk.command(action, id >= 256);
+        if matches!(key, 33 | 34) {
+            self.sync_layout();
+            self.desk.turn_page(self.area(), self.config.gap, key == 34);
+        } else {
+            self.desk.command(action, id >= 256);
+        }
         self.render(Instant::now(), true);
         if let Some(i) = self.desk.focused().or_else(|| {
             self.life.away.iter().find_map(|(&id, a)| {
@@ -404,6 +572,7 @@ impl Manager {
 }
 impl Drop for Manager {
     fn drop(&mut self) {
+        self.tabs = Default::default();
         for id in self.clients.keys().copied().collect::<Vec<_>>() {
             self.detach(id);
         }
@@ -430,6 +599,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         clients: HashMap::new(),
         life: Default::default(),
         bar: None,
+        tabs: Default::default(),
         guard: Guard::start()?,
         last_fg: 0,
         warning: false,
@@ -453,14 +623,24 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                 if msg.message == WM_QUIT {
                     return Ok(());
                 }
-                if let Some(cmd) = server.request(&msg) {
+                if server.subscribe(&msg) {
+                    continue;
+                } else if let Some(id) = server.activation(&msg) {
+                    m.select(id);
+                    due = Instant::now();
+                } else if let Some(cmd) = server.request(&msg) {
                     m.dispatch(cmd);
                     due = Instant::now();
                 } else if msg.message == WM_HOTKEY {
-                    if let Some(action) = server.action(msg.wParam)
-                        && !m.key(action)
-                    {
-                        return Ok(());
+                    if let Some((action, label)) = server.action(msg.wParam) {
+                        if m.config.key_echo
+                            && let Some(bar) = &mut m.bar
+                        {
+                            bar.notify(label.to_owned());
+                        }
+                        if !m.key(action) {
+                            return Ok(());
+                        }
                     }
                     due = Instant::now();
                 } else {
@@ -482,6 +662,10 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) } >= 0
         {
             m.handle_drag(id, false);
+            due = Instant::now();
+        }
+        while let Some(action) = tabs::take() {
+            m.tab_action(action);
             due = Instant::now();
         }
         if let Some(n) = bar::click() {
@@ -506,6 +690,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                     }
                 }
                 m.bar = None;
+                m.tabs = Default::default();
             }
             let Some(ids) = scope.collect() else {
                 return Ok(());
@@ -517,11 +702,19 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             if let Some(h) = &mut health {
                 h.sample(m.clients.len(), if resumed { "resume" } else { "sample" });
             }
+            let focus = m.desk.focused();
+            let effects = focus.map(|id| {
+                m.life.identity[&id]
+                    .resolve(&m.config, &m.clients[&id].name)
+                    .effects
+            });
+            server.publish_layout(m.layout_snapshot());
             server.publish(
                 m.desk.current,
                 m.paused,
                 m.warning,
-                m.desk.focused().map_or(0, |i| pid(i as HWND)),
+                focus.map_or(0, |i| pid(i as HWND)),
+                effects.as_ref(),
             );
             due = now + Duration::from_millis(250);
         }
@@ -545,6 +738,7 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         clients: HashMap::new(),
         life: Default::default(),
         bar: Some(bar::Bar::new(false)?),
+        tabs: Default::default(),
         guard: Guard::start()?,
         last_fg: 0,
         warning: false,
@@ -552,6 +746,7 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         drag: None,
         animate: false,
     };
+    m.config.bar_media = false;
     m.reconcile(ids.to_vec(), ids[2]);
     if m.clients.len() != 3 {
         return Err("discovery".into());
@@ -559,9 +754,42 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
     m.render(Instant::now(), true);
     pump();
     let left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
-    let parked = |id: usize| rect(id as HWND).is_some_and(|r| r[0] + r[2] <= left);
+    let right = left + unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+    let parked = |id: usize| rect(id as HWND).is_some_and(|r| r[0] + r[2] <= left || r[0] >= right);
     probe::until("scroll past first", || parked(ids[0]) && !parked(ids[2]))?;
-    m.key(b'H' as usize);
+    // Simulate Explorer announcing the foreground HWND before SW_RESTORE completes.
+    let h = ids[0] as HWND;
+    unsafe {
+        ShowWindowAsync(h, SW_SHOWMINNOACTIVE);
+    }
+    probe::until("taskbar minimize", || unsafe { IsIconic(h) != 0 })?;
+    m.reconcile(ids.to_vec(), ids[0]);
+    if m.desk.counts()[0] != 2 {
+        return Err("minimized window still tiled".into());
+    }
+    unsafe {
+        ShowWindowAsync(h, SW_SHOWNOACTIVATE);
+    }
+    probe::until("taskbar restore", || eligible(h))?;
+    m.reconcile(ids.to_vec(), ids[0]);
+    m.render(Instant::now(), true);
+    if m.desk.focused() != Some(ids[0]) || m.desk.counts()[0] != 3 {
+        return Err("missed taskbar activation".into());
+    }
+    probe::until("restored viewport", || !parked(ids[0]) && parked(ids[2]))?;
+    println!("PASS taskbar restore after early foreground event");
+    m.config.page_columns = true;
+    m.key(34);
+    probe::until("next page", || {
+        parked(ids[0]) && parked(ids[1]) && !parked(ids[2])
+    })?;
+    m.key(33);
+    probe::until("previous page", || {
+        !parked(ids[0]) && !parked(ids[1]) && parked(ids[2])
+    })?;
+    println!("PASS next and previous page");
+    m.config.page_columns = false;
+    m.key(b'L' as usize);
     m.key(b',' as usize);
     probe::until("stack", || {
         let Some(a) = rect(ids[1] as HWND) else {
@@ -591,6 +819,14 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
     probe::until("return", || {
         !parked(ids[0]) && !parked(ids[1]) && parked(ids[2])
     })?;
+    m.desk.focus(ids[0]);
+    m.desk.command(Consume, false);
+    m.desk.command(ToggleTabs, false);
+    m.config.tabs.backdrop = Backdrop::Acrylic;
+    m.render(Instant::now(), true);
+    if m.tabs.is_empty() {
+        return Err("tab surface missing".into());
+    }
     let resources = || unsafe {
         let p = GetCurrentProcess();
         let mut n = 0;
@@ -616,7 +852,7 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         }
     }
     let after = resources();
-    println!("100 workspace and effect cycles [handles,GDI,USER] {baseline:?} -> {after:?}");
+    println!("100 workspace, tab and effect cycles [handles,GDI,USER] {baseline:?} -> {after:?}");
     if after.iter().zip(baseline).any(|(n, b)| *n > b + 5) {
         return Err("resource growth".into());
     }

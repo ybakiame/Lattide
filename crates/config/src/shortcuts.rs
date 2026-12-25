@@ -119,6 +119,11 @@ pub fn catalog() -> Vec<Binding> {
                 vk: 112 + u32::from(key - b'1'),
                 ..default
             }),
+            33 | 34 => Some(Chord {
+                vk: if key == 33 { 219 } else { 221 },
+                ..default
+            }),
+            b'B' | b'U' | b'T' | b'F' | b'O' => Some(Chord { mods: 7, ..default }),
             b'M' => Some(Chord { vk: 122, ..default }),
             b'C' => Some(Chord { vk: 121, ..default }),
             b'R' => Some(Chord { vk: 87, ..default }),
@@ -163,6 +168,8 @@ pub fn catalog() -> Vec<Binding> {
     ] {
         push(key, false, name.into(), title.into());
     }
+    push(33, false, "page_left".into(), "向左翻页".into());
+    push(34, false, "page_right".into(), "向右翻页".into());
     for moving in [false, true] {
         for n in 1..=9 {
             let (name, title) = if moving {
@@ -177,6 +184,15 @@ pub fn catalog() -> Vec<Binding> {
                 format!("{title} {n}"),
             );
         }
+    }
+    for (key, name, title) in [
+        (b'B', "previous_workspace", "返回上个工作区"),
+        (b'U', "previous_focus", "返回上个平铺窗口"),
+        (b'T', "toggle_tabs", "切换列标签与堆叠"),
+        (b'F', "focus_layer", "聚焦浮动或平铺层"),
+        (b'O', "overview", "窗口概览"),
+    ] {
+        push(key, false, name.into(), title.into());
     }
     result
 }
@@ -209,7 +225,7 @@ mod tests {
     #[test]
     fn keys_and_overrides() {
         let defaults = resolve(&Overrides::new()).unwrap();
-        assert_eq!(defaults.len(), 36);
+        assert_eq!(defaults.len(), 43);
         let mut ids = std::collections::BTreeSet::new();
         for entry in defaults {
             assert!(ids.insert(entry.id));

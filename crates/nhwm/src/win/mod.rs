@@ -31,6 +31,7 @@ mod lifecycle;
 mod manager;
 mod probe;
 mod recovery;
+mod tabs;
 
 pub fn run(cmd: Option<&str>) -> Result<(), String> {
     unsafe {
@@ -40,13 +41,28 @@ pub fn run(cmd: Option<&str>) -> Result<(), String> {
         Some("--guard") => guard::watch(),
         Some("recover")=>{if nhwm_control::status().is_some(){return Err("请先退出 NHWM".into())}recovery::recover()},
         Some("status")=>{println!("{:?}",nhwm_control::snapshot());Ok(())},
+        Some("watch") => {
+            use std::io::Write;
+            let once=std::env::args().nth(2).as_deref()==Some("--once");
+            nhwm_control::watch(|s| {
+                let windows=s.windows.iter().map(|r|serde_json::json!({
+                    "id":r.id, "workspace":r.workspace+1, "column":r.column+1, "row":r.row+1,
+                    "selected":r.selected, "rows":r.rows,
+                    "active":r.active, "floating":r.floating, "tabbed":r.tabbed,
+                    "minimized":r.minimized, "expanded":r.expanded, "width":r.width
+                })).collect::<Vec<_>>();
+                let event=serde_json::json!({"event":"layout","version":1,"workspace":s.current+1,"windows":windows,"paused":s.paused,"warning":s.warning});
+                let mut out=std::io::stdout().lock();
+                writeln!(out,"{event}").and_then(|_|out.flush()).is_ok() && !once
+            })
+        }
         Some("verify") => probe::verify(),
         Some("--fixture") => probe::fixture(),
         Some("--interrupt") => probe::interrupt(),
-        Some(mode @ ("settings" | "shortcuts" | "launcher" | "center")) => settings(mode),
+        Some(mode @ ("overview" | "settings" | "shortcuts" | "launcher" | "center")) => settings(mode),
         Some("demo") => demo::run(),
         Some("run") | None => manager::run(scope::Scope::from_args()?),
-        _ => Err("nhwm [run|demo|recover|status|check|defaults|verify|settings|shortcuts|launcher|center]".into()),
+        _ => Err("nhwm [run|demo|overview|recover|status|watch|check|defaults|verify|settings|shortcuts|launcher|center]".into()),
     }
 }
 fn settings(mode: &str) -> Result<(), String> {

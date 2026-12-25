@@ -15,14 +15,19 @@ pub struct Lifecycle {
     pub identity: HashMap<usize, Identity>,
     pub recent: Vec<(Instant, Identity, Slot)>,
     pub bounds: HashMap<usize, Rect>,
+    pub pending_focus: Option<(usize, Instant)>,
+    pub last_float: Option<usize>,
 }
 #[derive(PartialEq)]
 pub struct Identity {
     pid: u32,
     class: String,
-    title: String,
+    pub(super) title: String,
 }
 impl Identity {
+    pub fn resolve(&self, config: &Config, name: &str) -> nhwm_config::ResolvedWindow {
+        config.resolve_window(name, &self.title, &self.class)
+    }
     pub fn read(h: HWND) -> Self {
         Self {
             pid: pid(h),
@@ -34,6 +39,9 @@ impl Identity {
 impl Lifecycle {
     pub fn forget(&mut self, id: usize, desk: &mut Desktop, rebuild: bool) {
         self.bounds.remove(&id);
+        if self.last_float == Some(id) {
+            self.last_float = None;
+        }
         let slot = self
             .away
             .remove(&id)
@@ -47,8 +55,17 @@ impl Lifecycle {
             self.recent.push((Instant::now(), key, slot))
         }
     }
+    #[cfg(test)]
     pub fn join(&mut self, id: usize, desk: &mut Desktop, width: u8) {
-        let key = Identity::read(id as HWND);
+        self.attach(id, desk, Identity::read(id as HWND), |d| d.add(id, width));
+    }
+    pub fn attach(
+        &mut self,
+        id: usize,
+        desk: &mut Desktop,
+        key: Identity,
+        insert: impl FnOnce(&mut Desktop),
+    ) {
         let mut matches = self
             .recent
             .iter()
@@ -60,11 +77,12 @@ impl Lifecycle {
         {
             desk.put(id, self.recent.swap_remove(i).2);
         } else {
-            desk.add(id, width)
+            insert(desk)
         }
         self.identity.insert(id, key);
     }
-    pub fn update(&mut self, id: usize, desk: &mut Desktop, c: &mut layers::Client) {
+    /// Report the transition back into the layout, including floating clients.
+    pub fn update(&mut self, id: usize, desk: &mut Desktop, c: &mut layers::Client) -> bool {
         let h = id as HWND;
         if !eligible(h) || fullscreen(h) {
             if let Some(a) = self.away.get_mut(&id) {
@@ -85,7 +103,7 @@ impl Lifecycle {
                     },
                 );
             }
-            return;
+            return false;
         }
         if let Some(key) = self.identity.get_mut(&id) {
             key.title = title(h)
@@ -98,7 +116,9 @@ impl Lifecycle {
                 let a = self.away.remove(&id).unwrap();
                 desk.put(id, a.slot);
             }
+            return true;
         }
+        false
     }
     pub fn toggle(&mut self, id: usize, desk: &mut Desktop, c: &mut layers::Client) {
         if !eligible(id as HWND) || !c.original.valid() {
@@ -148,7 +168,7 @@ impl Away {
         &mut self,
         (current, area): (usize, Rect),
         c: &mut layers::Client,
-        config: &Config,
+        (config, effects): (&Config, visual_effects::Effects),
         fg: usize,
         paused: bool,
         now: Instant,
@@ -169,7 +189,7 @@ impl Away {
             r = live;
             self.floating = Some(live);
         }
-        let (_, mut e) = config.resolve(&c.name);
+        let mut e = effects;
         e.enabled &= !paused;
         e.animation_ms = 0;
         let p = e.plan(r, fg == id, c.caps);

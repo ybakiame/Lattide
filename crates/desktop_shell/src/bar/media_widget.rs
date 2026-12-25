@@ -1,0 +1,125 @@
+//! Media controls share the layout slot used for hit-testing.
+use super::*;
+use crate::media::Player;
+
+thread_local! {
+    static PLAYER: RefCell<Option<Player>> = const { RefCell::new(None) };
+}
+pub(super) fn stop() {
+    PLAYER.take();
+}
+pub(super) fn snapshot(enabled: bool) -> Option<Track> {
+    PLAYER.with_borrow_mut(|player| {
+        if !enabled {
+            *player = None;
+            return None;
+        }
+        if player.is_none() {
+            *player = Player::start();
+        }
+        player.as_ref().and_then(Player::snapshot)
+    })
+}
+pub(super) struct MediaSlot {
+    left: i32,
+    controls: i32,
+    right: i32,
+}
+impl MediaSlot {
+    pub(super) fn new(slot: Slot, h: i32) -> Self {
+        Self {
+            left: slot.left,
+            controls: slot.right - 3 * h,
+            right: slot.right,
+        }
+    }
+    fn button(&self, x: i32, h: i32) -> Option<i32> {
+        (x >= self.controls && x < self.right).then(|| (x - self.controls) / h.max(1))
+    }
+
+    pub(super) fn click(&self, track: &Track, x: i32, h: i32) {
+        if let Some(action) = self.button(x, h).and_then(|i| track.button(i)) {
+            PLAYER.with_borrow(|player| {
+                if let Some(player) = player {
+                    player.click(track, action);
+                }
+            });
+        }
+    }
+    pub(super) fn draw(&self, track: &Track, dc: HDC, h: i32, label: impl Fn(&str, i32, i32, u32)) {
+        if self.controls >= self.right {
+            return;
+        }
+        unsafe {
+            if self.left < self.controls {
+                label(
+                    &track.label,
+                    self.left,
+                    self.controls,
+                    if track.playing { ACCENT } else { TEXT },
+                );
+            }
+            let icons = CreateFontW(
+                -h * 4 / 9,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                5,
+                0,
+                w!("Segoe MDL2 Assets"),
+            );
+            let original = SelectObject(dc, icons);
+            for (i, glyph) in [
+                "\u{e892}",
+                if track.playing {
+                    "\u{e769}"
+                } else {
+                    "\u{e768}"
+                },
+                "\u{e893}",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let left = self.controls + i as i32 * h;
+                let enabled = track.button(i as i32).is_some();
+                label(
+                    glyph,
+                    left,
+                    left + h,
+                    if !enabled {
+                        crate::bar_palette::MUTED.swap_bytes() >> 8
+                    } else if i == 1 {
+                        ACCENT
+                    } else {
+                        TEXT
+                    },
+                );
+            }
+            SelectObject(dc, original);
+            DeleteObject(icons);
+        }
+    }
+}
+#[test]
+fn media_controls_follow_layout() {
+    let h = 36;
+    let slot = Slot {
+        left: 100,
+        right: 100 + 8 * h,
+        part: Part::Right(Widget::Media),
+    };
+    let buttons = MediaSlot::new(slot, h);
+    assert_eq!(buttons.button(slot.left, h), None);
+    for i in 0..3 {
+        assert_eq!(buttons.button(slot.right - (3 - i) * h, h), Some(i));
+    }
+    assert_eq!(buttons.button(slot.right, h), None);
+}
