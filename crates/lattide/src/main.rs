@@ -17,7 +17,9 @@ fn main() -> std::process::ExitCode {
             #[cfg(windows)]
             if matches!(
                 std::env::args().nth(1).as_deref(),
-                None | Some("run" | "demo" | "settings" | "shortcuts" | "launcher" | "center")
+                None | Some(
+                    "run" | "demo" | "studio" | "settings" | "shortcuts" | "launcher" | "center"
+                )
             ) {
                 use windows_sys::{Win32::UI::WindowsAndMessaging::*, core::w};
                 let msg: Vec<_> = e.encode_utf16().chain([0]).collect();
@@ -37,7 +39,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(windows)]
 mod win;
 
-const USAGE: &str = "lattide [run [--pid PID]|demo|overview|recover|check|defaults|verify [--layout]|settings|shortcuts|launcher|center]
+const USAGE: &str = "lattide [run [--pid PID]|demo|overview|recover|check|defaults|verify [--layout]|studio|settings|shortcuts|launcher|center]
 Use lattidectl to control a running manager.";
 fn execute() -> Result<(), String> {
     let command = std::env::args().nth(1);

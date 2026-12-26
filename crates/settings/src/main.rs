@@ -7,7 +7,9 @@ fn Settings() -> impl IntoElement {
     nsh_core::element::desktop::window()
         .id("main")
         .content(|| {
-            if mode() == "--launcher" {
+            if mode() == "--studio" {
+                lattide_settings::studio::studio(std::env::args().nth(2).as_deref())
+            } else if mode() == "--launcher" {
                 lattide_settings::shell::launcher().into_element()
             } else if matches!(mode().as_str(), "--overview" | "--switcher") {
                 lattide_settings::windows::panel(dock()).into_element()
@@ -79,6 +81,8 @@ fn main() -> impl std::process::Termination {
             (w as i32, h as i32),
             300,
         )
+    } else if mode() == "--studio" {
+        ("Lattide · 组件工作台", (1240, 820), 1030)
     } else if mode() == "--launcher" {
         ("Lattide · 应用启动器", (620, 620), 500)
     } else if mode() == "--overview" {

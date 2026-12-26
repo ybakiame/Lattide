@@ -52,7 +52,7 @@ pub fn run(cmd: Option<&str>) -> Result<(), String> {
         Some("verify") => probe::verify(),
         Some("--fixture") => probe::fixture(),
         Some("--interrupt") => probe::interrupt(),
-        Some(mode @ ("overview" | "settings" | "shortcuts" | "launcher" | "center")) => {
+        Some(mode @ ("overview" | "studio" | "settings" | "shortcuts" | "launcher" | "center")) => {
             settings(mode)
         }
         Some("demo") => demo::run(),

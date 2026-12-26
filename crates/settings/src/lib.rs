@@ -5,6 +5,7 @@ mod preview;
 mod rules;
 pub mod shell;
 mod shortcuts;
+pub mod studio;
 mod window_page;
 pub mod windows;
 pub use shortcuts::overview;
@@ -66,6 +67,28 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let path = std::rc::Rc::new(path);
     let reload = path.clone();
     let save_path = path.clone();
+    // A separate Studio may save the same document. Do not discard an open
+    // draft; the ordinary conflict check will protect that case on save.
+    let watched = path.clone();
+    let stamp = stored(None);
+    set_interval(std::time::Duration::from_secs(1), move || {
+        let Ok(meta) = watched.metadata() else { return };
+        let key = Some((meta.modified().ok(), meta.len()));
+        if stamp.get() == key || draft.with_untracked(|c| saved.with_untracked(|v| c != v)) {
+            return;
+        }
+        stamp.replace(key);
+        if let Ok(input) = std::fs::read_to_string(&*watched)
+            && source.with_untracked(|s| s != &input)
+            && let Ok(c) = Config::parse(&input)
+        {
+            source.set(input);
+            draft.set(c.clone());
+            saved.set(c);
+            undo_theme.set(None);
+            status.set("配置已同步".into());
+        }
+    });
     let compact = || window().width.0 < 700.;
     let quit_action = move || {
         if lattide_control::status().is_some()

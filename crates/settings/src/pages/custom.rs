@@ -1,6 +1,7 @@
 //! One selected instance across the arrangement board and the custom inspector.
 //! All controls edit the settings draft. Preview never executes user code.
 mod panel;
+mod project;
 mod sharing;
 mod sources;
 mod templates;
@@ -26,7 +27,10 @@ impl Editor {
         self.draft.update(|c| match create(c) {
             Ok(id) => {
                 self.select(id);
-                if c.custom(id).is_some_and(|w| !w.script.is_empty()) {
+                if c.custom(id).is_some_and(|w| w.tsx.is_some()) {
+                    self.message
+                        .set("已添加独立副本。预览会运行代码，请先确认来源可信。".into());
+                } else if c.custom(id).is_some_and(|w| !w.script.is_empty()) {
                     self.message
                         .set("脚本已停用。请先在“脚本”中检查代码，确认信任后再启用。".into());
                 }
@@ -87,6 +91,13 @@ pub(super) fn editor(
             c.custom_widgets.first().map(|w| w.id)
         })
     });
+    // Loading a different program from disk invalidates an open preview,
+    // even when the same instance is still selected.
+    let inspected = computed(move || {
+        current
+            .get()
+            .map(|id| (id, draft.with(|c| c.custom(id).and_then(|w| w.tsx.clone()))))
+    });
     let create = |label, id, template| {
         tool(id, label, move || {
             editor.insert(|c| templates::create(c, template))
@@ -107,6 +118,9 @@ pub(super) fn editor(
             "custom-counter",
             templates::Template::Counter,
         ))
+        .child(tool("custom-tsx", "新建 TSX", move || {
+            editor.insert(|c| c.import_custom(crate::studio::EXAMPLE))
+        }))
         .child(tool("custom-import", "导入", move || {
             sharing::import(editor)
         }));
@@ -175,8 +189,10 @@ pub(super) fn editor(
                     },
                 )),
         )
-        .child(dynamic(move || match current.get() {
-            Some(id) => untracked(|| inspector(Instance { editor, id }, active).into_element()),
+        .child(dynamic(move || match inspected.get() {
+            Some((id, _)) => {
+                untracked(|| inspector(Instance { editor, id }, active).into_element())
+            }
             None => sources::permissions(editor).into_element(),
         }))
 }
@@ -192,6 +208,7 @@ enum Tab {
 
 fn inspector(item: Instance, active: Signal<BarTab>) -> impl IntoElement {
     let Instance { editor, id } = item;
+    let tsx = item.read(|w| w.tsx.is_some());
     let tab = signal(Tab::Bar);
     let option = move |id, label, target| {
         option_button(
@@ -247,32 +264,36 @@ fn inspector(item: Instance, active: Signal<BarTab>) -> impl IntoElement {
                     )
             },
         ));
-    view()
-        .gap_4()
-        .child(
-            view().items_start().child(
-                option_group(palette)
-                    .child(option("custom-basic", "顶栏", Tab::Bar))
-                    .child(option("custom-panel", "面板", Tab::Panel))
-                    .child(option("custom-actions", "动作", Tab::Actions))
-                    .child(option("custom-data", "数据", Tab::Data))
-                    .child(option("custom-script-tab", "脚本", Tab::Script)),
-            ),
-        )
-        .child(dynamic(move || {
-            let tab = tab.get();
-            untracked(|| match tab {
-                Tab::Bar => basic(item, active).into_element(),
-                Tab::Panel => panel::editor(item).into_element(),
-                Tab::Data => sources::editor(item).into_element(),
-                Tab::Actions => actions(item).into_element(),
-                Tab::Script => script(item).into_element(),
-            })
-        }))
-        .child(operations)
-        .child(note(
-            "导出包含脚本源码和来源名称，分享前请检查敏感内容。授权不会随文件导出。",
-        ))
+    let content = if tsx {
+        project::inspector(item, active).into_element()
+    } else {
+        view()
+            .gap_4()
+            .child(
+                view().items_start().child(
+                    option_group(palette)
+                        .child(option("custom-basic", "顶栏", Tab::Bar))
+                        .child(option("custom-panel", "面板", Tab::Panel))
+                        .child(option("custom-actions", "动作", Tab::Actions))
+                        .child(option("custom-data", "数据", Tab::Data))
+                        .child(option("custom-script-tab", "脚本", Tab::Script)),
+                ),
+            )
+            .child(dynamic(move || {
+                let tab = tab.get();
+                untracked(|| match tab {
+                    Tab::Bar => basic(item, active).into_element(),
+                    Tab::Panel => panel::editor(item).into_element(),
+                    Tab::Data => sources::editor(item).into_element(),
+                    Tab::Actions => actions(item).into_element(),
+                    Tab::Script => script(item).into_element(),
+                })
+            }))
+            .into_element()
+    };
+    view().gap_4().child(content).child(operations).child(note(
+        "导出包含脚本源码和来源名称，分享前请检查敏感内容。授权不会随文件导出。",
+    ))
 }
 
 fn bindings(id: &'static str, append: impl Fn(&str) + 'static) -> impl IntoElement {

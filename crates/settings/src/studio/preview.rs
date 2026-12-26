@@ -1,0 +1,247 @@
+//! A disposable instance with sample data only. Editing never dispatches actions.
+use super::*;
+use lattide_desktop_shell::widget::{
+    Data,
+    tsx::{Diagnostic, Frame, Runtime, filtered},
+};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Preview {
+    pub runtime: Stored<Runtime>,
+    pub frame: Signal<Option<Frame>>,
+    pub error: Signal<Option<Diagnostic>>,
+    pub running: Signal<bool>,
+    pub busy: Signal<bool>,
+    pub log: Signal<String>,
+    pub surface: Signal<usize>,
+    pub restart: Signal<usize>,
+    sample: Stored<Data>,
+}
+impl Preview {
+    pub fn new(project: impl Fn() -> WidgetProject + 'static, name: String) -> Self {
+        let this = Self {
+            runtime: stored(Runtime::default()),
+            sample: stored(Data::sample(&name)),
+            frame: signal(None),
+            error: signal(None),
+            running: signal(false),
+            busy: signal(true),
+            log: signal(String::new()),
+            surface: signal(0),
+            restart: signal(0),
+        };
+        let pending = stored(None);
+        effect(move || {
+            let p = project();
+            let run = this.running.get();
+            this.restart.get();
+            if !run {
+                this.runtime.replace(Runtime::default());
+                this.frame.set(None);
+            }
+            this.error.set(None);
+            this.busy.set(true);
+            pending.replace(Some((Instant::now(), p, run)));
+        });
+        set_interval(Duration::from_millis(75), move || {
+            if pending.with(|v| {
+                v.as_ref()
+                    .is_some_and(|(t, _, _)| t.elapsed() < Duration::from_millis(300))
+            }) {
+                return;
+            }
+            if let Some((_, p, run)) = pending.replace(None) {
+                if let Err(error) = p.validate() {
+                    let diagnostic = Diagnostic {
+                        error,
+                        file: String::new(),
+                        line: 1,
+                        column: 1,
+                    };
+                    this.runtime.with(|r| {
+                        *r = Runtime::default();
+                        r.error = Some(diagnostic.clone());
+                        r.frame = this.frame.get_untracked();
+                    });
+                    this.error.set(Some(diagnostic));
+                    this.busy.set(false);
+                    return;
+                }
+                this.runtime.with(|r| r.load(&p, &this.sample.get(), !run));
+                this.log.set(
+                    if run {
+                        "正在构建预览…"
+                    } else {
+                        "正在检查语法… "
+                    }
+                    .into(),
+                );
+            }
+            this.runtime.with(|r| {
+                let _ = r.poll(&this.sample.get());
+                if !r.pending() && this.busy.get_untracked() {
+                    this.busy.set(false);
+                    this.log.set(
+                        if r.error.is_some() {
+                            "检查失败"
+                        } else if r.frame.is_some() {
+                            "已刷新 · 模拟数据"
+                        } else {
+                            "语法检查通过"
+                        }
+                        .into(),
+                    );
+                }
+                if this.error.with_untracked(|v| v != &r.error) {
+                    this.error.set(r.error.clone());
+                }
+                if this.frame.with_untracked(|v| v != &r.frame) {
+                    this.frame.set(r.frame.clone());
+                }
+            });
+        });
+        this
+    }
+    pub fn ready(self) -> bool {
+        !self.busy.get()
+            && self.error.get().is_none()
+            && self.running.get()
+            && self.frame.with(Option::is_some)
+    }
+    fn event(self, ev: &str, surface: usize, n: u16) {
+        if !self.ready() {
+            return;
+        }
+        self.runtime
+            .with(|r| r.event(&self.sample.get(), ev, FILES[surface].0, n, false));
+        self.log.set(format!(
+            "{} · {ev}{} · 仅模拟",
+            FILES[surface].1,
+            if n > 0 {
+                format!(" #{n}")
+            } else {
+                String::new()
+            }
+        ));
+    }
+    pub fn toggle(self) -> impl IntoElement {
+        dynamic(move || {
+            if self.running.get() {
+                tool("tsx-stop", "停止预览", move || self.running.set(false)).into_element()
+            } else {
+                tool("tsx-run", "隔离预览", move || self.running.set(true)).into_element()
+            }
+        })
+    }
+    pub fn status(self) -> impl IntoElement {
+        text(move || {
+            if let Some(d) = self.error.get() {
+                let at = if d.file.is_empty() {
+                    String::new()
+                } else {
+                    let file = FILES
+                        .iter()
+                        .find(|(key, _)| *key == d.file)
+                        .map_or(d.file.as_str(), |(_, name)| *name);
+                    format!("{file}  {}:{}  ", d.line, d.column)
+                };
+                format!("{at}{}", d.error)
+            } else {
+                self.log.get()
+            }
+        })
+        .test_id("tsx-log")
+        .text_size(scaled_text(13.5))
+        .text_color(move || {
+            if self.error.get().is_some() {
+                palette().error
+            } else {
+                palette().muted
+            }
+        })
+    }
+    pub fn views(self, p: impl Fn() -> WidgetProject + Copy + 'static) -> impl IntoElement {
+        let tab = move |id, label, n| {
+            option_button(
+                palette,
+                id,
+                label,
+                move || self.surface.get() == n,
+                move || self.surface.set(n),
+            )
+        };
+        view()
+            .gap_3()
+            .child(
+                view().items_start().child(
+                    option_group(palette)
+                        .child(tab("tsx-show-bar", "顶栏", 0))
+                        .child(tab("tsx-show-popup", "弹窗", 1))
+                        .child(tab("tsx-show-sidebar", "侧栏", 2)),
+                ),
+            )
+            .child(
+                view()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(move || palette().hairline)
+                    .bg(move || palette().panel)
+                    .child(dynamic(move || {
+                        let n = self.surface.get();
+                        if let Some(frame) = self.frame.get() {
+                            let surface = if n == 2 && !frame.sidebar.is_empty() {
+                                2
+                            } else if n > 0 && !frame.popup.is_empty() {
+                                1
+                            } else if n > 0 && !frame.sidebar.is_empty() {
+                                2
+                            } else {
+                                0
+                            };
+                            let nodes = [frame.bar, frame.popup, frame.sidebar]
+                                .into_iter()
+                                .nth(surface)
+                                .unwrap();
+                            let percent = filtered(&p(), &self.sample.get()).percent;
+                            return untracked(|| {
+                                crate::popup::custom::project(nodes, percent, move |i| {
+                                    self.event("button", surface, i)
+                                })
+                            });
+                        }
+                        hint(if self.running.get() {
+                            "等待组件首帧"
+                        } else {
+                            "预览会在独立进程中运行代码，使用模拟数据。请先确认来源可信。"
+                        })
+                        .into_element()
+                    })),
+            )
+            .child(when(
+                move || self.running.get(),
+                move || {
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(tool("tsx-click", "单击", move || {
+                            self.event("click", 0, 0)
+                        }))
+                        .child(tool("tsx-right", "右键", move || {
+                            self.event("right", 0, 0)
+                        }))
+                        .child(tool("tsx-middle", "中键", move || {
+                            self.event("middle", 0, 0)
+                        }))
+                        .child(tool("tsx-scroll-up", "上滚", move || {
+                            self.event("scroll_up", 0, 0)
+                        }))
+                        .child(tool("tsx-scroll-down", "下滚", move || {
+                            self.event("scroll_down", 0, 0)
+                        }))
+                },
+            ))
+    }
+}
