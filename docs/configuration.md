@@ -174,7 +174,7 @@ radius = 8
 backdrop = "off"
 ```
 
-三区共用一组组件名，每个最多出现一次。可用 `launcher`（启动器）、`workspaces`（工作区）、`title`（窗口标题）、`media`（媒体）、`center`（控制中心）、`clock`（时钟）、`volume`（音量）、`cpu`、`memory`（内存）。热重载时若有重复或未知组件，管理器保留上一次有效的配置。
+三区共用一组组件名，每个最多出现一次。可用 `launcher`（启动器）、`workspaces`（工作区）、`title`（窗口标题）、`media`（媒体）、`center`（控制中心）、`clock`（时钟）、`volume`（音量）、`cpu`、`memory`（内存）、`build`（构建状态）。热重载时若有重复或未知组件，管理器保留上一次有效的配置。
 
 点击时钟打开本地月历。按 ← 或 → 翻月，Home 回到今天。周一为每周第一天。
 
@@ -200,6 +200,38 @@ backdrop = "off"
 | `hide_single`、`icons` | 单窗口时隐藏、标题显示图标，默认均开启 |
 | `height`、`gap`、`radius` | 单行标题高度 20–56、与窗口间距 0–16、圆角 0–24，均按显示缩放调整 |
 | `backdrop` | `off` 纯色、`mica` 云母、`acrylic` 磨砂。与应用窗口的材质分开设置 |
+
+### 本地构建状态
+
+在「设置 → 状态栏 → 布局与组件」中选中「构建状态」，移入左、中或右区并保存。也可以在对应区域的数组中加入 `"build"`。默认隐藏，预览使用示例。顶栏会在空间不足时收起该组件。移回「已隐藏」或关闭顶栏后，Lattide 会停止读取并释放宿主进程。
+
+在构建脚本中调用 `lattidectl.exe build <状态> [有效秒数]`。支持 `running`、`success`、`warning` 和 `failed`。有效期为 1–3600 秒，默认 60 秒。长任务可以定期重新发布。以下 PowerShell 示例保留测试的退出码。
+
+```powershell
+$ctl = Join-Path $env:LOCALAPPDATA 'Programs\Lattide\lattidectl.exe'
+& $ctl build running 600
+cargo test
+$result = $LASTEXITCODE
+if ($result -eq 0) {
+    & $ctl build success 120
+} else {
+    & $ctl build failed 300
+}
+exit $result
+```
+
+`lattidectl build clear` 清除快照。发布端只写入当前用户的 `%LOCALAPPDATA%\Lattide\build.json`，管理器关闭时也可以发布。使用 `LATTIDE_CONFIG` 时，在配置文件完整路径末尾追加 `.build.json`。发布端与管理器需要使用相同的配置路径。多个构建共用一个位置，只显示最后一次发布。
+
+`lattidectl status` 的 `build` 字段会返回上述四个构建状态之一，或下列诊断值。
+
+| 值 | 含义 |
+| --- | --- |
+| `off` | 组件未显示，没有订阅 |
+| `starting` / `idle` | 宿主正在启动，或尚无快照 |
+| `stale` | 快照过期，需要重新发布 |
+| `invalid` / `oversize` | 内容校验失败，或超过 512 字节 |
+| `unavailable` | 快照无法读取 |
+| `disconnected` / `timeout` | 宿主断开或超时，Lattide 会自动重试 |
 
 ### 自动编组
 
