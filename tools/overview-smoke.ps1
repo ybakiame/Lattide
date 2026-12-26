@@ -97,12 +97,23 @@ try {
     if(!(Has-OverviewControl Button 'switcher-pin') -or (Has-OverviewControl Button 'window-second')){throw 'Expected one workspace window'}
     if((Find-StaticControl Text 'group-first').Current.Name -notmatch 'Chat'){throw 'Wrong workspace'}
     Save-Window "switcher-$env:LATTIDE_APPEARANCE"
+    Invoke-Row 'sort-program'
+    if((Find-StaticControl Text 'group-first').Current.Name -ne 'lattide.exe'){throw 'Programs not grouped'}
+    Invoke-Row 'overview-manage'
+    Invoke-Row 'member-first'
+    Invoke-Row 'group-save'
+    if(!(Has-OverviewControl Text 'group-error')){throw 'Accepted incomplete group'}
+    Invoke-Row 'group-cancel'
+    Invoke-Row 'sort-layout'
     Invoke-Row 'switcher-pin'
     Wait-Condition { (Get-Rect $h).x -gt $popup.x } 'pin to right edge'
     & $ctl workspace 1
     Wait-Condition { Has-OverviewControl Button 'window-second' } 'follow workspace'
     if((Find-StaticControl Text 'group-first').Current.Name -notmatch 'Code'){throw 'Workspace did not update'}
     Save-Window "sidebar-$env:LATTIDE_APPEARANCE"
+    Invoke-Row 'sort-title'
+    if(Has-OverviewControl Text 'group-second'){throw 'Title sort created extra heading'}
+    Invoke-Row 'sort-layout'
     Focus-Panel
     Invoke-Row 'window-first'
     Wait-Condition { [Demo]::GetForegroundWindow().ToInt64() -eq ((& $ctl watch --once|ConvertFrom-Json).windows|Where-Object {$_.active}).id } 'sidebar foreground'
@@ -190,6 +201,26 @@ try {
     if($code.Current.Name -notmatch "Code.*第 1 列.*2 个标签" -or $chat.Current.Name -notmatch "Chat"){throw "Incorrect workspace or column heading"}
     $current=Find-StaticControl Button "window-first"
     if($current.Current.Name -notmatch "已选中.*标签 1/2" -or $current.Current.Name -match "布局焦点"){throw "Inactive column lost its selected row"}
+    # A closed program remains editable. No process is launched on save.
+    $source=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+    [IO.File]::AppendAllText($env:LATTIDE_CONFIG,("`n[[window_groups]]`n"+'name = "Demo"'+"`n"+'apps = ["lattide.exe","offline.exe"]'+"`n"))
+    Invoke-Row 'sort-group'
+    Wait-Condition { (Find-StaticControl Text "group-first").Current.Name -eq "Demo" } "group reload"
+    Invoke-Row 'overview-manage'
+    Save-Window "group-editor-$env:LATTIDE_APPEARANCE"
+    Invoke-Row 'member-down'
+    Invoke-Row 'group-tabs'
+    Invoke-Row 'group-save'
+    $updated=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+    if($updated -notmatch 'offline.exe.*lattide.exe' -or $updated -notmatch 'tabbed = true'){throw 'Group update failed'}
+    Invoke-Row 'overview-manage'
+    Invoke-Row 'group-delete'
+    Invoke-Row 'group-delete'
+    if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'window_groups'){throw 'Group delete failed'}
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$source)
+    Invoke-Row 'sort-layout'
+    if($original -ne (Get-Columns)){throw 'Grouping ambiguous windows changed layout'}
+    Write-Output 'PASS overview, popup and sidebar grouping, order, save, deletion and ambiguity'
     $query=Find-StaticControl Edit "overview-query"
     $query.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("Code")
     Start-Sleep -Milliseconds 400
