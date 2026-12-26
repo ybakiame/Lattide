@@ -103,7 +103,9 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 Err(e) => error.set(e),
             },
         ))
-        .child(button(
+        .child(labelled_button(
+            "保存",
+            "settings-save",
             "保存",
             || true,
             move || match save_preferences(&save_path, source, draft) {
@@ -221,7 +223,7 @@ mod tests {
         app.wait_for_within("云母 · 96%", wait).unwrap();
         app.wait_for_within("有未保存的修改", wait).unwrap();
         app.press("id:page-columns").unwrap();
-        app.press("id:状态栏").unwrap();
+        app.press("id:nav-bar").unwrap();
         app.press("id:key-echo").unwrap();
         app.press("id:bar-media").unwrap();
         app.press("id:widget-hide").unwrap();
@@ -229,7 +231,7 @@ mod tests {
         app.press("id:bar").unwrap();
         app.press("id:启动器").unwrap();
         app.press("id:launcher-icons").unwrap();
-        app.press("id:保存").unwrap();
+        app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&open(&path).unwrap()).unwrap();
         assert_eq!(c.effects.material(true), Backdrop::Mica);
@@ -237,7 +239,7 @@ mod tests {
         assert!(c.page_columns && !c.key_echo && !c.bar_media);
         app.press("id:窗口").unwrap();
         std::fs::write(&path, lattide_config::DEFAULT).unwrap();
-        app.press("id:保存").unwrap();
+        app.press("id:settings-save").unwrap();
         app.wait_for_within("文件已更改，请重新加载", wait).unwrap();
         app.press("id:重新加载").unwrap();
         app.wait_for_within("已加载", wait).unwrap();
@@ -246,7 +248,7 @@ mod tests {
         app.press("id:下一条").unwrap();
         app.press("id:聚焦关闭").unwrap();
         app.press("id:caption-compat").unwrap();
-        app.press("id:保存").unwrap();
+        app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&open(&path).unwrap()).unwrap();
         assert_eq!(
@@ -258,14 +260,14 @@ mod tests {
         assert_eq!(c.effects.backdrop, Backdrop::Acrylic);
         app.press("id:新增规则").unwrap();
         app.type_text("id:exe", "new.exe").unwrap();
-        app.press("id:保存").unwrap();
+        app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         assert_eq!(
             Config::parse(&open(&path).unwrap()).unwrap().rules[2].exe,
             "new.exe"
         );
         app.press("id:删除").unwrap();
-        app.press("id:保存").unwrap();
+        app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         assert_eq!(Config::parse(&open(&path).unwrap()).unwrap().rules.len(), 2);
         app.press("id:应用分组").unwrap();
@@ -273,7 +275,7 @@ mod tests {
         app.type_text("id:group-name", "Test").unwrap();
         app.type_text("id:apps", "test.exe, foo.exe").unwrap();
         app.press("id:失焦云母").unwrap();
-        app.press("id:保存").unwrap();
+        app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&open(&path).unwrap()).unwrap();
         assert_eq!(c.resolve("FOO.exe").1.material(false), Backdrop::Mica);

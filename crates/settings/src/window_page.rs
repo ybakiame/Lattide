@@ -356,7 +356,7 @@ mod tests {
         ] {
             app.press(selector).unwrap();
         }
-        app.press("id:保存").unwrap();
+        app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&lattide_config::open(&path).unwrap()).unwrap();
         assert_eq!(c.tabs.mode, TabMode::Stacked);

@@ -54,7 +54,14 @@ pub fn sidebar(
                             move || page.get() == Page::Theme,
                             move || page.set(Page::Theme),
                         ))
-                        .child(dest("状态栏", icon::icons::SLIDERS, Page::Bar))
+                        .child(::ui::button::nav_button_named(
+                            palette,
+                            "nav-bar",
+                            "状态栏",
+                            icon::icons::SLIDERS,
+                            move || page.get() == Page::Bar,
+                            move || page.set(Page::Bar),
+                        ))
                         .child(dest("启动器", icon::icons::SEARCH, Page::Launcher)),
                 )
                 .child(
@@ -93,7 +100,13 @@ pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoEle
             move || page.get() == Page::Theme,
             move || page.set(Page::Theme),
         ))
-        .child(tab("状态栏", Page::Bar))
+        .child(labelled_button(
+            "状态栏",
+            "nav-bar",
+            "状态栏",
+            move || page.get() == Page::Bar,
+            move || page.set(Page::Bar),
+        ))
         .child(tab("启动器", Page::Launcher))
         .child(view().flex_1())
         .child(button("快捷键", || false, keys))

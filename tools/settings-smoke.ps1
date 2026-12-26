@@ -125,7 +125,7 @@ try{
         if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#B7B9DF'){throw 'undo theme'}
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'theme wrote before save'}
         Write-Output "PASS $theme preview, cancel, restore and undo"
-        Press-Button '状态栏'
+        Invoke-ControlId 'nav-bar'
         Invoke-ControlId 'bar-panels'
         Invoke-ControlId 'panel-compact'
         if((Find-StaticControl Text 'panel-sizes').Current.Name -notmatch '328 px'){throw 'compact volume width'}
@@ -151,6 +151,10 @@ try{
         $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
         $scroll.SetScrollPercent(-1,100)
         Start-Sleep -Milliseconds 450
+        Invoke-ControlId 'bar-build'
+        Invoke-ControlId 'widget-right'
+        Save-Window "build-$theme"
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match '"build"'){throw 'Build preview wrote configuration'}
         Invoke-ControlId 'bar-volume'
         Invoke-ControlId 'widget-right'
         Invoke-ControlId 'bar-clock'
@@ -175,10 +179,11 @@ try{
         Start-Sleep -Milliseconds 350
         Save-Window "launcher-settings-$theme"
         Press-Button '窗口'
-        Press-Button '保存'
+        Invoke-ControlId 'settings-save'
         $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
         if($shell -notmatch 'active_border = "#A78BFA"' -or $shell -match '#FB7185'){throw 'saved colors'}
         if($shell -notmatch 'title_action = "sidebar"'){throw 'Missing title click behavior'}
+        if($shell -notmatch '(?m)^widgets = \[[^\]]*"build"'){throw 'Missing build status widget'}
         if($shell -notmatch '(?m)^widgets = \[[^\]]*"volume"'){throw 'Missing right-side volume widget'}
         if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#414855"'){throw 'Widget edits missing'}
         if($shell -notmatch '(?s)\[panels\].*width = "wide"' -or $shell -notmatch 'accent_line = true' -or $shell -notmatch 'gap = 12'){throw 'Missing panel settings'}
@@ -210,7 +215,7 @@ try{
         Save-Window "rules-$theme"
         Press-Button '下一条'
         Press-Button '聚焦云母'
-        Press-Button '保存'
+        Invoke-ControlId 'settings-save'
         if(!([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match '(?s)inactive_backdrop = "mica".*WindowsTerminal.exe.*active_backdrop = "mica"')){throw "save"}
         Write-Output "PASS $theme settings and per-app save"
         Check-Chrome
