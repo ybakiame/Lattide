@@ -97,6 +97,8 @@ pub mod button;
 pub mod callout;
 pub mod chip;
 pub mod chrome;
+#[cfg(feature = "code-editor")]
+pub mod code_editor;
 pub mod data;
 pub mod icon;
 pub mod input;

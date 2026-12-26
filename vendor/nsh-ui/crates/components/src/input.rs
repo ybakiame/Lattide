@@ -89,8 +89,8 @@ impl<P> Input<P> {
     }
 }
 
-impl<P: Palette> IntoElement for Input<P> {
-    fn into_element(self) -> AnyElement {
+impl<P: Palette> Input<P> {
+    pub(crate) fn build(self) -> nsh_base::Input {
         let p = self.palette;
         let label = self.label;
         let invalid = self.invalid;
@@ -142,6 +142,12 @@ impl<P: Palette> IntoElement for Input<P> {
         if let Some(on_submit) = self.on_submit {
             el = el.on_submit(move |s: &str| on_submit(s));
         }
-        el.into_element()
+        el
+    }
+}
+
+impl<P: Palette> IntoElement for Input<P> {
+    fn into_element(self) -> AnyElement {
+        self.build().into_element()
     }
 }

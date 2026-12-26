@@ -339,45 +339,90 @@ pub fn choice(
         )
 }
 
+fn script_completions() -> Vec<::ui::code_editor::CodeCompletion> {
+    use ::ui::code_editor::CodeCompletion as Entry;
+    let mut entries = vec![
+        Entry::new("event", "当前事件名，与 data.event 相同"),
+        Entry::new("data", "本次事件的组件数据"),
+        Entry::new("state", "本实例在事件之间保留的 JSON 对象"),
+        Entry::snippet(
+            "return",
+            "return { text: ${1:data.clock}, visible: ${2:true} };$0",
+            "返回组件文本与可见状态",
+        ),
+        Entry::snippet(
+            "if",
+            "if (event === '${1:click}') {\n  ${2:state.count = (state.count || 0) + 1;}\n}$0",
+            "响应组件事件",
+        ),
+    ];
+    entries.extend(
+        [
+            ("init", "首次运行"),
+            ("tick", "定时刷新"),
+            ("click", "主键单击"),
+            ("right", "右键单击"),
+            ("middle", "中键单击"),
+            ("scroll_up", "滚轮向上"),
+            ("scroll_down", "滚轮向下"),
+            ("button", "面板按钮，编号见 data.button"),
+        ]
+        .map(|(name, note)| Entry::new(name, note)),
+    );
+    entries.extend(
+        [
+            ("name", "组件名"),
+            ("value", "数据源值"),
+            ("detail", "数据详情"),
+            ("percent", "进度值或 null"),
+            ("status", "数据状态"),
+            ("state", "是否处于切换状态"),
+            ("workspace", "当前工作区编号"),
+            ("windows", "窗口数量"),
+            ("clock", "时钟文本"),
+            ("time", "含秒的时间"),
+            ("date", "日期"),
+            ("cpu", "处理器使用率"),
+            ("memory", "内存使用率"),
+            ("title", "当前窗口标题"),
+            ("volume", "音量"),
+            ("build", "构建状态"),
+            ("media", "媒体信息"),
+            ("event", "当前事件名"),
+            ("button", "面板按钮编号，从 1 开始"),
+        ]
+        .map(|(name, note)| Entry::new(format!("data.{name}"), note)),
+    );
+    entries.extend(
+        [
+            ("text", "返回文本，供 {script} 显示"),
+            ("detail", "返回详情文本"),
+            ("percent", "返回 0 到 100 的整数进度"),
+            ("foreground", "返回文字颜色 #RRGGBB"),
+            ("background", "返回背景颜色 #RRGGBB"),
+            ("visible", "返回 true 显示或 false 隐藏组件"),
+            ("action", "仅在当前事件未绑定动作时请求动作"),
+        ]
+        .map(|(name, note)| Entry::new(name, note)),
+    );
+    entries
+}
+
 pub fn javascript_editor(
     value: impl Fn() -> String + 'static,
     change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
-    // The app can pin a light palette while Windows and NSH are dark (or vice
-    // versa). Editor draws its rows and gutter separately from the outer view.
-    use nsh_base::{editor::EditorStyles, text_view::PartStyle};
-    use nsh_core::element::StyleRefinement;
-    let styles = move || {
-        let p = palette();
-        let ink = |c: AdaptiveColor| PartStyle(StyleRefinement::default().text_color(c).into());
-        let fill = |c: AdaptiveColor| PartStyle(StyleRefinement::default().bg(c).into());
-        let mut styles = EditorStyles::default();
-        styles.line = Some(ink(p.text));
-        styles.line_number = Some(ink(p.muted));
-        styles.active_line_number = Some(ink(p.primary));
-        styles.active_line = Some(fill(p.inset));
-        styles.caret = Some(fill(p.text));
-        styles.indent_guide = Some(fill(p.hairline));
-        styles.selection = Some(fill(p.primary.opacity(0.22)));
-        styles
-    };
-    nsh_base::editor()
-        .test_id("custom-script")
-        .accessibility_label("组件 JavaScript 函数体")
-        .value(move || SharedString::from(value()))
-        .language("javascript")
-        .styles(styles)
-        .highlighting(false)
-        .text_color(move || palette().text)
-        .bg(move || palette().panel)
-        .border_1()
-        .border_color(move || palette().border)
-        .rounded_lg()
-        .focus_within(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
-        .soft_wrap(true)
-        .tab_size(2u32)
-        .h(px(216.))
-        .on_change(move |v: &SharedString| change(v))
+    use ::ui::code_editor::{CodeEditor, CodeLabels, CodeLanguage, sync_syntax_palette};
+    sync_syntax_palette(palette);
+    CodeEditor::new(
+        "custom-script",
+        "组件 JavaScript 函数体",
+        CodeLanguage::JavaScript,
+        palette,
+    )
+    .labels(CodeLabels::ZH_CN)
+    .completions(script_completions())
+    .render(value, change)
 }
 
 #[cfg(test)]
@@ -394,8 +439,13 @@ mod tests {
                     global::<ActiveTheme>().set(ActiveTheme(appearance, operator_palette(&colors)));
                 };
                 pin(false);
+                let source = signal("first\nsecond\nreturn".to_owned());
                 view()
-                    .child(javascript_editor(|| "first\nsecond".into(), |_| {}))
+                    .child(javascript_editor(
+                        move || source.get(),
+                        move |value| source.set(value.into()),
+                    ))
+                    .child(text(move || format!("draft {:?}", source.get())))
                     .child(named_button(
                         "深色",
                         "script-dark",
@@ -405,8 +455,7 @@ mod tests {
             })
             .into_element()
     }
-    #[test]
-    fn script_uses_the_app_palette_even_when_windows_is_dark() {
+    fn start_script_editor() -> nsh_testing::Headless {
         let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<ScriptEditor>());
         cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
         cfg.environment.os = nsh_core::platform::Os::Windows;
@@ -415,15 +464,30 @@ mod tests {
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         app.wait_for_within("second", std::time::Duration::from_secs(2))
             .unwrap();
+        app
+    }
+    #[test]
+    fn script_uses_the_app_palette_even_when_windows_is_dark() {
+        let mut app = start_script_editor();
         for dark in [false, true] {
             if dark {
                 app.press("id:script-dark").unwrap();
             }
             let colors = lattide_desktop_shell::panel_colors(Default::default(), dark);
+            app.wait_until(
+                "keyword highlighted",
+                std::time::Duration::from_secs(4),
+                |screen| {
+                    screen
+                        .span_style("id:custom-script >> text:return")
+                        .is_ok_and(|ink| ink.color.0 >> 8 == colors.accent)
+                },
+            )
+            .unwrap();
             let screen = app.screen();
             let ink = |label| screen.span_style(label).unwrap().color.0 >> 8;
-            assert_eq!(ink("first"), colors.text);
-            assert_eq!(ink("second"), colors.text);
+            assert_eq!(ink("id:custom-script >> text:first"), colors.text);
+            assert_eq!(ink("id:custom-script >> text:second"), colors.text);
             assert_eq!(ink("id:custom-script >> text:1"), colors.accent);
             assert_eq!(ink("id:custom-script >> text:2"), colors.muted);
             let fill = screen
@@ -433,6 +497,123 @@ mod tests {
                 .background_color;
             assert_eq!(fill.map(|v| v >> 8), Some(colors.panel));
         }
+    }
+    #[test]
+    fn script_shortcuts_complete_members_and_search_the_controlled_document() {
+        let mut app = start_script_editor();
+        let id = "id:custom-script";
+        app.type_text(id, "").unwrap();
+        app.press_key("ctrl+a").unwrap();
+        app.type_text(id, "data.cl").unwrap();
+        app.wait_for("时钟文本").unwrap();
+        app.press_key("escape").unwrap();
+        app.press_key("ctrl+space").unwrap();
+        app.wait_for("时钟文本").unwrap();
+        app.press_key("tab").unwrap();
+        app.wait_for("draft \"data.clock\"").unwrap();
+        app.press_key("ctrl+f").unwrap();
+        for c in ["c", "l", "o", "c", "k"] {
+            app.press_key(c).unwrap();
+        }
+        assert_eq!(
+            app.screen().input_field_text("id:custom-script-find"),
+            Ok(Some("clock"))
+        );
+        app.press("id:custom-script-next").unwrap();
+        app.wait_for("1/1").unwrap();
+        app.press("id:custom-script-previous").unwrap();
+        app.wait_for("1/1").unwrap();
+    }
+    #[test]
+    fn script_toolbar_opens_suggestions_from_the_search_field() {
+        let mut app = start_script_editor();
+        app.type_text("id:custom-script-find", "return").unwrap();
+        app.press("id:custom-script-complete").unwrap();
+        app.wait_for("面板按钮，编号见 data.button").unwrap();
+    }
+    #[test]
+    fn script_snippet_accepts_chinese_in_the_first_placeholder() {
+        let mut app = start_script_editor();
+        let id = "id:custom-script";
+        app.type_text(id, "").unwrap();
+        app.press_key("ctrl+a").unwrap();
+        app.type_text(id, "ret").unwrap();
+        app.wait_for("返回组件文本与可见状态").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("draft \"return { text: data.clock, visible: true };\"")
+            .unwrap();
+        app.compose(id, "shijian").unwrap();
+        app.wait_for("draft \"return { text: data.clock, visible: true };\"")
+            .unwrap();
+        app.compose(id, "时间").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("draft \"return { text: 时间, visible: true };\"")
+            .unwrap();
+    }
+    #[component]
+    fn TsxTestEditor() -> impl IntoElement {
+        use ::ui::code_editor::{
+            CodeCompletion, CodeDiagnostic, CodeEditor, CodeLabels, CodeLanguage,
+        };
+        nsh_core::element::desktop::window()
+            .id("tsx-editor")
+            .content(|| {
+                ::ui::code_editor::sync_syntax_palette(palette);
+                let source = signal("return <Label>\n🙂时!\n</Label>".to_string());
+                view()
+                    .child(
+                        CodeEditor::new("tsx-source", "组件源码", CodeLanguage::Tsx, palette)
+                            .labels(CodeLabels::ZH_CN)
+                            .height(184.)
+                            .completions(vec![CodeCompletion::snippet(
+                                "Row",
+                                "<Row>$0</Row>",
+                                "横向布局",
+                            )])
+                            .diagnostics(move || {
+                                if source.with(|s| s.contains('!')) {
+                                    vec![CodeDiagnostic::error(2, 4, "不支持此字符")]
+                                } else {
+                                    vec![]
+                                }
+                            })
+                            .render(move || source.get(), move |v| source.set(v.into())),
+                    )
+                    .child(text(move || format!("draft {:?}", source.get())))
+            })
+            .into_element()
+    }
+    #[test]
+    fn tsx_diagnostic_focuses_the_utf16_column_and_tag_snippet_keeps_one_bracket() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<TsxTestEditor>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.environment.color_scheme = nsh_core::platform::ColorScheme::Light;
+        cfg.viewport = Size::new(px(500.), px(400.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        app.wait_for("id:tsx-source-problem-0").unwrap();
+        let accent = lattide_desktop_shell::panel_colors(Default::default(), false).accent;
+        app.wait_until(
+            "TSX keyword highlighted",
+            std::time::Duration::from_secs(4),
+            |screen| {
+                screen
+                    .span_style("id:tsx-source >> text:return")
+                    .is_ok_and(|ink| ink.color.0 >> 8 == accent)
+            },
+        )
+        .unwrap();
+        app.press("id:tsx-source-problem-0").unwrap();
+        app.press_key("delete").unwrap();
+        app.wait_for(r#"draft "return <Label>\n🙂时\n</Label>""#)
+            .unwrap();
+        app.wait_for_gone("id:tsx-source-problem-0", std::time::Duration::from_secs(1))
+            .unwrap();
+        app.press_key("ctrl+a").unwrap();
+        app.type_text("id:tsx-source", "<Ro").unwrap();
+        app.wait_for("横向布局").unwrap();
+        app.press_key("tab").unwrap();
+        app.wait_for("draft \"<Row></Row>\"").unwrap();
     }
     #[component]
     fn SearchPager() -> impl IntoElement {

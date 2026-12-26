@@ -13,6 +13,7 @@ unsafe_code = "forbid"
 lucide = ["dep:nsh-icon-lucide"]
 default = []
 rich-editor = ["nsh-base/rich-editor"]
+code-editor = ["nsh-base/editor", "nsh-base/highlight"]
 
 [dependencies]
 nsh-icon-lucide = { version = "=0.2.6", optional = true }
