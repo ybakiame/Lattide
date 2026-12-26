@@ -108,7 +108,14 @@ try {
             if ($root.Current.ProcessId -ne $p.Id) { throw 'Window owner mismatch' }
             $before = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
             Invoke-WidgetControl 'nav-bar'
-            Invoke-WidgetControl 'bar-custom'
+            Save-Window "layout-$theme"
+            Invoke-WidgetControl 'widget-library'
+            Invoke-WidgetControl 'library-builtins'
+            Save-Window "catalog-$theme"
+            Invoke-WidgetControl 'library-clock'
+            Invoke-WidgetControl 'bar-library'
+            Invoke-WidgetControl 'library-templates'
+            Save-Window "templates-$theme"
             Invoke-WidgetControl 'custom-counter'
             Save-Window "counter-$theme"
             Invoke-WidgetControl 'custom-panel'
@@ -128,6 +135,7 @@ try {
             if ($package -match 'script_enabled\s*=\s*true|widget_sources' -or $package -notmatch 'state\.n' -or $package -notmatch '新条目') { throw 'Incorrect widget export' }
             Invoke-WidgetControl 'custom-duplicate'
             Test-WidgetCount 2 1
+            Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'custom-import'
             Set-WidgetFile $share
             Test-WidgetCount 3 1
@@ -140,12 +148,16 @@ try {
             Save-Window "editor-board-$theme"
             Test-WidgetCount 3 1
             if ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -notmatch '(?m)^widgets_left\s*=\s*\[[^\]]*"custom\.widget_3"') { throw 'Missing placement' }
-            Invoke-WidgetControl 'widget-edit'
+            Invoke-WidgetControl 'bar-library'
+            Invoke-WidgetControl 'library-mine'
+            Save-Window "mine-$theme"
+            Invoke-WidgetControl 'library-edit-widget_3'
             Invoke-WidgetControl 'custom-remove'
             Invoke-WidgetControl 'custom-confirm'
             Test-WidgetCount 2 1
             $pulse = Join-Path $temp 'pulse.toml'
             Copy-Item -LiteralPath "$PSScriptRoot/../docs/widgets/pulse.toml" -Destination $pulse
+            Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'custom-import'
             Set-WidgetFile $pulse
             $grant = (Get-WidgetControl 'tsx-enable').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)

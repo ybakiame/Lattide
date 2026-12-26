@@ -112,7 +112,8 @@ try {
             $settings = Start-Process $exe -WorkingDirectory $Bin -PassThru
             $root = Get-TestWindow $settings 'nav-bar'
             Invoke-WidgetControl 'nav-bar'
-            Invoke-WidgetControl 'bar-custom'
+            Invoke-WidgetControl 'bar-library'
+            Invoke-WidgetControl 'library-edit-pulse'
             Invoke-WidgetControl 'custom-studio'
             $studio = Get-LaunchedStudio $settings
             $root = Get-TestWindow $studio 'tsx-run'

@@ -142,11 +142,14 @@ try{
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'panel preview wrote before save'}
         Write-Output "PASS $theme panel widths, preview, reset and local mute"
         Invoke-ControlId 'bar-layout'
+        Invoke-ControlId 'bar-title'
         Invoke-ControlId 'title-sidebar'
+        Invoke-ControlId 'bar-appearance'
         Press-Button '悬浮圆角'
         Find-Control Slider '外边距' |Out-Null
         Find-Control Slider '状态栏圆角' |Out-Null
         Save-Window "bar-$theme"
+        Invoke-ControlId 'bar-layout'
         $pane=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
         $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
         $scroll.SetScrollPercent(-1,100)
