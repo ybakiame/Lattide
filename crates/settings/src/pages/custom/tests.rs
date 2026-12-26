@@ -35,7 +35,8 @@ fn visual_editor_roundtrip() {
         &mut app,
         &[
             "nav-bar",
-            "bar-custom",
+            "bar-library",
+            "library-templates",
             "custom-counter",
             "custom-script-tab",
             "custom-script-enabled",
@@ -135,9 +136,26 @@ fn visual_editor_roundtrip() {
         ],
     );
     assert_eq!(disk().custom_widgets.len(), 1);
-    press(&mut app, &["custom-monitor", "custom-panel"]);
+    press(
+        &mut app,
+        &[
+            "bar-library",
+            "library-templates",
+            "custom-monitor",
+            "custom-panel",
+        ],
+    );
     app.wait_for_within("系统概况", WAIT).unwrap();
-    press(&mut app, &["custom-add", "bar-layout", "重新加载"]);
+    press(
+        &mut app,
+        &[
+            "bar-library",
+            "library-templates",
+            "custom-add",
+            "bar-layout",
+            "重新加载",
+        ],
+    );
     app.wait_for_within("已加载", WAIT).unwrap();
     press(
         &mut app,
@@ -153,11 +171,16 @@ fn visual_editor_roundtrip() {
     app.on_open_dialog(vec![share.clone()]).unwrap();
     press(
         &mut app,
-        &["custom-import", "custom-basic", "settings-save"],
+        &[
+            "bar-library",
+            "custom-import",
+            "custom-basic",
+            "settings-save",
+        ],
     );
     assert!(!disk().custom_widgets[0].script_enabled);
     std::fs::write(share, "version = 'not a valid package'").unwrap();
-    press(&mut app, &["custom-import"]);
+    press(&mut app, &["bar-library", "custom-import"]);
     app.wait_for_within("组件分享包格式错误，请检查字段和动作", WAIT)
         .unwrap();
     press(&mut app, &["settings-save"]);
@@ -167,7 +190,12 @@ fn visual_editor_roundtrip() {
     app.on_open_dialog(vec![file]).unwrap();
     press(
         &mut app,
-        &["custom-import", "tsx-show-sidebar", "settings-save"],
+        &[
+            "bar-library",
+            "custom-import",
+            "tsx-show-sidebar",
+            "settings-save",
+        ],
     );
     let imported = disk();
     let pulse = imported.custom_widgets.last().unwrap();
@@ -201,7 +229,7 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     // A 700 pt settings window uses 212 pt for navigation.
     cfg.viewport = Size::new(px(488.), px(1400.));
     let mut app = Headless::start(cfg).unwrap();
-    press(&mut app, &["bar-custom"]);
+    press(&mut app, &["bar-library", "library-edit-widget"]);
     for id in [
         "bar-panels",
         "custom-script-tab",
@@ -237,6 +265,8 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     press(
         &mut app,
         &[
+            "bar-library",
+            "library-templates",
             "custom-add",
             "custom-select",
             "custom-select-widget",
@@ -273,7 +303,15 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     app.press_key("down").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for_within("打开弹窗", WAIT).unwrap();
-    press(&mut app, &["custom-counter", "custom-script-tab"]);
+    press(
+        &mut app,
+        &[
+            "bar-library",
+            "library-templates",
+            "custom-counter",
+            "custom-script-tab",
+        ],
+    );
     for id in [
         "custom-script",
         "custom-script-enabled",

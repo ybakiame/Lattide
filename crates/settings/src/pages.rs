@@ -206,7 +206,9 @@ fn desktop_preview(draft: Signal<Config>) -> impl IntoElement {
 #[derive(Clone, Copy, PartialEq)]
 enum BarTab {
     Layout,
-    Custom,
+    Library,
+    Details,
+    Appearance,
     Panels,
 }
 
@@ -215,12 +217,16 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
     use lattide_config::Widget;
     let active = signal(Layout);
     let selected = signal(Widget::Clock);
+    let library = custom::Editor::new(draft, selected, active);
     effect(move || {
         // A reload or deletion can invalidate both the board and the inspector.
         if let Widget::Custom(id) = selected.get()
             && draft.with(|c| c.custom(id).is_none())
         {
             selected.set(Widget::Clock);
+            if active.get() == Details {
+                active.set(Library);
+            }
         }
     });
     let tab = move |id, label, target| {
@@ -228,7 +234,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             palette,
             id,
             label,
-            move || active.get() == target,
+            move || active.get() == target || (target == Layout && active.get() == Details),
             move || active.set(target),
         )
     };
@@ -249,26 +255,31 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
                     "状态栏",
                     move || -> SharedString {
                         match active.get() {
-                            Layout => "布局、组件与点击行为",
-                            Custom => "编辑与分享小组件",
-                            Panels => "面板宽度、间距和装饰线",
+                            Layout => "排列与样式",
+                            Library => "添加与导入",
+                            Details => "编辑组件",
+                            Appearance => "显示与间距",
+                            Panels => "弹窗与侧栏",
                         }
                         .into()
                     },
                 )))
                 .child(
                     option_group(palette)
-                        .child(tab("bar-layout", "布局与组件", Layout))
-                        .child(tab("bar-custom", "自定义", Custom))
-                        .child(tab("bar-panels", "弹出面板", Panels)),
+                        .child(tab("bar-layout", "编排", Layout))
+                        .child(tab("bar-library", "组件库", Library))
+                        .child(tab("bar-appearance", "外观", Appearance))
+                        .child(tab("bar-panels", "面板", Panels)),
                 ),
         )
         .child(dynamic(move || {
             let tab = active.get();
             untracked(|| {
                 let body = match tab {
-                    Layout => bar_layout(draft, selected, active).into_element(),
-                    Custom => custom::editor(draft, selected, active).into_element(),
+                    Layout => bar_editor::editor(draft, selected, active).into_element(),
+                    Library => library.catalog().into_element(),
+                    Details => library.details().into_element(),
+                    Appearance => bar_appearance(draft).into_element(),
                     Panels => panels::editor(draft).into_element(),
                 };
                 scroll()
@@ -278,11 +289,7 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             })
         }))
 }
-fn bar_layout(
-    draft: Signal<Config>,
-    selected: Signal<lattide_config::Widget>,
-    active: Signal<BarTab>,
-) -> impl IntoElement {
+fn bar_appearance(draft: Signal<Config>) -> impl IntoElement {
     let enabled = move || draft.with(|c| c.bar);
     let floating = move || draft.with(|c| c.bar_floating);
     let mode = move |label, f| {
@@ -294,16 +301,6 @@ fn bar_layout(
             move || draft.update(|c| c.bar_floating = f),
         )
     };
-    let title_option = move |action, id, label| {
-        option_button(
-            palette,
-            id,
-            label,
-            move || draft.with(|c| c.title_action == action),
-            move || draft.update(|c| c.title_action = action),
-        )
-    };
-    use lattide_config::TitleAction;
     let toggle = switch(
         palette,
         || "顶部状态栏".into(),
@@ -313,92 +310,62 @@ fn bar_layout(
     )
     .test_id("bar");
     let preview = desktop_preview(draft);
-    view()
-        .gap_6()
-        .child(preview)
-        .child(
-            section("显示与布局")
-                .child(
-                    setting_row(palette, "顶部状态栏", toggle)
-                        .help("全屏时自动隐藏")
+    view().gap_6().child(preview).child(
+        section("显示与布局")
+            .child(
+                setting_row(palette, "顶部状态栏", toggle)
+                    .help("全屏时自动隐藏")
+                    .divided(true),
+            )
+            .child(when(enabled, move || {
+                view()
+                    .child(
+                        setting_row(
+                            palette,
+                            "显示模式",
+                            option_group(palette)
+                                .child(mode("贴边", false))
+                                .child(mode("悬浮圆角", true)),
+                        )
                         .divided(true),
-                )
-                .child(when(enabled, move || {
-                    view()
-                        .child(
-                            setting_row(
+                    )
+                    .child(
+                        setting_row(
+                            palette,
+                            "快捷键回显",
+                            switch(
                                 palette,
-                                "显示模式",
-                                option_group(palette)
-                                    .child(mode("贴边", false))
-                                    .child(mode("悬浮圆角", true)),
+                                || "快捷键回显".into(),
+                                move || draft.with(|c| c.key_echo),
+                                || false,
+                                move |v| draft.update(|c| c.key_echo = v),
                             )
-                            .divided(true),
+                            .test_id("key-echo"),
                         )
-                        .child(
-                            setting_row(
+                        .help("在状态栏短暂显示 Lattide 快捷键和动作")
+                        .divided(true),
+                    )
+                    .child(when(floating, move || {
+                        view()
+                            .child(numeric_row(
                                 palette,
-                                "快捷键回显",
-                                switch(
-                                    palette,
-                                    || "快捷键回显".into(),
-                                    move || draft.with(|c| c.key_echo),
-                                    || false,
-                                    move |v| draft.update(|c| c.key_echo = v),
-                                )
-                                .test_id("key-echo"),
-                            )
-                            .help("在状态栏短暂显示 Lattide 快捷键和动作")
-                            .divided(true),
-                        )
-                        .child(
-                            setting_row(
+                                "外边距",
+                                (2., 32., 1.),
+                                " px",
+                                move || draft.with(|c| c.bar_margin as f64),
+                                move |v| draft.update(|c| c.bar_margin = v as _),
+                            ))
+                            .child(numeric_row(
                                 palette,
-                                "点击窗口标题",
-                                option_group(palette)
-                                    .child(title_option(
-                                        TitleAction::Switcher,
-                                        "title-switcher",
-                                        "弹窗",
-                                    ))
-                                    .child(title_option(
-                                        TitleAction::Sidebar,
-                                        "title-sidebar",
-                                        "侧栏",
-                                    ))
-                                    .child(title_option(
-                                        TitleAction::Overview,
-                                        "title-overview",
-                                        "概览",
-                                    )),
-                            )
-                            .help("弹窗和侧栏显示当前工作区，概览显示全部工作区")
-                            .divided(true),
-                        )
-                        .child(when(floating, move || {
-                            view()
-                                .child(numeric_row(
-                                    palette,
-                                    "外边距",
-                                    (2., 32., 1.),
-                                    " px",
-                                    move || draft.with(|c| c.bar_margin as f64),
-                                    move |v| draft.update(|c| c.bar_margin = v as _),
-                                ))
-                                .child(numeric_row(
-                                    palette,
-                                    "状态栏圆角",
-                                    (2., 18., 1.),
-                                    " px",
-                                    move || draft.with(|c| c.bar_radius as f64),
-                                    move |v| draft.update(|c| c.bar_radius = v as _),
-                                ))
-                        }))
-                })),
-        )
-        .child(when(enabled, move || {
-            bar_editor::editor(draft, selected, active)
-        }))
+                                "状态栏圆角",
+                                (2., 18., 1.),
+                                " px",
+                                move || draft.with(|c| c.bar_radius as f64),
+                                move |v| draft.update(|c| c.bar_radius = v as _),
+                            ))
+                    }))
+            })),
+    )
 }
 
 pub fn launcher(draft: Signal<Config>) -> impl IntoElement {

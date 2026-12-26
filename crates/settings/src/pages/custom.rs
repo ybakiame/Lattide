@@ -1,5 +1,7 @@
 //! One selected instance across the arrangement board and the custom inspector.
-//! All controls edit the settings draft. Preview never executes user code.
+//! All controls edit one draft. Running a TSX preview is opt-in.
+mod catalog;
+pub(super) use catalog::summary;
 mod panel;
 mod project;
 mod sharing;
@@ -12,13 +14,30 @@ use lattide_config::{CustomWidget, NodeKind, Widget, WidgetAction, WidgetId, Wid
 use nsh_base::SelectItem;
 
 #[derive(Clone, Copy)]
-struct Editor {
+pub(super) struct Editor {
+    active: Signal<BarTab>,
+    filter: Signal<catalog::Filter>,
+    query: Signal<String>,
     draft: Signal<Config>,
     selected: Signal<Widget>,
     message: Signal<String>,
 }
 
 impl Editor {
+    pub(super) fn new(
+        draft: Signal<Config>,
+        selected: Signal<Widget>,
+        active: Signal<BarTab>,
+    ) -> Self {
+        Self {
+            draft,
+            selected,
+            active,
+            filter: signal(catalog::Filter::All),
+            query: signal(String::new()),
+            message: signal(String::new()),
+        }
+    }
     fn select(self, id: WidgetId) {
         self.selected.set(Widget::Custom(id));
         self.message.set(String::new());
@@ -27,6 +46,7 @@ impl Editor {
         self.draft.update(|c| match create(c) {
             Ok(id) => {
                 self.select(id);
+                self.active.set(BarTab::Details);
                 if c.custom(id).is_some_and(|w| w.tsx.is_some()) {
                     self.message
                         .set("已添加独立副本。预览会运行代码，请先确认来源可信。".into());
@@ -71,130 +91,81 @@ fn note(value: impl IntoReactive<SharedString>) -> impl IntoElement {
         .text_size(scaled_text(13.5))
 }
 
-pub(super) fn editor(
-    draft: Signal<Config>,
-    selected: Signal<Widget>,
-    active: Signal<BarTab>,
-) -> impl IntoElement {
-    let editor = Editor {
-        draft,
-        selected,
-        message: signal(String::new()),
-    };
-    let current = computed(move || {
-        draft.with(|c| {
-            if let Widget::Custom(id) = selected.get()
-                && c.custom(id).is_some()
-            {
-                return Some(id);
-            }
-            c.custom_widgets.first().map(|w| w.id)
-        })
-    });
-    // Loading a different program from disk invalidates an open preview,
-    // even when the same instance is still selected.
-    let inspected = computed(move || {
-        current
-            .get()
-            .map(|id| (id, draft.with(|c| c.custom(id).and_then(|w| w.tsx.clone()))))
-    });
-    let create = |label, id, template| {
-        tool(id, label, move || {
-            editor.insert(|c| templates::create(c, template))
-        })
-    };
-    let tools = view()
-        .flex_row()
-        .flex_wrap()
-        .gap_2()
-        .child(create("新建", "custom-add", templates::Template::Basic))
-        .child(create(
-            "系统监控",
-            "custom-monitor",
-            templates::Template::Monitor,
-        ))
-        .child(create(
-            "计数器",
-            "custom-counter",
-            templates::Template::Counter,
-        ))
-        .child(tool("custom-tsx", "新建 TSX", move || {
-            editor.insert(|c| c.import_custom(crate::studio::EXAMPLE))
-        }))
-        .child(tool("custom-import", "导入", move || {
-            sharing::import(editor)
-        }));
-    view()
-        .gap_4()
-        .child(
-            section("自定义组件")
-                .description(move || -> SharedString {
-                    if !draft.with(|c| c.bar) {
-                        return "状态栏已关闭，可先编辑，再到布局页开启。".into();
-                    }
-                    if current.get().is_none() {
-                        "新建组件、从模板开始或导入 TOML。新组件放在右区。".into()
-                    } else {
-                        "新建或导入会添加独立实例，脚本默认关闭。".into()
-                    }
-                })
-                .child(view().px_5().pb_3().child(tools))
-                .child(when(
-                    move || current.get().is_some(),
-                    move || {
-                        setting_row(
-                            palette,
-                            "当前组件",
-                            choice(
-                                "custom-select",
-                                "当前组件",
-                                move || {
-                                    draft.with(|c| {
-                                        c.custom_widgets
-                                            .iter()
-                                            .map(|w| {
-                                                SelectItem::new(
-                                                    w.id.as_str().to_owned(),
-                                                    format!("{} · {}", w.name, w.id.as_str()),
-                                                )
-                                            })
-                                            .collect()
-                                    })
-                                },
-                                move || {
-                                    current
-                                        .get()
-                                        .map(|id| id.as_str().to_owned())
-                                        .unwrap_or_default()
-                                },
-                                move |key| {
-                                    if let Ok(id) = WidgetId::parse(key) {
-                                        editor.select(id);
-                                    }
-                                },
-                            ),
-                        )
-                        .divided(true)
-                    },
-                ))
-                .child(when(
-                    move || !editor.message.with(String::is_empty),
-                    move || {
-                        text(move || editor.message.get())
-                            .text_size(scaled_text(13.5))
-                            .text_color(move || palette().text)
-                            .px_5()
-                            .pb_3()
-                            .test_id("custom-message")
-                    },
-                )),
+impl Editor {
+    fn feedback(self) -> impl IntoElement {
+        when(
+            move || !self.message.with(String::is_empty),
+            move || {
+                text(move || self.message.get())
+                    .text_size(scaled_text(13.5))
+                    .text_color(move || palette().text)
+                    .test_id("custom-message")
+            },
         )
-        .child(dynamic(move || match inspected.get() {
-            Some((id, _)) => {
-                untracked(|| inspector(Instance { editor, id }, active).into_element())
-            }
-            None => sources::permissions(editor).into_element(),
-        }))
+    }
+    pub(super) fn details(self) -> impl IntoElement {
+        let editor = self;
+        let Self {
+            draft,
+            selected,
+            active,
+            ..
+        } = self;
+        // A program replaced by an external save needs a new opt-in preview.
+        let inspected = computed(move || {
+            draft.with(|c| match selected.get() {
+                Widget::Custom(id) => c.custom(id).map(|w| (id, w.tsx.clone())),
+                _ => None,
+            })
+        });
+        view()
+            .gap_4()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(icon::action(
+                        palette,
+                        "custom-place",
+                        "返回编排",
+                        icon::Lucide::ArrowLeft,
+                        move || active.set(BarTab::Layout),
+                    ))
+                    .child(view().flex_1())
+                    .child(choice(
+                        "custom-select",
+                        "当前组件",
+                        move || {
+                            draft.with(|c| {
+                                c.custom_widgets
+                                    .iter()
+                                    .map(|w| {
+                                        SelectItem::new(
+                                            w.id.as_str().to_owned(),
+                                            format!("{} · {}", w.name, w.id.as_str()),
+                                        )
+                                    })
+                                    .collect()
+                            })
+                        },
+                        move || match selected.get() {
+                            Widget::Custom(id) => id.as_str().to_owned(),
+                            _ => String::new(),
+                        },
+                        move |key| {
+                            if let Ok(id) = WidgetId::parse(key) {
+                                editor.select(id)
+                            }
+                        },
+                    )),
+            )
+            .child(editor.feedback())
+            .child(dynamic(move || match inspected.get() {
+                Some((id, _)) => untracked(|| inspector(Instance { editor, id }).into_element()),
+                None => view().into_element(),
+            }))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -206,7 +177,7 @@ enum Tab {
     Script,
 }
 
-fn inspector(item: Instance, active: Signal<BarTab>) -> impl IntoElement {
+fn inspector(item: Instance) -> impl IntoElement {
     let Instance { editor, id } = item;
     let tsx = item.read(|w| w.tsx.is_some());
     let tab = signal(Tab::Bar);
@@ -257,15 +228,14 @@ fn inspector(item: Instance, active: Signal<BarTab>) -> impl IntoElement {
                                 editor.draft.update(|c| {
                                     c.remove_custom(id);
                                 });
-                                editor.message.set(
-                                    "组件已从草稿移除。保存前可重新加载以放弃所有修改。".into(),
-                                );
+                                editor.active.set(BarTab::Library);
+                                editor.message.set("已从草稿移除，保存后生效。".into());
                             }),
                     )
             },
         ));
     let content = if tsx {
-        project::inspector(item, active).into_element()
+        project::inspector(item).into_element()
     } else {
         view()
             .gap_4()
@@ -282,7 +252,7 @@ fn inspector(item: Instance, active: Signal<BarTab>) -> impl IntoElement {
             .child(dynamic(move || {
                 let tab = tab.get();
                 untracked(|| match tab {
-                    Tab::Bar => basic(item, active).into_element(),
+                    Tab::Bar => basic(item).into_element(),
                     Tab::Panel => panel::editor(item).into_element(),
                     Tab::Data => sources::editor(item).into_element(),
                     Tab::Actions => actions(item).into_element(),
@@ -336,17 +306,13 @@ fn bindings(id: &'static str, append: impl Fn(&str) + 'static) -> impl IntoEleme
     .divided(true)
 }
 
-fn basic(item: Instance, active: Signal<BarTab>) -> impl IntoElement {
+fn basic(item: Instance) -> impl IntoElement {
     let Instance { editor, id } = item;
     let draft = editor.draft;
     let widget = Widget::Custom(id);
     view().gap_4().child(
         section("顶栏内容")
-            .description("预览使用示例数据。间距、颜色和位置在布局页调整。")
-            .trailing(tool("custom-place", "编排与样式", move || {
-                editor.select(id);
-                active.set(BarTab::Layout);
-            }))
+            .description("预览使用示例数据。返回编排可调整位置与样式。")
             .child(
                 view().px_5().pb_3().child(
                     view()

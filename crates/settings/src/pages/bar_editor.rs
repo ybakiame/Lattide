@@ -3,7 +3,7 @@ use Widget::*;
 use lattide_config::{Widget, WidgetStyle, Zone};
 use lattide_desktop_shell::{WidgetSkin, bar_palette};
 
-fn describe(draft: Signal<Config>, w: Widget) -> (SharedString, SharedString) {
+fn labels(c: &Config, w: Widget) -> (SharedString, SharedString) {
     let (label, id) = match w {
         Launcher => ("启动器", "bar-launcher"),
         Workspaces => ("工作区", "bar-workspaces"),
@@ -17,14 +17,22 @@ fn describe(draft: Signal<Config>, w: Widget) -> (SharedString, SharedString) {
         Build => ("构建状态", "bar-build"),
         Custom(id) => {
             return (
-                draft
-                    .with(|c| c.custom(id).map(|w| w.name.clone()).unwrap_or_default())
+                c.custom(id)
+                    .map(|w| w.name.clone())
+                    .unwrap_or_default()
                     .into(),
                 format!("bar-custom-{}", id.as_str()).into(),
             );
         }
     };
     (label.into(), id.into())
+}
+
+pub(super) fn name(c: &Config, w: Widget) -> SharedString {
+    labels(c, w).0
+}
+fn describe(draft: Signal<Config>, w: Widget) -> (SharedString, SharedString) {
+    draft.with(|c| labels(c, w))
 }
 
 fn lanes(c: &Config) -> [Vec<Widget>; 4] {
@@ -71,6 +79,7 @@ pub(super) fn sample(
             },
         )
         .mx(move || px(skin().gap as f32))
+        .overflow_hidden()
         .h(px(32.))
         .px(px(5.))
         .min_w_0()
@@ -85,6 +94,7 @@ pub(super) fn sample(
             move || {
                 view()
                     .w(px(22.))
+                    .flex_shrink_0()
                     .h(px(26.))
                     .justify_center()
                     .items_center()
@@ -126,6 +136,8 @@ pub(super) fn sample(
                 }
                 .into()
             })
+            .min_w_0()
+            .flex_shrink(1.)
             .truncate()
             .text_size(scaled_text(13.))
             .text_color(move || {
@@ -138,18 +150,21 @@ pub(super) fn sample(
 }
 
 pub(super) fn preview(draft: Signal<Config>) -> impl IntoElement {
+    // Wide arrangements keep their configured widths. Constrain only the
+    // viewport so a large custom widget does not squeeze the clock or title.
+    let width = signal(0.);
     let mut row = view()
         .flex_row()
         .items_center()
-        .w_full()
+        .min_w(move || px(width.get()))
         .justify_between()
-        .gap_1();
+        .gap_2();
     for i in 0..3 {
         row = row.child(
             view()
                 .flex_row()
-                .min_w_0()
-                .flex_shrink(1.)
+                .flex_shrink_0()
+                .gap_1()
                 .items_center()
                 .child(each(
                     move || draft.with(|c| c.bar_zones()[i].clone()),
@@ -158,7 +173,15 @@ pub(super) fn preview(draft: Signal<Config>) -> impl IntoElement {
                 )),
         );
     }
-    row
+    view()
+        .w_full()
+        .h(px(32.))
+        .on_layout(move |b: &Bounds<Points>| {
+            if width.get_untracked() != b.size.width.0 {
+                width.set(b.size.width.0)
+            }
+        })
+        .child(scroll().horizontal().size_full().child(row))
 }
 
 pub(super) fn editor(
@@ -303,17 +326,19 @@ pub(super) fn editor(
         selected,
         move |w, p| place(w, p.lane, p.index),
     );
-    let arrange = section("组件编排")
-        .trailing(when(move ||matches!(selected.get(),Custom(_)),move ||labelled_button("编辑组件","widget-edit","编辑自定义组件",||false,move|| active.set(BarTab::Custom))))
+    let arrange = section("顶栏编排")
+        .trailing(::ui::icon::action(
+            palette,
+            "widget-library",
+            "添加组件",
+            ::ui::icon::Lucide::Plus,
+            move || active.set(BarTab::Library),
+        ))
         .description(move || {
-            if selected.get() != Build {
-                return "拖动组件或选中后调整位置。每列从上到下，对应预览中从左到右。".to_owned();
-            }
-            match draft.with(|c| c.build_source) {
-                None => "配置已关闭构建来源。预览使用示例，保存后也不会启动读取进程。".to_owned(),
-                Some(lattide_config::BuildSource::DEFAULT) =>
-                    "移入顶栏并保存后读取本地构建状态。用 lattidectl build running 发布进度，移回隐藏区即可停用。".to_owned(),
-                Some(source) => format!("移入顶栏并保存后，用 lattidectl build --source {} running 发布进度。",source.name()),
+            if draft.with(|c| c.bar) {
+                "拖动调整顺序，或选中组件后指定位置。"
+            } else {
+                "状态栏已关闭。可先编排，在「外观」中开启。"
             }
         })
         .child(view().px_4().child(board))
@@ -331,36 +356,64 @@ pub(super) fn editor(
                     AdaptiveColor::rgb(base, base)
                 })
                 .child(preview(draft)),
-        )
-        .child(
-            setting_row(
-                palette,
-                "放置区域",
-                option_group(palette)
-                    .child(zone(0, "widget-left", "左区"))
-                    .child(zone(1, "widget-middle", "中区"))
-                    .child(zone(2, "widget-right", "右区"))
-                    .child(zone(3, "widget-hide", "隐藏")),
-            )
-            .divided(true),
-        )
-        .child(
-            setting_row(palette, "区内顺序", controls)
-                .help(move || {
-                    let (lane, i, count) = location();
-                    if lane == 3 {
-                        format!("{}已隐藏", describe(draft,selected.get()).0)
-                    } else {
-                        format!(
-                            "{} · 第 {} 个，共 {} 个",
-                            describe(draft,selected.get()).0,
-                            i + 1,
-                            count
-                        )
-                    }
-                })
-                .divided(true),
         );
+    let selected_info = section_card(palette, move || {
+        let widget = selected.get();
+        let name = describe(draft, widget).0;
+        if matches!(widget, Custom(_)) {
+            name.to_string()
+        } else {
+            format!("{name} · 内置")
+        }
+    })
+    .description(move || draft.with(|c| super::custom::summary(c, selected.get())))
+    .trailing(dynamic(move || match selected.get() {
+        Custom(_) => labelled_button(
+            "编辑内容",
+            "widget-edit",
+            "编辑组件内容",
+            || false,
+            move || active.set(BarTab::Details),
+        )
+        .into_element(),
+        Volume | Clock => labelled_button(
+            "面板设置",
+            "widget-panels",
+            "打开面板设置",
+            || false,
+            move || active.set(BarTab::Panels),
+        )
+        .into_element(),
+        _ => view().into_element(),
+    }))
+    .child(
+        setting_row(
+            palette,
+            "放置区域",
+            option_group(palette)
+                .child(zone(0, "widget-left", "左区"))
+                .child(zone(1, "widget-middle", "中区"))
+                .child(zone(2, "widget-right", "右区"))
+                .child(zone(3, "widget-hide", "隐藏")),
+        )
+        .divided(true),
+    )
+    .child(
+        setting_row(palette, "区内顺序", controls)
+            .help(move || {
+                let (lane, i, count) = location();
+                if lane == 3 {
+                    "已隐藏，样式和设置仍保留".into()
+                } else {
+                    format!("第 {} 个，共 {} 个", i + 1, count)
+                }
+            })
+            .divided(true),
+    )
+    .child(when(
+        move || selected.get() == Title,
+        move || title_actions(draft),
+    ));
     let preview = view()
         .max_w(px(244.))
         .overflow_hidden()
@@ -426,7 +479,44 @@ pub(super) fn editor(
             .help("清除当前组件的颜色、间距和圆角")
             .divided(true),
         );
-    view().gap_6().child(arrange).child(appearance)
+    view()
+        .gap_4()
+        .child(arrange)
+        .child(selected_info)
+        .child(appearance)
+}
+
+fn title_actions(draft: Signal<Config>) -> impl IntoElement {
+    let title_option = move |action, id, label| {
+        option_button(
+            palette,
+            id,
+            label,
+            move || draft.with(|c| c.title_action == action),
+            move || draft.update(|c| c.title_action = action),
+        )
+    };
+    use lattide_config::TitleAction;
+    view().child(
+        setting_row(
+            palette,
+            "点击窗口标题",
+            option_group(palette)
+                .child(title_option(
+                    TitleAction::Switcher,
+                    "title-switcher",
+                    "弹窗",
+                ))
+                .child(title_option(TitleAction::Sidebar, "title-sidebar", "侧栏"))
+                .child(title_option(
+                    TitleAction::Overview,
+                    "title-overview",
+                    "概览",
+                )),
+        )
+        .help("弹窗和侧栏显示当前工作区，概览显示全部工作区")
+        .divided(true),
+    )
 }
 
 #[cfg(test)]

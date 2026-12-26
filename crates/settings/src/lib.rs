@@ -141,6 +141,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 Err(e) => error.set(e),
             },
         ));
+    let page = signal(pages::Page::Windows);
     let status_line = text(move || -> SharedString {
         if !error.get().is_empty() {
             return error.get().into();
@@ -150,6 +151,16 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         }
         if !status.get().is_empty() {
             return status.get();
+        }
+        if page.get() == pages::Page::Bar {
+            return draft.with(|c| {
+                if c.bar {
+                    let count: usize = c.bar_zones().iter().map(Vec::len).sum();
+                    format!("已放置 {count} 个组件").into()
+                } else {
+                    "状态栏已关闭".into()
+                }
+            });
         }
         format!("{} 条应用规则", draft.with(|c| c.rules.len())).into()
     })
@@ -162,8 +173,6 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         }
     })
     .text_size(scaled_text(13.5));
-
-    let page = signal(pages::Page::Windows);
 
     let quit = move || danger_button("退出 Lattide", quit_action);
 
@@ -247,9 +256,10 @@ mod tests {
         app.wait_for_within("有未保存的修改", wait).unwrap();
         app.press("id:page-columns").unwrap();
         app.press("id:nav-bar").unwrap();
-        app.press("id:key-echo").unwrap();
         app.press("id:bar-media").unwrap();
         app.press("id:widget-hide").unwrap();
+        app.press("id:bar-appearance").unwrap();
+        app.press("id:key-echo").unwrap();
         app.press("id:悬浮圆角").unwrap();
         app.press("id:bar").unwrap();
         app.press("id:启动器").unwrap();

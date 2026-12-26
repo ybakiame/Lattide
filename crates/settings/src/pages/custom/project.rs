@@ -1,7 +1,7 @@
 use super::*;
 use crate::studio::{Preview, requested};
 
-pub(super) fn inspector(item: Instance, active: Signal<BarTab>) -> impl IntoElement {
+pub(super) fn inspector(item: Instance) -> impl IntoElement {
     let project = move || item.read(|w| w.tsx.clone().unwrap_or_default());
     let snapshot = computed(project);
     let preview = Preview::new(move || snapshot.get(), item.read(|w| w.name.clone()));
@@ -54,18 +54,7 @@ pub(super) fn inspector(item: Instance, active: Signal<BarTab>) -> impl IntoElem
                         .gap_3()
                         .px_5()
                         .pb_4()
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(preview.toggle())
-                                .child(tool("custom-place", "编排与样式", move || {
-                                    item.editor.select(id);
-                                    active.set(BarTab::Layout)
-                                })),
-                        )
+                        .child(view().items_start().child(preview.toggle()))
                         .child(preview.views(project))
                         .child(preview.status()),
                 )
