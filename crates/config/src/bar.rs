@@ -148,6 +148,9 @@ impl Config {
         Ok(())
     }
     pub(super) fn edit_widgets(&self, old: &Self, d: &mut DocumentMut) {
+        if self.build_source != old.build_source {
+            d["build_source"] = value(self.build_source.map_or_else(|| "off".into(), |s| s.name()));
+        }
         if self.title_action != old.title_action {
             d["title_action"] = value(self.title_action.key());
         }

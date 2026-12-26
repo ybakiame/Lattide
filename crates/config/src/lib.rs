@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 mod bar;
+mod build_source;
+pub use build_source::BuildSource;
 mod window_groups;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};
 pub use window_groups::WindowGroup;
@@ -81,6 +83,11 @@ pub struct Config {
     pub widgets_middle: Vec<Widget>,
     #[serde(default = "bar::right")]
     pub widgets: Vec<Widget>,
+    #[serde(
+        default = "build_source::default_source",
+        deserialize_with = "build_source::deserialize"
+    )]
+    pub build_source: Option<BuildSource>,
     #[serde(default)]
     pub widget_styles: std::collections::BTreeMap<Widget, WidgetStyle>,
     #[serde(default)]
