@@ -1,13 +1,23 @@
 //! Saved column membership is independent of per-application appearance rules.
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowGroup {
     pub name: String,
     pub apps: Vec<String>,
-    #[serde(default)]
+    #[serde(default = "crate::enabled")]
     pub tabbed: bool,
+}
+
+impl Default for WindowGroup {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            apps: Vec::new(),
+            tabbed: true,
+        }
+    }
 }
 
 impl WindowGroup {
@@ -81,5 +91,21 @@ fn round_trip_independent_of_effect_groups() {
             "{saved}\n[[window_groups]]\nname='y'\napps=['WT.exe','test.exe']"
         ))
         .is_err()
+    );
+}
+
+#[test]
+fn new_groups_use_tabs_and_respect_explicit_tiling() {
+    let src = format!(
+        "{}\n[[window_groups]]\nname='test'\napps=['a.exe','b.exe']\n",
+        crate::DEFAULT
+    );
+    assert!(WindowGroup::default().tabbed);
+    assert!(crate::Config::parse(&src).unwrap().window_groups[0].tabbed);
+    assert!(
+        !crate::Config::parse(&(src + "tabbed=false"))
+            .unwrap()
+            .window_groups[0]
+            .tabbed
     );
 }

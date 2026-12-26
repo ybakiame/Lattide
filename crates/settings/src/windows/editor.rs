@@ -288,17 +288,17 @@ pub(super) fn panel(
     let mode = option_group(palette)
         .child(option_button(
             palette,
-            "group-stack",
-            "上下堆叠",
-            move || !m.draft.with(|g| g.tabbed),
-            move || m.draft.update(|g| g.tabbed = false),
+            "group-tabs",
+            "列标签",
+            move || m.draft.with(|g| g.tabbed),
+            move || m.draft.update(|g| g.tabbed = true),
         ))
         .child(option_button(
             palette,
-            "group-tabs",
-            "标签列",
-            move || m.draft.with(|g| g.tabbed),
-            move || m.draft.update(|g| g.tabbed = true),
+            "group-stack",
+            "上下平铺",
+            move || !m.draft.with(|g| g.tabbed),
+            move || m.draft.update(|g| g.tabbed = false),
         ));
     let body = view()
         .gap_2()
@@ -317,7 +317,11 @@ pub(super) fn panel(
                 ),
         )
         .child(
-            text("按顺序选择程序，再次点击可取消。同一工作区打开两个成员后自动合列。")
+            text(move || if m.draft.with(|g|g.tabbed) {
+                "同一工作区打开两个成员后，只显示选中的窗口。标题排列跟随「窗口 → 列标签」设置。"
+            } else {
+                "同一工作区打开两个成员后，上下排列并同时显示。空间不足时临时切换为列标签。"
+            }).test_id("group-mode-hint")
                 .text_size(scaled_text(14.))
                 .text_color(move || palette().muted),
         )
