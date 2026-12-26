@@ -4,8 +4,9 @@ mod build_source;
 pub use build_source::BuildSource;
 mod custom;
 pub use custom::{
-    CustomWidget, MAX_SHARE_BYTES, MAX_WIDGET_SOURCES, MAX_WIDGETS, NodeKind, WIDGET_ICONS,
-    WidgetAction, WidgetId, WidgetNode,
+    CustomWidget, MAX_SHARE_BYTES, MAX_WIDGET_SCRIPT_BYTES, MAX_WIDGET_SOURCES, MAX_WIDGETS,
+    NodeKind, WIDGET_ICONS, WidgetAction, WidgetId, WidgetNode, WidgetPermission, WidgetProject,
+    validate_widget_nodes,
 };
 mod window_groups;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};

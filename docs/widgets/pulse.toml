@@ -1,0 +1,53 @@
+version = 2
+
+[style]
+gap = 4
+radius = 10
+
+[widget]
+id = "pulse"
+name = "潮汐计数"
+label = "潮汐"
+width = 154
+on_click = "popup"
+on_right = "sidebar"
+
+[widget.tsx]
+api = 1
+version = "1.0.0"
+permissions = []
+bar = '''
+export default function Widget({ data, state }: WidgetContext) {
+  const n = Number(state.n ?? 0)
+  return <Row gap={4}>
+    <Label>{data.clock}</Label>
+    <Label background="#185C55" foreground="#E0FFF5" radius={8}>{n} / 8</Label>
+  </Row>
+}
+'''
+popup = '''
+export default function Widget({ state }: WidgetContext) {
+  const n = Number(state.n ?? 0)
+  return <Column gap={12}>
+    <Heading>今日进度 · {n} / 8</Heading>
+    <Progress value={Math.round(n * 12.5)} />
+    <Row gap={8}>
+      <Button radius={8} onPress={() => state.n = Math.min(8, n + 1)}>完成一次</Button>
+      <Button radius={8} onPress={() => state.n = Math.max(0, n - 1)}>撤回一次</Button>
+    </Row>
+  </Column>
+}
+'''
+sidebar = '''
+export default function Widget({ data, state }: WidgetContext) {
+  const n = Number(state.n ?? 0)
+  return <Column gap={12}>
+    <Heading>潮汐计数</Heading>
+    <Label>{data.date} · {data.clock}</Label>
+    <Progress value={Math.round(n * 12.5)} />
+    <Label>已完成 {n} 次</Label>
+    <Button radius={8} onPress={() => state.n = Math.min(8, n + 1)}>完成一次</Button>
+    <Button radius={8} onPress={() => state.n = 0}>重置</Button>
+  </Column>
+}
+'''

@@ -3,6 +3,9 @@ use super::{BuildSource, Config, Widget, WidgetStyle};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::collections::BTreeSet;
 
+mod project;
+pub use project::{MAX_WIDGET_SCRIPT_BYTES, WidgetPermission, WidgetProject};
+
 pub const MAX_WIDGET_SOURCES: usize = 16;
 pub const WIDGET_ICONS: [&str; 16] = [
     "clock", "calendar", "cpu", "memory", "volume", "music", "layers", "window", "activity",
@@ -174,6 +177,9 @@ pub struct CustomWidget {
     pub source: Option<BuildSource>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub script: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tsx: Option<WidgetProject>,
+    /// Local consent for this instance's script or TSX sources and declared permissions.
     #[serde(default, skip_serializing_if = "is_default")]
     pub script_enabled: bool,
     #[serde(default = "default_click")]
@@ -199,6 +205,7 @@ impl CustomWidget {
             width: default_width(),
             source: None,
             script: String::new(),
+            tsx: None,
             script_enabled: false,
             on_click: default_click(),
             on_right: WidgetAction::Sidebar,
@@ -225,8 +232,14 @@ impl CustomWidget {
         if !(24..=480).contains(&self.width) {
             return Err("组件宽度应为 24–480".into());
         }
-        if self.script.len() > 16 * 1024 {
+        if self.script.len() > MAX_WIDGET_SCRIPT_BYTES {
             return Err("组件脚本不能超过 16 KiB".into());
+        }
+        if let Some(project) = &self.tsx {
+            if !self.script.is_empty() {
+                return Err("组件不能同时使用 JavaScript 脚本和 TSX 项目".into());
+            }
+            project.validate()?;
         }
         for action in [
             self.on_click,
@@ -237,10 +250,19 @@ impl CustomWidget {
         ] {
             action.validate()?;
         }
-        let mut remaining = MAX_NODES;
-        validate_nodes(&self.panel, 1, &mut remaining)?;
+        validate_widget_nodes(&self.panel)?;
         Ok(())
     }
+
+    fn share_version(&self) -> u8 {
+        if self.tsx.is_some() { 2 } else { 1 }
+    }
+}
+
+/// Apply the same limits to static panels and trees returned by the TSX host.
+pub fn validate_widget_nodes(nodes: &[WidgetNode]) -> Result<(), &'static str> {
+    let mut remaining = MAX_NODES;
+    validate_nodes(nodes, 1, &mut remaining)
 }
 
 fn validate_nodes(
@@ -366,7 +388,7 @@ impl Config {
             s.validate()?;
         }
         toml::to_string(&SharedWidget {
-            version: 1,
+            version: widget.share_version(),
             widget,
             style,
         })
@@ -380,7 +402,7 @@ impl Config {
         // Avoid echoing an untrusted document or its script into the settings UI.
         let shared: SharedWidget =
             toml::from_str(src).map_err(|_| "组件分享包格式错误，请检查字段和动作")?;
-        if shared.version != 1 {
+        if shared.version != shared.widget.share_version() {
             return Err("不支持的组件分享版本".into());
         }
         self.insert_custom(shared.widget, shared.style)
