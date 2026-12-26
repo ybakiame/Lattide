@@ -81,7 +81,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 在「设置 → 状态栏 → 布局与组件 → 组件编排」中拖动组件，调整位置或移入「已隐藏」。也可以选中组件，再用区域和移位按钮操作。选中后可单独设置间距、背景圆角、文字色和背景色。预览满意后点击「保存」即可应用。
 
-**本地构建状态**　把「构建状态」从已隐藏移到顶栏并保存。构建开始时运行 `lattidectl build running`，结束时运行 `lattidectl build success` 或 `lattidectl build failed`。默认 60 秒后标为过期。`lattidectl status` 的 `build` 字段显示当前状态。[接入构建脚本与诊断](docs/configuration.md#本地构建状态)
+**本地构建状态**　把「构建状态」从已隐藏移到顶栏并保存。构建开始时运行 `lattidectl build running`，结束时运行 `lattidectl build success` 或 `lattidectl build failed`。默认 60 秒后标为过期。`lattidectl status` 的 `build` 字段显示当前状态，`build_host` 显示来源、协议版本、更新时间和重试次数。可用 `build_source` 限定来源或关闭读取。[接入构建脚本与诊断](docs/configuration.md#本地构建状态)
 
 拖动平铺窗口的应用标题栏可以换位。按住 **Ctrl** 拖到另一个窗口上，看到高亮后松开鼠标即可上下堆叠。加按 **Shift** 则合成标签列。先松开 Ctrl 再松开鼠标可取消合并。
 
@@ -141,6 +141,8 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 cargo build --locked --workspace --release
 .\target\release\lattide.exe verify
 .\tools\demo-smoke.ps1 -Bin .\target\release
+.\tools\build-protocol-smoke.ps1 -Bin .\target\release
+.\tools\build-status-smoke.ps1 -Bin .\target\release
 .\tools\theme-smoke.ps1 -Bin .\target\release
 .\tools\forms-smoke.ps1 -Bin .\target\release
 # 从前台 Windows PowerShell 运行，测试窗口需依次获得焦点

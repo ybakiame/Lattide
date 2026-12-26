@@ -205,7 +205,17 @@ backdrop = "off"
 
 在「设置 → 状态栏 → 布局与组件」中选中「构建状态」，移入左、中或右区并保存。也可以在对应区域的数组中加入 `"build"`。默认隐藏，预览使用示例。顶栏会在空间不足时收起该组件。移回「已隐藏」或关闭顶栏后，Lattide 会停止读取并释放宿主进程。
 
-在构建脚本中调用 `lattidectl.exe build <状态> [有效秒数]`。支持 `running`、`success`、`warning` 和 `failed`。有效期为 1–3600 秒，默认 60 秒。长任务可以定期重新发布。以下 PowerShell 示例保留测试的退出码。
+每份配置只授权一个本地来源，默认是 `local.build`。要让顶栏只显示指定来源的进度，在 TOML 文件顶部、首个表之前添加以下一行。
+
+```toml
+build_source = "local.ci"
+```
+
+保存后，构建脚本使用 `lattidectl build --source local.ci running` 发布，用 `lattidectl build --source local.ci clear` 清除。名称必须以 `local.` 开头，后面跟 1–8 个小写英文字母或数字，首字符必须是字母。重复声明、其他命名空间和通配符都会导致配置校验失败。省略 `--source` 时，命令始终使用 `local.build`。来源不匹配的命令会失败并保留现有快照。
+
+设置 `build_source = "off"` 可关闭构建来源，停止读取，并拒绝 CLI 发布和清除。隐藏组件只停止读取，仍可离线发布。切换来源后原文件不会被删除，顶栏会拒绝显示不匹配的旧数据。来源名用于区分本地脚本，无法验证同一 Windows 用户下的进程身份。
+
+使用默认来源时，在构建脚本中调用 `lattidectl.exe build <状态> [有效秒数]`。支持 `running`、`success`、`warning` 和 `failed`。有效期为 1–3600 秒，默认 60 秒。长任务可以定期重新发布。以下 PowerShell 示例保留测试的退出码。
 
 ```powershell
 $ctl = Join-Path $env:LOCALAPPDATA 'Programs\Lattide\lattidectl.exe'
@@ -231,7 +241,11 @@ exit $result
 | `stale` | 快照过期，需要重新发布 |
 | `invalid` / `oversize` | 内容校验失败，或超过 512 字节 |
 | `unavailable` | 快照无法读取 |
+| `denied` | 构建来源已关闭，或文件来源与授权不符 |
+| `incompatible` | 快照版本不支持，或宿主协议校验失败 |
 | `disconnected` / `timeout` | 宿主断开或超时，Lattide 会自动重试 |
+
+同一次查询的 `build_host` 提供诊断信息。`source` 是已订阅的来源，`protocol` 是协商的管道版本，`updated_unix` 是快照修改时间（Unix 秒）。缺失的信息用 `null` 表示。`retries` 统计本次订阅内安排的重试次数，重新订阅后归零。
 
 ### 自动编组
 
