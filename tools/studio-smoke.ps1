@@ -111,7 +111,28 @@ try {
 
             $settings = Start-Process $exe -WorkingDirectory $Bin -PassThru
             $root = Get-TestWindow $settings 'nav-bar'
+            $h = $settings.MainWindowHandle
             Invoke-WidgetControl 'nav-bar'
+            Invoke-WidgetControl 'bar-layout'
+            Invoke-WidgetControl 'bar-custom-pulse'
+            if (Find-WidgetControl $root 'widget-background') { throw 'Generic style leaked to TSX' }
+            Invoke-WidgetControl 'tsx-run'
+            Invoke-WidgetControl 'tsx-show-popup'
+            Wait-PreviewText '今日进度 · 0 / 8'
+            Invoke-WidgetControl 'widget-action'
+            Wait-PreviewText '今日进度 · 1 / 8'
+            Set-SettingSlider 'widget-setting-2' 6
+            Wait-PreviewText '今日进度 · 1 / 6'
+            Set-EditorScroll 100
+            Save-Window "parameters-$theme"
+            Invoke-WidgetControl 'widget-settings-reset'
+            Wait-PreviewText '今日进度 · 1 / 8'
+            Set-SettingSlider 'widget-setting-2' 7
+            Invoke-WidgetControl 'settings-save'
+            $saved = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+            if ($saved -notmatch '(?m)^target\s*=\s*7' -or $saved -notmatch '(?m)^script_enabled\s*=\s*true') { throw 'Settings or grant missing' }
+            Write-Output "PASS $theme dynamic settings, preview state, defaults and authorization"
+            Invoke-WidgetControl 'tsx-stop'
             Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'library-edit-pulse'
             Invoke-WidgetControl 'custom-studio'

@@ -40,18 +40,6 @@ function Invoke-ControlId([string]$id){
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 250
 }
-function Set-SettingSlider([string]$id,[int]$target) {
-    # The native thumb advances a single step per UIA request.
-    for($i=0;$i -lt 12;$i++){
-        $group=Find-StaticControl Group $id
-        $slider=$group.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Slider)))
-        $range=$slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
-        if($range.Current.Value -eq $target){break}
-        $range.SetValue($target)
-        Start-Sleep -Milliseconds 150
-    }
-    if($i -eq 12){throw "Failed to adjust $id"}
-}
 $oldConfig=$env:LATTIDE_CONFIG
 $oldTheme=$env:LATTIDE_APPEARANCE
 try{

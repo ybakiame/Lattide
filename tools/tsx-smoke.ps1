@@ -15,11 +15,12 @@ $bar=[IntPtr]::Zero
 
 function Set-Project([string]$stage){
     $enabled=if($stage -in 'off','revoked'){'false'}else{'true'}
-    $view="export default function Widget({state}: WidgetContext<{n?:number}>){return <Column><Label>{'First '+(state.n??0)}</Label><Button onPress={()=>state.n=(state.n??0)+1}>Add</Button></Column>}"
-    $sidebar=$view.Replace('First ','Pinned ')
+    $prefix=if($stage -eq 'params'){'Adjusted'}else{'First'}
+    $view="export default function Widget({state,settings}: WidgetContext<{n?:number},{prefix:string}>){return <Column><Label>{settings.prefix+' '+(state.n??0)}</Label><Button onPress={()=>state.n=(state.n??0)+1}>Add</Button></Column>}"
+    $sidebar=$view.Replace('settings.prefix', "'Pinned'")
     $popup=if($stage -eq 'broken'){$view.Replace('return <Column>', 'return (')}
         elseif($stage -eq 'badframe'){'export default function Widget(){throw Error(123)}'}
-        elseif($stage -in 'updated','revoked'){$view.Replace('First ','After ')}
+        elseif($stage -in 'updated','revoked'){$view.Replace('settings.prefix', "'After'")}
         else{$view}
     # The denied local source identifies the config revision in status without
     # authorizing any reader. It is independent of the TSX widget.
@@ -39,6 +40,13 @@ on_click="popup"
 on_right="sidebar"
 script_enabled=$enabled
 source="local.secret"
+[[custom_widgets.settings]]
+key="prefix"
+label="Prefix"
+type="text"
+default="First"
+[custom_widgets.values]
+prefix="$prefix"
 [custom_widgets.tsx]
 api=1
 version="1.0.0"
@@ -99,6 +107,12 @@ try {
     Invoke-WidgetButton $popup widget-unpin
     Assert-Counter $popup 'First 2' widget-pin
     Write-Output 'PASS opt-in, no undeclared feed, popup and sidebar callbacks with shared state'
+
+    Set-Project params
+    Wait-Project params 1
+    Assert-Counter $popup 'Adjusted 2' widget-pin
+    if((Get-TsxWorkers).ProcessId -ne $original){throw 'Settings change restarted the TSX worker'}
+    Write-Output 'PASS settings update retained authorization, worker, state and open popup'
 
     Set-Project broken
     Wait-Project broken 1
