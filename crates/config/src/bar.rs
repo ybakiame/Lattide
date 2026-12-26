@@ -156,6 +156,7 @@ impl Config {
     }
     pub(super) fn validate_widgets(&self) -> Result<(), String> {
         self.validate_custom()?;
+        self.validate_builtin_settings()?;
         let mut seen = BTreeSet::new();
         for &widget in Zone::ALL.iter().flat_map(|&z| self.zone(z)) {
             if !seen.insert(widget) {

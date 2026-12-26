@@ -1,5 +1,5 @@
 //! Custom widget declarations. Sharing transports data, never local permissions.
-use super::{BuildSource, Config, Widget, WidgetStyle};
+use super::{BuildSource, Config, Widget, WidgetSetting, WidgetStyle, WidgetValues};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::collections::BTreeSet;
 
@@ -179,6 +179,10 @@ pub struct CustomWidget {
     pub script: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tsx: Option<WidgetProject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<WidgetSetting>,
+    #[serde(default, skip_serializing_if = "WidgetValues::is_empty")]
+    pub values: WidgetValues,
     /// Local consent for this instance's script or TSX sources and declared permissions.
     #[serde(default, skip_serializing_if = "is_default")]
     pub script_enabled: bool,
@@ -206,6 +210,8 @@ impl CustomWidget {
             source: None,
             script: String::new(),
             tsx: None,
+            settings: Vec::new(),
+            values: WidgetValues::new(),
             script_enabled: false,
             on_click: default_click(),
             on_right: WidgetAction::Sidebar,
@@ -250,6 +256,7 @@ impl CustomWidget {
         ] {
             action.validate()?;
         }
+        self.validate_settings()?;
         validate_widget_nodes(&self.panel)?;
         Ok(())
     }
@@ -299,6 +306,13 @@ struct SharedWidget {
     version: u8,
     widget: CustomWidget,
     style: Option<WidgetStyle>,
+}
+
+fn check_share_size(src: &str) -> Result<(), String> {
+    if src.len() > MAX_SHARE_BYTES {
+        return Err("组件分享包不能超过 1 MiB".into());
+    }
+    Ok(())
 }
 
 impl Config {
@@ -382,29 +396,31 @@ impl Config {
     pub fn export_custom(&self, id: WidgetId) -> Result<String, String> {
         let mut widget = self.custom(id).ok_or("未找到组件")?.clone();
         widget.script_enabled = false;
+        widget.values.clear();
         widget.validate()?;
         let style = self.widget_styles.get(&Widget::Custom(id)).cloned();
         if let Some(s) = &style {
             s.validate()?;
         }
-        toml::to_string(&SharedWidget {
+        let src = toml::to_string(&SharedWidget {
             version: widget.share_version(),
             widget,
             style,
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        check_share_size(&src)?;
+        Ok(src)
     }
 
     pub fn import_custom(&mut self, src: &str) -> Result<WidgetId, String> {
-        if src.len() > MAX_SHARE_BYTES {
-            return Err("组件分享包不能超过 1 MiB".into());
-        }
+        check_share_size(src)?;
         // Avoid echoing an untrusted document or its script into the settings UI.
-        let shared: SharedWidget =
+        let mut shared: SharedWidget =
             toml::from_str(src).map_err(|_| "组件分享包格式错误，请检查字段和动作")?;
         if shared.version != shared.widget.share_version() {
             return Err("不支持的组件分享版本".into());
         }
+        shared.widget.values.clear();
         self.insert_custom(shared.widget, shared.style)
     }
 

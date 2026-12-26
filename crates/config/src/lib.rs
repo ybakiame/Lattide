@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 mod bar;
+mod builtin;
+pub use builtin::builtin_settings;
+mod widget_settings;
+pub use widget_settings::{SettingType, WidgetSetting, WidgetValue, WidgetValues};
 mod build_source;
 pub use build_source::BuildSource;
 mod custom;
@@ -100,6 +104,8 @@ pub struct Config {
     pub widget_sources: Vec<BuildSource>,
     #[serde(default)]
     pub custom_widgets: Vec<CustomWidget>,
+    #[serde(default)]
+    pub builtin_settings: std::collections::BTreeMap<Widget, WidgetValues>,
     #[serde(default)]
     pub widget_styles: std::collections::BTreeMap<Widget, WidgetStyle>,
     #[serde(default)]
@@ -305,6 +311,7 @@ impl Config {
         let mut d = src.parse::<DocumentMut>().map_err(|e| e.to_string())?;
         let old = Self::parse(src)?;
         self.edit_layout(&old, &mut d)?;
+        self.edit_builtin_settings(&old, &mut d)?;
         for (name, new, prior) in [
             ("center_single", self.center_single, old.center_single),
             (
@@ -476,18 +483,27 @@ fn edit_section<T: serde::Serialize + PartialEq>(
     old: &T,
     new: &T,
 ) -> Result<(), String> {
-    use toml_edit::value;
     if old == new {
         return Ok(());
     }
     if !d.contains_key(key) {
         d[key] = toml_edit::Item::Table(Default::default());
     }
-    let before = toml::Table::try_from(old).map_err(|e| e.to_string())?;
-    let after = toml::Table::try_from(new).map_err(|e| e.to_string())?;
     let section = d[key]
         .as_table_like_mut()
         .ok_or_else(|| format!("{key} 表格式错误"))?;
+    edit_fields(section, key, old, new)
+}
+
+fn edit_fields<T: serde::Serialize>(
+    section: &mut dyn toml_edit::TableLike,
+    key: &str,
+    old: &T,
+    new: &T,
+) -> Result<(), String> {
+    use toml_edit::value;
+    let before = toml::Table::try_from(old).map_err(|e| e.to_string())?;
+    let after = toml::Table::try_from(new).map_err(|e| e.to_string())?;
     for name in before.keys().filter(|k| !after.contains_key(*k)) {
         section.remove(name);
     }
