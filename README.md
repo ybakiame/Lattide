@@ -33,7 +33,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 ## 命令
 
-`lattide` 启动管理器和独立面板，也能离线校验配置。`lattidectl` 通过本地 IPC 查询或控制运行中的管理器，这些命令在管理器未运行时返回非零退出码。`lattidectl build` 可以独立发布本地构建状态。需要独立打开设置、快捷键或启动器时可直接用 `lattide <面板>`；管理器运行中建议通过 `lattidectl <面板>` 统一调度。
+`lattide` 启动管理器和独立面板，也能离线校验配置。`lattidectl` 通过本地 IPC 查询或控制运行中的管理器，这些命令在管理器未运行时返回非零退出码。`lattidectl build` 和 `lattidectl widget` 可以离线发布本地状态。需要独立打开设置、快捷键或启动器时可直接用 `lattide <面板>`；管理器运行中建议通过 `lattidectl <面板>` 统一调度。
 
 在程序目录的 PowerShell 中，以下命令依次查询状态、切换到第 2 个工作区、读取一次布局快照。
 
@@ -50,6 +50,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | `lattide.exe shortcuts` | 显示可编辑的快捷键总览，管理器未启动时显示配置值 |
 | `lattide.exe settings` | 打开设置，可独立使用 |
 | `lattide.exe overview` | 搜索当前 Windows 虚拟桌面内所有工作区的窗口并跳转 |
+| `lattidectl.exe widget publish local.sync 完成` | 向已授权的组件来源发布状态，用 `widget clear local.sync` 清除 |
 | `lattidectl.exe watch` | 输出初始布局及后续变更，每行一个 JSON 对象。加 `--once` 只读一次 |
 | `lattidectl.exe status` | 输出 JSON，包含当前工作区、特效暂停状态、配置警告和焦点窗口效果 |
 | `lattidectl.exe workspace 2` | 切换工作区，编号为 1 至 9 |
@@ -80,6 +81,8 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 「设置 → 状态栏 → 弹出面板」可以统一调整日历、音量、窗口列表和固定侧栏的宽度、间距与主题色顶线。预览中的音量控件使用模拟值，可放心试调。
 
 在「设置 → 状态栏 → 布局与组件 → 组件编排」中拖动组件，调整位置或移入「已隐藏」。也可以选中组件，再用区域和移位按钮操作。选中后可单独设置间距、背景圆角、文字色和背景色。预览满意后点击「保存」即可应用。
+
+**自定义小组件**　打开「设置 → 状态栏 → 自定义」，从系统监控、计数器或 [专注进度](docs/widgets/focus.toml) 开始。编排顶栏、弹窗和固定侧栏，给每个副本设置样式和交互，用 TOML 分享。脚本由用户逐个启用，在独立进程中计算显示属性并响应事件。[编写自己的组件](docs/widgets.md) · [发布本地数据](docs/widget-feeds.md)
 
 **本地构建状态**　把「构建状态」从已隐藏移到顶栏并保存。构建开始时运行 `lattidectl build running`，结束时运行 `lattidectl build success` 或 `lattidectl build failed`。默认 60 秒后标为过期。`lattidectl status` 的 `build` 字段显示当前状态，`build_host` 显示来源、协议版本、更新时间和重试次数。可用 `build_source` 限定来源或关闭读取。[接入构建脚本与诊断](docs/configuration.md#本地构建状态)
 

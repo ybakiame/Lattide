@@ -1,0 +1,84 @@
+# 自定义小组件
+
+## 先试一个实例
+
+打开「设置 → 状态栏 → 自定义」。选择「系统监控」即可预览实时指标的布局。选择「计数器」可以查看脚本示例。预览使用模拟数据，只有保存后才会更新桌面。
+
+也可以下载或打开程序目录里的 [专注进度 TOML](widgets/focus.toml)。
+
+1. 点击「导入」，选择 `focus.toml`。在「面板」中预览进度条和两个按钮。
+2. 在「脚本」中检查代码，打开「启用此脚本」，然后保存。若全局已暂停，在「数据」中检查「允许外部数据与脚本」。这个总开关也影响其他实例和构建状态。
+3. 左键点顶栏的「专注」打开弹窗。点击「完成一次」，顶栏数字和弹窗进度会一起改变。右键点顶栏可直接打开固定侧栏。滚轮也能增减进度。
+4. 创建副本，给副本取另一个名字，单独启用脚本。两个实例分别计数。进入「布局与组件」可移动、隐藏组件或用颜色选择器修改顶栏样式。
+
+每个实例共享一份顶栏、弹窗和侧栏状态。点击图钉切换停靠，Esc 关闭。自定义弹窗和右侧栏可以各打开一个，允许两个不同实例同时显示。它们覆盖桌面，平铺区域保持原尺寸。隐藏顶栏或移除实例会关闭关联的视图。
+
+## 编排和分享
+
+导出文件包含 `version = 1`、`[widget]` 和可选的顶栏样式 `[style]`。导出前请检查文字、来源名和脚本源码里是否写了私人信息。分享文件不包含本地授权、运行时数据和计数。导入始终新增副本，遇到同名标识会自动编号。导入、复制及在编辑器内修改脚本会关闭该实例的脚本。导入的来源已在本机授权时，同名来源可直接共用。
+
+手写主配置时，在 `lattide.toml` 中使用 `[[custom_widgets]]`，并在一个顶栏区域引用 `custom.<id>`。下面的例子将左键绑定到弹窗，中键切换开关，滚轮切换工作区。将区域数组放在文件顶部，已有同名字段时直接修改。
+
+```toml
+widgets_left = ["launcher", "workspaces", "custom.desk"]
+
+[[custom_widgets]]
+id = "desk"
+name = "工作区"
+label = "工作区 {workspace} · {windows}"
+width = 132
+on_click = "popup"
+on_right = "sidebar"
+on_middle = "toggle"
+on_scroll_up = "previous_workspace"
+on_scroll_down = "next_workspace"
+panel = [
+  { kind = "heading", text = "{title}" },
+  { kind = "text", text = "{clock} · {state}" },
+  { kind = "button", text = "窗口概览", action = "overview" }
+]
+
+[widget_styles."custom.desk"]
+gap = 4
+radius = 8
+background = "#23343F"
+foreground = "#B5EBE3"
+```
+
+- 最多 32 个实例。标识以小写英文字母开头，可含小写字母、数字、短横线和下划线，最长 24 字节。宽度为 24–480 逻辑像素。
+- `panel` 内可嵌套 6 层，共 128 个节点。容器 `row`、`column`、`list` 使用 `children`。列表会自动插入分隔线。其余节点可选 `heading`、`text`、`divider`、`button`、`progress` 和 `icon`。进度条使用 `percent`。
+- 节点的 `style` 可设前景色、背景色、圆角和间距。颜色使用 `#RRGGBB`，省略时跟随主题。容器的 `gap` 为子项间距，顶栏的 `gap` 为两侧留白。
+- 图标的 `text` 选择 `clock`、`calendar`、`cpu`、`memory`、`volume`、`music`、`layers`、`window`、`activity`、`battery`、`cloud`、`star`、`terminal`、`settings`、`check` 或 `pin`。
+- 顶栏事件和按钮的动作可选 `none`、`popup`、`sidebar`、`toggle`、`launcher`、`center`、`overview`、`settings`、`shortcuts`、`toggle_effects`、`width`、`workspace_1` 到 `workspace_9`、`next_workspace` 和 `previous_workspace`。左键默认 `popup`，其他默认 `none`。
+
+## 绑定和脚本
+
+标签和节点文字用花括号插值，例如 `{time}`。脚本中对应 `data.time`。替换只进行一遍，外部值中的花括号按原文显示。
+
+| 字段 | 来源 |
+| --- | --- |
+| `name`、`workspace`、`windows`、`title` | 实例名称、当前工作区编号、窗口数、活动标题 |
+| `clock`、`time`、`date` | 本地时分、带秒时间、日期 |
+| `cpu`、`memory`、`volume`、`media`、`build` | 系统和媒体的显示文字、构建状态。脚本请直接写 `data.cpu` 等属性以启用相应采样 |
+| `value`、`status`、`detail`、`percent` | [本地数据源](widget-feeds.md)的值、状态、详情、百分比。缺少百分比时脚本读到 `null` |
+| `state` | 内置 `toggle` 开关，模板中显示 on 或 off，脚本中为布尔值 |
+| `script` | 脚本返回的 `text` 或脚本诊断信息 |
+
+在编辑器输入 JavaScript 函数体，或在本机配置里填写 `script` 并显式设置 `script_enabled = true`。可直接使用只作用于本次调用的 `data`、事件名 `event` 和跨事件保留的对象 `state`。示例根据工作区窗口数计算颜色和进度，仅在用户按中键且该事件配置为 `none` 时打开概览。
+
+```js
+const busy = data.windows >= 6;
+return {
+    text: data.windows + " 个窗口",
+    percent: Math.min(100, data.windows * 10),
+    foreground: busy ? "#FFC085" : "#98E5CE",
+    action: event === "middle" ? "overview" : undefined
+};
+```
+
+- 首次调用为 `init`，随后约每 500 毫秒触发 `tick`。交互事件为 `click`、`right`、`middle`、`scroll_up`、`scroll_down`、`button`。面板按钮按树的显示顺序从 1 编号，见 `data.button`。
+- 每次同步返回一个对象。可选字段包括单行 `text`、`detail`（各最多 512 字节）、整数 `percent`（0–100）、顶栏 `foreground` 和 `background`、布尔值 `visible`、动作 `action`。脚本隐藏组件后仍会收到定时事件，可再次显示。动作必须来自上述列表，定时事件和已绑定其他动作的手势会忽略脚本动作。
+- `state` 仅保存 JSON 对象。关闭弹窗或切换固定方式会保留它。停用、隐藏出顶栏、脚本重启或管理器退出会清空。脚本不支持异步返回、文件、网络、加载模块或启动程序。需要接入外部工具时，由工具自行调用 [lattidectl widget publish](widget-feeds.md)。
+- 只启用可信脚本。每个脚本在独立的 QuickJS 进程中求值，进程以当前用户身份运行，没有额外的 Windows 权限沙箱。最多同时启用 8 个脚本，源码限 16 KiB，状态与返回值分别限 4 KiB。解释器内存上限 4 MiB，每次求值时间预算 35 毫秒。超时、异常或返回值无效会停止该实例的脚本，修正后重新启用并保存即可恢复。若只重试原代码，请先停用并保存，再启用保存。
+
+[脚本引擎许可](widgets/licenses.md)
