@@ -1,5 +1,6 @@
 mod custom;
 mod feeds;
+mod spans;
 use crate::widget::Gesture;
 use feeds::reader as build;
 pub use feeds::{run_build_host, run_feed_host};
@@ -43,6 +44,7 @@ const CLASS: *const u16 = w!("Lattide.Bar");
 struct Model {
     theme: lattide_config::Appearance,
     title: String,
+    compiled: BTreeMap<lattide_config::WidgetId, spans::BarView>,
     custom: BTreeMap<lattide_config::WidgetId, String>,
     echo: Option<String>,
     track: Option<Track>,
@@ -65,7 +67,12 @@ impl Model {
         let Some(&slot) = self.slots.iter().find(|slot| slot.contains(x)) else {
             return;
         };
-        if let Some(cmd) = slot.command() {
+        if let Widget::Custom(id) = slot.widget
+            && let Some(v) = self.compiled.get(&id)
+            && let Some(n) = v.hit(slot.left, slot.right, x)
+        {
+            enqueue(Action::Custom(id, Gesture::Button(n)));
+        } else if let Some(cmd) = slot.command() {
             enqueue(cmd);
         } else if slot.widget == Widget::Media
             && let Some(track) = &self.track
@@ -216,6 +223,22 @@ impl Bar {
                     ("{volume}", Widget::Volume),
                     ("{build}", Widget::Build),
                 ] {
+                    if let Some(p) = &item.tsx {
+                        use lattide_config::WidgetPermission::*;
+                        let permission = match kind {
+                            Widget::Build => Feed,
+                            Widget::Media => Media,
+                            _ => System,
+                        };
+                        if config.external_enabled
+                            && item.script_enabled
+                            && p.permissions.contains(&permission)
+                        {
+                            custom_build |= kind == Widget::Build;
+                            requested.push(kind);
+                        }
+                        continue;
+                    }
                     if item.label.contains(token)
                         || crate::widget::uses(&item.panel, token)
                         || (config.external_enabled
@@ -284,6 +307,7 @@ impl Bar {
             build::Subscription::status,
         );
         let mut m = Model {
+            compiled: BTreeMap::new(),
             custom: BTreeMap::new(),
             build,
             theme: config.appearance(),
@@ -540,7 +564,15 @@ fn paint(dc: HDC, m: &Model) {
             }
             match widget {
                 Widget::Custom(id) => {
-                    if let Some(s) = m.custom.get(&id) {
+                    if let Some(v) = m.compiled.get(&id) {
+                        v.draw(
+                            l,
+                            r,
+                            colors.text,
+                            |s, l, r, fg| label(s, l, r, gdi(fg)),
+                            |l, r, bg, radius| panel(l, r, 3, bg, radius),
+                        );
+                    } else if let Some(s) = m.custom.get(&id) {
                         label(s, l, r, gdi(colors.text));
                     }
                 }

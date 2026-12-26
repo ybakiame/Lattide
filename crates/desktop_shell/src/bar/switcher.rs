@@ -1,7 +1,7 @@
 //! Title and utility panels have independent lifetimes so a pinned list
 //! can stay open while browsing the calendar or adjusting volume.
 use super::*;
-use crate::widget::Data;
+use crate::widget::PanelData as Data;
 use lattide_config::{CustomWidget, WidgetId};
 use std::{
     io::Write,
@@ -136,6 +136,17 @@ impl Bar {
         }
     }
 
+    pub(super) fn button_surface(&self, generation: usize) -> Option<bool> {
+        let panel = self
+            .panels
+            .iter()
+            .flatten()
+            .find(|p| p.generation == generation)?;
+        match panel.kind {
+            Panel::Custom(_, pinned) => Some(pinned),
+            _ => None,
+        }
+    }
     pub(super) fn custom_owner(&self, generation: usize) -> Option<WidgetId> {
         let panel = self
             .panels
@@ -155,7 +166,11 @@ impl Bar {
                     w.panel == stream.definition.panel && w.name == stream.definition.name
                 })
             {
-                stream.publish(&instance.data);
+                if let Some(data) = instance.panel_data(index == 3) {
+                    stream.publish(&data);
+                } else {
+                    self.detach(index);
+                }
             } else {
                 self.detach(index);
             }

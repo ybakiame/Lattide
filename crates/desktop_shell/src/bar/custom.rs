@@ -1,5 +1,6 @@
 use super::*;
-use crate::widget::{Data, Gesture};
+use crate::widget::{Data, Gesture, PanelData, tsx};
+use lattide_config::WidgetPermission as Permission;
 use lattide_config::{CustomWidget, WidgetAction, WidgetId};
 use lattide_widget_runtime::{Failure, Output, Worker};
 use std::collections::BTreeMap;
@@ -17,9 +18,29 @@ pub(super) struct Instance {
     failure: Option<Failure>,
     tick: Option<Instant>,
     toggled: bool,
+    tsx: tsx::Runtime,
+    tsx_grant: Option<BuildSource>,
+    compiled: bool,
 }
 
 impl Instance {
+    pub(super) fn panel_data(&self, pinned: bool) -> Option<PanelData> {
+        if self.compiled {
+            let frame = self.tsx.frame.as_ref()?;
+            Some(PanelData {
+                data: Data {
+                    percent: self.data.percent,
+                    ..Default::default()
+                },
+                nodes: Some(frame.panel(pinned).to_vec()),
+            })
+        } else {
+            Some(PanelData {
+                data: self.data.clone(),
+                nodes: None,
+            })
+        }
+    }
     fn submit(&mut self, event: &str, button: u16, allow_action: bool) {
         if let Some(worker) = &self.worker {
             self.input.event = event.into();
@@ -30,6 +51,37 @@ impl Instance {
         }
     }
     fn render(&mut self, w: &CustomWidget, input: Data, grant: Option<BuildSource>, enabled: bool) {
+        self.compiled = w.tsx.is_some();
+        if let Some(p) = &w.tsx {
+            self.worker = None;
+            self.grant = None;
+            self.result = Output::default();
+            self.input = input;
+            self.input.state = self.toggled;
+            self.data = tsx::filtered(p, &self.input);
+            if !enabled || !w.script_enabled {
+                self.tsx = tsx::Runtime::default();
+                self.data.script = "未启用".into();
+                return;
+            }
+            if self.tsx_grant != grant {
+                self.tsx_grant = grant;
+                self.tsx = tsx::Runtime::default();
+            }
+            if !self.tsx.matches(p) {
+                self.tsx.load(p, &self.input, false)
+            }
+            for action in self.tsx.poll(&self.input) {
+                if action != WidgetAction::None {
+                    enqueue(Action::Requested(w.id, action));
+                }
+            }
+            if self.tsx.error.is_some() {
+                self.data.script = "组件错误".into();
+            }
+            return;
+        }
+        self.tsx = tsx::Runtime::default();
         let scripted = enabled && w.script_enabled && !w.script.is_empty();
         if self.grant.as_ref().map(|(body, s)| (body.as_str(), *s))
             != scripted.then_some((w.script.as_str(), grant))
@@ -125,8 +177,67 @@ impl Bar {
         if !self.shown(&Widget::Custom(id)) {
             return None;
         }
+        let pinned = match action {
+            Action::PanelButton(g, _) => self.button_surface(g)?,
+            _ => false,
+        };
         let instance = self.instances.0.get_mut(&id)?;
-        let binding = if let Action::Requested(_, a) = action {
+        let binding = if let Some(project) = &w.tsx {
+            if !config.external_enabled
+                || !w.script_enabled
+                || !instance.tsx.matches(project)
+                || instance.tsx.frame.is_none()
+            {
+                return None;
+            }
+            let actions = project.permissions.contains(&Permission::Actions);
+            if let Action::Requested(_, a) = action {
+                if !actions {
+                    return None;
+                }
+                a
+            } else {
+                let mut surface = "bar";
+                let mut button = 0;
+                let a = if let Gesture::Button(n) = gesture {
+                    button = n;
+                    if let Action::PanelButton(_, _) = action {
+                        let f = instance.tsx.frame.as_ref()?;
+                        surface = if pinned && !f.sidebar.is_empty() {
+                            "sidebar"
+                        } else if !f.popup.is_empty() {
+                            "popup"
+                        } else if !f.sidebar.is_empty() {
+                            "sidebar"
+                        } else {
+                            "bar"
+                        };
+                    }
+                    WidgetAction::None
+                } else {
+                    gesture.binding(w)?
+                };
+                instance.tsx.event(
+                    &instance.input,
+                    gesture.name(),
+                    surface,
+                    button,
+                    a == WidgetAction::None,
+                );
+                if !actions
+                    && !matches!(
+                        a,
+                        WidgetAction::Popup
+                            | WidgetAction::Sidebar
+                            | WidgetAction::Toggle
+                            | WidgetAction::None
+                    )
+                {
+                    return None;
+                }
+                a
+            }
+        } else if let Action::Requested(_, a) = action {
             if !config.external_enabled
                 || !w.script_enabled
                 || instance.grant.as_ref()?.0 != w.script
@@ -184,8 +295,17 @@ impl Bar {
         self.instances
             .0
             .retain(|id, _| active.iter().any(|w| w.id == *id));
-        self.feeds
-            .update(config, active.iter().filter_map(|w| w.source));
+        self.feeds.update(
+            config,
+            active
+                .iter()
+                .filter(|w| {
+                    w.tsx.as_ref().is_none_or(|p| {
+                        w.script_enabled && p.permissions.contains(&Permission::Feed)
+                    })
+                })
+                .filter_map(|w| w.source),
+        );
         for w in active {
             let sample = self.feeds.get(w.source);
             let data = Data {
@@ -218,7 +338,17 @@ impl Bar {
                 w.source.filter(|s| config.source_enabled(*s)),
                 config.external_enabled,
             );
-            let label = instance.data.format(&w.label);
+            let label = if w.tsx.is_some() {
+                if let Some(frame) = instance.tsx.frame.as_ref() {
+                    m.compiled.insert(
+                        w.id,
+                        super::spans::BarView::new(&frame.bar, instance.data.percent),
+                    );
+                }
+                format!("{} {}", w.name, instance.data.script)
+            } else {
+                instance.data.format(&w.label)
+            };
             m.custom.insert(w.id, label);
         }
         self.refresh_custom_panels(config);

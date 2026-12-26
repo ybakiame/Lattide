@@ -2,11 +2,34 @@
 //! capability and a read-only stream of already evaluated bindings.
 use super::*;
 use lattide_config::{CustomWidget, NodeKind, WidgetId, WidgetNode};
-use lattide_desktop_shell::widget::Data;
-use std::io::BufRead;
+use lattide_desktop_shell::widget::{Data, PanelData};
+use std::{io::BufRead, rc::Rc};
+
+type Press = Rc<dyn Fn(u16)>;
+pub(crate) fn project(
+    nodes: Vec<WidgetNode>,
+    percent: Option<u8>,
+    press: impl Fn(u16) + 'static,
+) -> AnyElement {
+    body(
+        nodes,
+        signal(Data {
+            percent,
+            ..Default::default()
+        }),
+        Some(Rc::new(press)),
+        true,
+    )
+    .into_element()
+}
 
 pub(crate) fn preview(widget: CustomWidget) -> impl IntoElement {
-    body(widget.panel, signal(Data::sample(&widget.name)), None)
+    body(
+        widget.panel,
+        signal(Data::sample(&widget.name)),
+        None,
+        false,
+    )
 }
 
 pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
@@ -21,7 +44,8 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         return view().into_element();
     };
     let data = signal(Data::default());
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Data>(1);
+    let nodes = signal(None::<Vec<WidgetNode>>);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<PanelData>(1);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -35,7 +59,12 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     });
     let dismiss = win.clone();
     set_interval(Duration::from_millis(60), move || match rx.try_recv() {
-        Ok(value) => data.set(value),
+        Ok(value) => {
+            data.set(value.data);
+            if nodes.get_untracked() != value.nodes {
+                nodes.set(value.nodes)
+            }
+        }
         Err(std::sync::mpsc::TryRecvError::Disconnected) => dismiss.close(),
         _ => {}
     });
@@ -106,26 +135,49 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             Lucide::X,
             move || win.close(),
         ));
+    let press: Press = Rc::new(move |n| {
+        #[cfg(windows)]
+        lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, n);
+        #[cfg(not(windows))]
+        let _ = n;
+    });
+    let content = if widget.tsx.is_some() {
+        dynamic(move || {
+            let current = nodes.get().unwrap_or_default();
+            let press = press.clone();
+            untracked(move || body(current, data, Some(press), true).into_element())
+        })
+        .into_element()
+    } else {
+        body(widget.panel, data, Some(press), false).into_element()
+    };
     view()
         .relative()
         .size_full()
         .bg(move || palette().background)
         .child(header)
         .child(
-            scroll().flex_1().child(
-                view()
-                    .p_4()
-                    .child(body(widget.panel, data, Some(dock)))
-                    .on_layout(move |r: &Bounds<Points>| {
-                        height.set((r.size.height.0 + 52.).max(116.))
-                    }),
-            ),
+            scroll()
+                .flex_1()
+                .child(
+                    view()
+                        .p_4()
+                        .child(content)
+                        .on_layout(move |r: &Bounds<Points>| {
+                            height.set((r.size.height.0 + 52.).max(116.))
+                        }),
+                ),
         )
         .child(accent_line(show_line))
         .into_element()
 }
 
-fn body(nodes: Vec<WidgetNode>, data: Signal<Data>, dock: Option<Dock>) -> impl IntoElement {
+fn body(
+    nodes: Vec<WidgetNode>,
+    data: Signal<Data>,
+    press: Option<Press>,
+    literal: bool,
+) -> impl IntoElement {
     let mut ordinal = 0;
     let mut layout = view().gap_3();
     if nodes.is_empty() {
@@ -135,7 +187,7 @@ fn body(nodes: Vec<WidgetNode>, data: Signal<Data>, dock: Option<Dock>) -> impl 
         );
     }
     for node in nodes {
-        layout = layout.child(render(node, data, dock, &mut ordinal));
+        layout = layout.child(render(node, data, press.clone(), literal, &mut ordinal));
     }
     layout
 }
@@ -148,7 +200,8 @@ fn color(value: Option<String>) -> Option<AdaptiveColor> {
 fn render(
     node: WidgetNode,
     data: Signal<Data>,
-    dock: Option<Dock>,
+    press: Option<Press>,
+    literal: bool,
     ordinal: &mut u16,
 ) -> AnyElement {
     use NodeKind::*;
@@ -157,7 +210,22 @@ fn render(
     let radius = f32::from(node.style.radius);
     let gap = f32::from(node.style.gap);
     let t = node.text;
-    let label = move || data.with(|d| d.format(&t));
+    let value = if literal {
+        t.parse::<u8>().ok().filter(|n| *n <= 100)
+    } else {
+        None
+    };
+    let label = move || {
+        if literal && node.kind == Progress {
+            value
+                .or_else(|| data.with(|d| d.percent))
+                .map_or_else(|| "—".into(), |n| format!("{n}%"))
+        } else if literal {
+            t.clone()
+        } else {
+            data.with(|d| d.format(&t))
+        }
+    };
     let ink = move || fg.unwrap_or_else(|| palette().text);
     let accent = move || fg.unwrap_or_else(|| palette().primary);
     let mut root = view().rounded(px(radius));
@@ -174,7 +242,7 @@ fn render(
             }
             for (i, child) in node.children.into_iter().enumerate() {
                 let icon = child.kind == Icon;
-                let item = render(child, data, dock, ordinal);
+                let item = render(child, data, press.clone(), literal, ordinal);
                 if node.kind == Row && !icon {
                     root = root.child(view().flex_1().child(item));
                 } else {
@@ -200,7 +268,9 @@ fn render(
                         .rounded(px(3.))
                         .bg(move || palette().hairline)
                         .child(view().h_full().rounded(px(3.)).bg(accent).w(move || {
-                            relative(data.with(|d| f32::from(d.percent.unwrap_or(0)) / 100.))
+                            relative(
+                                data.with(|d| f32::from(value.or(d.percent).unwrap_or(0)) / 100.),
+                            )
                         })),
                 );
         }
@@ -223,16 +293,9 @@ fn render(
                             .text_size(scaled_text(14.)),
                     )
                     .on_press(move || {
-                        #[cfg(windows)]
-                        if let Some(dock) = dock {
-                            lattide_desktop_shell::bar::panel_button(
-                                dock.owner,
-                                dock.generation,
-                                n,
-                            );
+                        if let Some(f) = &press {
+                            f(n)
                         }
-                        #[cfg(not(windows))]
-                        let _ = (dock, n);
                     }),
             );
         }

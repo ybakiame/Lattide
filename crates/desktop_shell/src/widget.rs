@@ -1,4 +1,5 @@
 //! Data bindings shared by the native bar, panel and simulated previews.
+pub mod tsx;
 use lattide_config::{CustomWidget, NodeKind, WidgetAction, WidgetNode};
 use lattide_control::Command;
 use serde::{Deserialize, Serialize};
@@ -188,4 +189,10 @@ mod tests {
             Some(Command::Workspace(0))
         );
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelData {
+    pub data: Data,
+    pub nodes: Option<Vec<WidgetNode>>,
 }
