@@ -11,9 +11,9 @@ $env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
 $feed=$env:LATTIDE_CONFIG+'.build.json'
 $manager=$null
 $writer=$null
-function Set-Widgets([string]$widgets,[bool]$enabled=$true){
+function Set-Widgets([string]$widgets,[bool]$enabled=$true,[string]$source='local.build'){
     $flag=$enabled.ToString().ToLowerInvariant()
-    $text="gap=10`ncolumn_width=35`nbar=$flag`nwidgets=[$widgets]`n[effects]`nanimation_ms=0`n"
+    $text="gap=10`ncolumn_width=35`nbar=$flag`nbuild_source='$source'`nwidgets=[$widgets]`n[effects]`nanimation_ms=0`n"
     [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$text)
 }
 function Readers {
@@ -86,13 +86,46 @@ try{
     Check-Layout
     Write-Output 'PASS invalid action, oversized file, burst writes and workspace navigation'
     if($reader.HasExited -or $reader.Path -ne $exe){throw 'reader changed'}
+    $details=(& $ctl status|ConvertFrom-Json).build_host
+    if($details.source -ne 'local.build' -or $details.protocol -ne 2 -or !$details.updated_unix -or $details.retries -ne 0){throw 'wrong build diagnostics'}
+    $reader.Refresh()
+    $working=$reader.WorkingSet64
+    $privateBytes=$reader.PrivateMemorySize64
+    $timer=[Diagnostics.Stopwatch]::StartNew()
     $reader.Kill()
     if(!$reader.WaitForExit(5000)){throw 'old host exit'}
+    Wait-Condition {
+        $snapshot=& $ctl status|ConvertFrom-Json
+        $snapshot.build -eq 'success' -and $snapshot.build_host.retries -eq 1 -and $snapshot.build_host.protocol -eq 2
+    } 'reconnected and received fresh data'
+    $timer.Stop()
+    Write-Output "MEASURE reader working_bytes=$working private_bytes=$privateBytes reconnect_to_status_ms=$($timer.ElapsedMilliseconds)"
     Wait-Condition { $next=@(Readers); $next.Count -eq 1 -and $next[0].ProcessId -ne $reader.Id } 'isolated host restart'
     Wait-State 'success'
     Check-Layout
-    & $ctl build clear
+    Set-Widgets '"clock","build"' $true 'local.ci'
+    Wait-State 'denied'
+    $details=(& $ctl status|ConvertFrom-Json).build_host
+    if($details.source -ne 'local.ci' -or $details.updated_unix -or $details.retries -ne 0){throw 'stale grant or timestamp'}
+    $beforeDenied=[IO.File]::ReadAllText($feed)
+    $blocked=Start-Process $ctl -ArgumentList 'build clear' -NoNewWindow -PassThru -Wait
+    if(!$blocked.ExitCode -or [IO.File]::ReadAllText($feed) -ne $beforeDenied){throw 'wrong source cleared snapshot'}
+    & $ctl build --source local.ci warning
+    if($LASTEXITCODE -ne 0){throw 'authorized write failed'}
+    Wait-State 'warning'
+    [IO.File]::WriteAllText($feed,'{"source":"local.ci","schema_version":7,"state":"success","ttl_ms":60000}')
+    Wait-State 'incompatible'
+    [IO.File]::WriteAllText($feed,'{"source":"core.focus","schema_version":1,"state":"success","ttl_ms":60000}')
+    Wait-State 'denied'
+    & $ctl build --source local.ci clear
     Wait-State 'idle'
+    Set-Widgets '"clock","build"' $true 'off'
+    Wait-State 'denied'
+    Wait-Condition { @(Readers).Count -eq 0 } 'grant revoked'
+    $details=(& $ctl status|ConvertFrom-Json).build_host
+    if($details.source -or $details.protocol -or $details.updated_unix){throw 'grant retained after revocation'}
+    Check-Layout
+    Write-Output 'PASS source switch, denied clear, namespace conflict, version mismatch and revocation'
     Set-Widgets '"clock"'
     Wait-State 'off'
     Wait-Condition { @(Readers).Count -eq 0 } 'hidden no child'
