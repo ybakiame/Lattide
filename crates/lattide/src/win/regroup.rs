@@ -69,6 +69,11 @@ impl Groups {
                             .filter(|m| members.contains(m))
                             .eq(members.iter())
                 });
+                if members.len() == 1
+                    && previous.is_some_and(|old| old.tabbed && old.members.len() > 1)
+                {
+                    desk.clear_solo_tab(workspace, anchor);
+                }
                 if members.len() >= 2 && !retained {
                     let ids: Vec<_> = members.iter().map(|m| m.0).collect();
                     desk.restore_group(workspace, anchor, &ids, rule.tabbed);
@@ -112,6 +117,12 @@ fn only_unique_programs_join_on_arrival_or_restart() {
     let rows = d.snapshot();
     assert_eq!(rows[0].id, 1);
     assert!(rows[0].selected && rows[0].tabbed && rows[0].width == 65 && rows[1].id == 2);
+    d.remove(1);
+    update(&mut groups, &mut d);
+    assert!(!d.snapshot()[0].tabbed);
+    d.add(1, 40);
+    update(&mut groups, &mut d);
+    assert!(d.snapshot()[0].tabbed);
     d.command(Action::Expel, false);
     update(&mut groups, &mut d);
     assert_eq!(d.snapshot()[0].rows, 1);

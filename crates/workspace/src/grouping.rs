@@ -78,6 +78,17 @@ impl Desktop {
 }
 
 impl Desktop {
+    /// A former auto-tab group with one surviving tile should look like
+    /// an ordinary column, even with the single-tab strip enabled.
+    pub fn clear_solo_tab(&mut self, workspace: usize, id: Id) {
+        if let Some(s) = self.strips.get_mut(workspace)
+            && let Some((i, _)) = s.find(id)
+            && s.cols[i].rows.len() == 1
+        {
+            s.cols[i].tabbed = false;
+        }
+    }
+
     /// Reuse the anchor's position and width. Never change the active
     /// workspace or pull unrelated neighbours into the saved column.
     pub fn restore_group(&mut self, workspace: usize, anchor: Id, rows: &[Id], tabbed: bool) {
