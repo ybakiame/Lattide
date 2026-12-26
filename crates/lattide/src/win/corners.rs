@@ -2,6 +2,9 @@
 // a region we can reconstruct exactly, including during watchdog recovery.
 use super::*;
 const SHAPE: *const u16 = w!("Lattide.CornerMask.1");
+// A client can temporarily drop a region and later restore it after a style
+// or size change. Keep the last successful mask until the guard releases it.
+const LAST: *const u16 = w!("Lattide.LastCornerMask.1");
 
 const ALIGNED: usize = 1 << 63;
 struct Region(HRGN);
@@ -105,10 +108,18 @@ pub fn update(h: HWND, visible: Rect, radius: i32) -> bool {
 pub fn clear(h: HWND) -> bool {
     apply(h, 0)
 }
+pub fn release(h: HWND) -> bool {
+    if !clear(h) {
+        return false;
+    }
+    unsafe { RemovePropW(h, LAST) };
+    true
+}
 fn apply(h: HWND, code: usize) -> bool {
     unsafe {
         let old = GetPropW(h, SHAPE) as usize;
-        if old == code && code == 0 {
+        let last = GetPropW(h, LAST) as usize;
+        if old == 0 && last == 0 && code == 0 {
             return true;
         }
         if IsHungAppWindow(h) != 0 {
@@ -119,17 +130,18 @@ fn apply(h: HWND, code: usize) -> bool {
             return false;
         }
         if GetWindowRgn(h, current.0) != 0 {
-            if shape(old).is_some_and(|mask| EqualRgn(mask.0, current.0) != 0) {
+            let matches = |key| shape(key).is_some_and(|mask| EqualRgn(mask.0, current.0) != 0);
+            if matches(old) {
                 if old == code {
                     return true;
                 }
-            } else {
+            } else if last == old || !matches(last) {
                 if old != 0 {
                     RemovePropW(h, SHAPE);
                 }
                 return code == 0;
             }
-        } else if old != 0 {
+        } else if old != 0 || code == 0 {
             // The application explicitly removed the region. Do not fight it.
             RemovePropW(h, SHAPE);
             return code == 0;
@@ -156,6 +168,7 @@ fn apply(h: HWND, code: usize) -> bool {
             return false;
         }
         std::mem::forget(mask);
+        SetPropW(h, LAST, code as HANDLE);
         true
     }
 }
@@ -163,6 +176,47 @@ fn apply(h: HWND, code: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_checks_a_reappearing_short_tile_against_the_last_exact_mask() {
+        unsafe {
+            let h = CreateWindowExW(
+                0,
+                w!("STATIC"),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                1257,
+                432,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!h.is_null());
+            for foreign in [false, true] {
+                assert_ne!(SetWindowPos(h, null_mut(), 0, 0, 1257, 432, MOVE), 0);
+                assert!(update(h, [7, 0, 1243, 425], 24));
+                let copy = CreateRectRgn(0, 0, 0, 0);
+                assert_ne!(GetWindowRgn(h, copy), 0);
+                assert_ne!(SetWindowRgn(h, null_mut(), 0), 0);
+                assert!(!update(h, [7, 0, 1243, 425], 24));
+                assert!(GetPropW(h, SHAPE).is_null());
+                assert_ne!(SetWindowPos(h, null_mut(), 0, 0, 1257, 1326, MOVE), 0);
+                if foreign {
+                    // Same bounds, different outline owned by the application.
+                    assert_ne!(SetRectRgn(copy, 0, 0, 1257, 432), 0);
+                }
+                assert_ne!(SetWindowRgn(h, copy, 0), 0);
+                assert!(release(h));
+                let remaining = Region(CreateRectRgn(0, 0, 0, 0));
+                assert_eq!(GetWindowRgn(h, remaining.0) != 0, foreign);
+                assert!(GetPropW(h, LAST).is_null());
+            }
+            DestroyWindow(h);
+        }
+    }
 
     #[test]
     fn hard_mask_transition_is_covered_by_opaque_stroke() {

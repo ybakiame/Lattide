@@ -67,7 +67,6 @@ impl Original {
             return recovery::forget(self);
         }
         let h = self.id as HWND;
-        let clip_ok = corners::clear(h);
         let frame_ok = self.restore_frame();
         let alpha_ok = self.layered || opacity(h, 255);
         let border_ok = self.border.is_none_or(|v| {
@@ -77,6 +76,8 @@ impl Original {
             attr(h, DWMWA_WINDOW_CORNER_PREFERENCE) == Some(v)
                 || set_attr(h, DWMWA_WINDOW_CORNER_PREFERENCE, v)
         });
+        // Restoring the layered style can expose a previously hidden region.
+        let clip_ok = corners::release(h);
         // A client that entered borderless fullscreen owns its screen bounds.
         // Restoring the old tile here would shrink a running game or video.
         let mut geometry_ok = fullscreen(h);

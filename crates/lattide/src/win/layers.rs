@@ -427,8 +427,11 @@ impl Client {
         }
         self.animation.redirect(now, plan.frame, plan.ms);
         let f = self.animation.sample(now);
-        if (f.rect != self.last.rect || refresh) && rect(h) != Some(f.rect) {
-            if f.rect[2..] != self.last.rect[2..] {
+        if (f.rect != self.last.rect || refresh)
+            && let Some(actual) = rect(h)
+            && actual != f.rect
+        {
+            if f.rect[2..] != actual[2..] {
                 corners::clear(h);
             }
             position(h, f.rect);
@@ -520,6 +523,8 @@ impl Client {
                 && !offscreen
                 && !self.native_corners
                 && f.rect[2..] == plan.frame.rect[2..]
+                // A cross-thread resize may still expose the old, shorter tile.
+                && rect(h).is_some_and(|actual| actual[2..] == f.rect[2..])
                 && !corners::update(h, area, radius)
                 && corners::clear(h)
             {
