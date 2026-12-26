@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 mod bar;
+mod window_groups;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};
+pub use window_groups::WindowGroup;
 mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout};
 mod panels;
@@ -108,6 +110,8 @@ pub struct Config {
     pub panels: PanelSettings,
     #[serde(default)]
     pub groups: Vec<Group>,
+    #[serde(default)]
+    pub window_groups: Vec<WindowGroup>,
     #[serde(default)]
     pub rules: Vec<Rule>,
     #[serde(default)]
@@ -235,6 +239,7 @@ impl Config {
             return Err("状态栏外边距需为 2–32，圆角需为 2–18".into());
         }
         c.validate_layout()?;
+        window_groups::validate(&c.window_groups)?;
         c.effects.validate()?;
         c.tabs.validate()?;
         c.panels.validate()?;
@@ -414,6 +419,7 @@ impl Config {
             }};
         }
         update_tables!(groups);
+        update_tables!(window_groups);
         update_tables!(rules);
         let result = d.to_string();
         if Self::parse(&result)? != *self {

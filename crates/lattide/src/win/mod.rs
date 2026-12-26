@@ -31,6 +31,7 @@ mod lifecycle;
 mod manager;
 mod probe;
 mod recovery;
+mod regroup;
 mod tabs;
 
 pub fn run(cmd: Option<&str>) -> Result<(), String> {

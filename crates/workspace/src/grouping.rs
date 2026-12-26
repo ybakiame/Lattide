@@ -77,6 +77,80 @@ impl Desktop {
     }
 }
 
+impl Desktop {
+    /// Reuse the anchor's position and width. Never change the active
+    /// workspace or pull unrelated neighbours into the saved column.
+    pub fn restore_group(&mut self, workspace: usize, anchor: Id, rows: &[Id], tabbed: bool) {
+        let Some(s) = self.strips.get_mut(workspace) else {
+            return;
+        };
+        if rows.len() < 2
+            || !rows.contains(&anchor)
+            || rows
+                .iter()
+                .enumerate()
+                .any(|(i, &id)| rows[..i].contains(&id) || s.find(id).is_none())
+        {
+            return;
+        }
+        let (index, _) = s.find(anchor).unwrap();
+        let col = &s.cols[index];
+        if col.rows == rows && col.tabbed == tabbed {
+            return;
+        }
+        let selected = s
+            .focus
+            .filter(|id| rows.contains(id))
+            .or_else(|| rows.contains(&col.selected).then_some(col.selected))
+            .unwrap_or(anchor);
+        let group = Column {
+            rows: rows.to_vec(),
+            selected,
+            tabbed,
+            width: col.width,
+            pixels: col.pixels,
+        };
+        s.order = Default::default();
+        // Retain the old column indices until the insertion is complete.
+        for &id in rows {
+            let (i, j) = s.find(id).unwrap();
+            s.cols[i].remove(j);
+            s.heights.remove(&id);
+            if let Some(view) = &mut s.adaptive {
+                view.heights.remove(&id);
+            }
+        }
+        s.cols.insert(index, group);
+        s.cols.retain(|col| !col.rows.is_empty());
+    }
+}
+
+#[test]
+fn restore_only_group_members_without_stealing_focus() {
+    let mut d = Desktop::default();
+    d.add(1, 45);
+    d.add(2, 65);
+    d.add_at(3, 30, 0, Placement::Tab, true);
+    d.add_at(4, 50, 1, Placement::Right, true);
+    let before = d.snapshot();
+    for rows in [&[1][..], &[1, 4], &[1, 1], &[1, 99]] {
+        d.restore_group(0, 1, rows, true);
+        assert_eq!(d.snapshot(), before);
+    }
+    d.restore_group(0, 2, &[2, 1], true);
+    let windows = d.snapshot();
+    assert_eq!(
+        windows.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [2, 1, 3, 4]
+    );
+    assert!(windows[0].selected && windows[1].tabbed && windows[1].width == 65);
+    assert!(windows[2].selected && windows[2].focused);
+    assert_eq!(d.focused(), Some(4));
+    d.restore_group(0, 2, &[1, 2, 3], false);
+    let windows = d.snapshot();
+    assert!(windows[2].selected && windows[2].focused && !windows[2].tabbed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

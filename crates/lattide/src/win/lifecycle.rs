@@ -11,6 +11,7 @@ pub struct Away {
 }
 #[derive(Default)]
 pub struct Lifecycle {
+    pub groups: super::regroup::Groups,
     pub away: HashMap<usize, Away>,
     pub identity: HashMap<usize, Identity>,
     pub recent: Vec<(Instant, Identity, Slot)>,

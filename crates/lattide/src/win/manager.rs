@@ -59,6 +59,7 @@ impl Manager {
         // Windows can foreground the taskbar target before it stops being
         // iconic. Re-evaluate that activation once the saved slot is usable.
         let mut resumed_focus = false;
+        let mut membership_changed = false;
         let live: HashSet<_> = ids.iter().copied().collect();
         self.life
             .recent
@@ -73,6 +74,7 @@ impl Manager {
                     .get(&id)
                     .is_some_and(|key| key.resolve(&self.config, &c.name).floating)
             {
+                membership_changed = true;
                 self.detach(id);
             } else if self.life.identity.contains_key(&id) {
                 // Explorer can cloak the outgoing windows before the desktop ID changes.
@@ -85,8 +87,9 @@ impl Manager {
                     c.suspend();
                     continue;
                 }
-                if self.life.update(id, &mut self.desk, c) && id == fg {
-                    resumed_focus = true;
+                if self.life.update(id, &mut self.desk, c) {
+                    membership_changed = true;
+                    resumed_focus |= id == fg;
                 }
             }
         }
@@ -158,6 +161,15 @@ impl Manager {
             });
             added = true;
         }
+        self.life.groups.reconcile(
+            &mut self.desk,
+            &self.config.window_groups,
+            membership_changed || added,
+            |id| {
+                let c = self.clients.get(&id)?;
+                Some((c.name.as_str(), c.original.cookie))
+            },
+        );
         // Explorer may briefly foreground a different column while uncloaking.
         // Never let that transient choice collapse an expanded tile or scroll the strip.
         if restoring
