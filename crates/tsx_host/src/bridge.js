@@ -1,0 +1,110 @@
+// Only the helpers imported by the NSH compiler. Each realm renders a snapshot,
+// so component getters are read once and no live bindings escape the request.
+export function component(type, props) {
+    return type(props);
+}
+export function merge(...sources) {
+    return Object.assign(Object.create(null), ...sources.map(read));
+}
+function read(value) {
+    return typeof value === "function" ? value() : value;
+}
+function flatten(value, out = []) {
+    value = read(value);
+    if (Array.isArray(value)) {
+        for (const child of value) flatten(child, out);
+    } else if (value != null && typeof value !== "boolean") {
+        out.push(value);
+    }
+    return out;
+}
+const handlers = new WeakMap();
+const nodes = new WeakSet();
+
+function children(value) {
+    const result = flatten(value);
+    for (const node of result) {
+        if (!nodes.has(node)) throw Error("请返回组件节点，文本请放入 Label");
+    }
+    return result;
+}
+function make(kind, props) {
+    const {gap, radius, foreground, background, ...rest} = props;
+    const node = {kind, style: {gap, radius, foreground, background}};
+    nodes.add(node);
+    if (["row", "column", "list"].includes(kind)) {
+        node.children = children(rest.children);
+        delete rest.children;
+    } else if (kind === "icon") {
+        if (typeof rest.name !== "string") throw Error("Icon 需要 name");
+        node.text = rest.name;
+        delete rest.name;
+    } else if (kind === "progress") {
+        const value = rest.value;
+        if (value != null) {
+            if (!Number.isInteger(value) || value < 0 || value > 100)
+                throw Error("Progress 的 value 应为 0–100 的整数");
+            node.text = String(value);
+        }
+        delete rest.value;
+    } else if (kind !== "divider") {
+        const parts = flatten(rest.children);
+        for (const part of parts) {
+            if (typeof part !== "string" && typeof part !== "number")
+                throw Error("Label、Heading、Button 仅接受文字或数字");
+        }
+        node.text = parts.join("");
+        delete rest.children;
+        if (kind === "button") {
+            const {action, onPress} = rest;
+            if (action !== undefined) node.action = action;
+            if (onPress !== undefined) {
+                if (typeof onPress !== "function" || action !== undefined)
+                    throw Error("Button 只能设置 action 或 onPress 函数");
+                handlers.set(node, onPress);
+            }
+            delete rest.action;
+            delete rest.onPress;
+        }
+    }
+    if (Object.keys(rest).length) throw Error("不支持的组件属性 " + Object.keys(rest)[0]);
+    return node;
+}
+
+// Match the native hit test order, even if child nodes were created out of order.
+function buttons(list, out = []) {
+    for (const node of list) {
+        if (node.kind === "button") out.push(node);
+        if (node.children) buttons(node.children, out);
+    }
+    return out;
+}
+
+export function render(Widget, data, state, event, button, surface, interactive) {
+    let action;
+    function request(key) {
+        if (!interactive) return;
+        if (typeof key !== "string") throw Error("动作名称必须是字符串");
+        if (action !== undefined) throw Error("一次手势只能请求一个动作");
+        action = key;
+    }
+    const snapshot = Object.freeze({...data, event, button});
+    const tree = children(Widget({data: snapshot, state, event, button, surface, request}));
+    if (interactive && event === "button") {
+        const node = buttons(tree)[button - 1];
+        if (!node) throw Error("未找到指定按钮");
+        if (node.action !== undefined) request(node.action);
+        const handler = handlers.get(node);
+        if (handler && handler()?.then) throw Error("onPress 仅支持同步函数");
+    }
+    return {nodes: tree, action};
+}
+export const Row = props => make("row", props);
+export const Column = props => make("column", props);
+export const List = props => make("list", props);
+export const Label = props => make("text", props);
+export const Heading = props => make("heading", props);
+export const Button = props => make("button", props);
+export const Divider = props => make("divider", props);
+export const Icon = props => make("icon", props);
+export const Progress = props => make("progress", props);

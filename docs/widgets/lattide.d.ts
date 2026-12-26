@@ -1,0 +1,95 @@
+// Lattide widget API 1. Include this file in your TypeScript project with
+// "jsx": "preserve" and "lib": ["ES2022"]. No imports are needed in the widget.
+declare namespace JSX {
+    interface Element { readonly __widgetNode: unique symbol }
+    interface ElementChildrenAttribute { children: {} }
+}
+
+type WidgetSurface = "bar" | "popup" | "sidebar";
+type WidgetEvent = "init" | "tick" | "render" | "click" | "middle" | "right"
+    | "scroll_up" | "scroll_down" | "button";
+type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "center"
+    | "overview" | "settings" | "shortcuts" | "toggle_effects" | "width"
+    | "next_workspace" | "previous_workspace"
+    | `workspace_${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
+type WidgetIcon = "clock" | "calendar" | "cpu" | "memory" | "volume" | "music"
+    | "layers" | "window" | "activity" | "battery" | "cloud" | "star" | "terminal"
+    | "settings" | "check" | "pin";
+
+/** Snapshot supplied by the desktop. Unavailable fields can be empty. */
+interface WidgetData {
+    name: string;
+    value: string;
+    detail: string;
+    percent: number | null;
+    status: string;
+    script: string;
+    state: boolean;
+    workspace: number;
+    windows: number;
+    clock: string;
+    time: string;
+    date: string;
+    cpu: string;
+    memory: string;
+    title: string;
+    volume: string;
+    build: string;
+    media: string;
+    event: WidgetEvent;
+    button: number;
+}
+
+/**
+ * Default export of each .tsx file is a synchronous function receiving this object.
+ * Example with WidgetContext<{count?: number}>:
+ *   state.count ??= 0
+ *   return <Button onPress={() => { state.count = (state.count ?? 0) + 1 }}>
+ *     Clicks: {state.count}
+ *   </Button>
+ */
+interface WidgetContext<State extends object = Record<string, unknown>> {
+    readonly data: Readonly<WidgetData>;
+    /** Shared JSON object, initially empty, up to 4096 UTF-8 bytes per widget.
+     * Only the event source commits changes. Keep render passes pure. */
+    readonly state: State;
+    /** "render" refreshes the view without dispatching the gesture again. */
+    readonly event: WidgetEvent;
+    /** One-based button in depth-first display order, otherwise zero. */
+    readonly button: number;
+    /** The view currently being rendered. */
+    readonly surface: WidgetSurface;
+    /** Request one allowed action during a gesture. Requires local authorization. */
+    request(action: WidgetAction): void;
+}
+
+interface WidgetStyle {
+    /** Integer from 0 through 16. */
+    gap?: number;
+    /** Integer from 0 through 18. */
+    radius?: number;
+    /** Six hexadecimal digits after #. */
+    foreground?: `#${string}`;
+    /** Six hexadecimal digits after #. */
+    background?: `#${string}`;
+}
+type WidgetChild = JSX.Element | boolean | null | undefined | readonly WidgetChild[];
+type WidgetText = string | number | null | undefined | boolean | readonly WidgetText[];
+type WidgetGroupProps = WidgetStyle & { children?: WidgetChild };
+type WidgetTextProps = WidgetStyle & { children?: WidgetText };
+type WidgetButtonProps = WidgetTextProps & (
+    { action?: WidgetAction; onPress?: never } |
+    { action?: never; onPress: () => void }
+);
+
+declare function Row(props: WidgetGroupProps): JSX.Element;
+declare function Column(props: WidgetGroupProps): JSX.Element;
+declare function List(props: WidgetGroupProps): JSX.Element;
+declare function Label(props: WidgetTextProps): JSX.Element;
+declare function Heading(props: WidgetTextProps): JSX.Element;
+/** Choose an action or a synchronous callback. */
+declare function Button(props: WidgetButtonProps): JSX.Element;
+declare function Divider(props: WidgetStyle): JSX.Element;
+declare function Icon(props: WidgetStyle & { name: WidgetIcon }): JSX.Element;
+/** Integer from 0 through 100. Omit or pass null to use data.percent. */
+declare function Progress(props: WidgetStyle & { value?: number | null }): JSX.Element;

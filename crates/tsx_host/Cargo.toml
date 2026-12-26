@@ -1,0 +1,13 @@
+[package]
+name = "lattide-tsx"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+lattide-config.workspace = true
+nsh-bundler = { version = "=0.11.0", default-features = false }
+oxc = { version = "=0.153.0", features = ["ast_visit"] }
+rquickjs = "=0.12.2"
+serde.workspace = true
+serde_json = "1"
