@@ -100,6 +100,9 @@ try {
     Invoke-Row 'sort-program'
     if((Find-StaticControl Text 'group-first').Current.Name -ne 'lattide.exe'){throw 'Programs not grouped'}
     Invoke-Row 'overview-manage'
+    if((Find-StaticControl Text 'group-mode-hint').Current.Name -notmatch '只显示选中的窗口'){throw 'Expected default column tabs'}
+    Invoke-Row 'group-stack'
+    if((Find-StaticControl Text 'group-mode-hint').Current.Name -notmatch '同时显示'){throw 'Missing tiling hint'}
     Invoke-Row 'member-first'
     Invoke-Row 'group-save'
     if(!(Has-OverviewControl Text 'group-error')){throw 'Accepted incomplete group'}
@@ -203,7 +206,7 @@ try {
     if($current.Current.Name -notmatch "已选中.*标签 1/2" -or $current.Current.Name -match "布局焦点"){throw "Inactive column lost its selected row"}
     # A closed program remains editable. No process is launched on save.
     $source=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
-    [IO.File]::AppendAllText($env:LATTIDE_CONFIG,("`n[[window_groups]]`n"+'name = "Demo"'+"`n"+'apps = ["lattide.exe","offline.exe"]'+"`n"))
+    [IO.File]::AppendAllText($env:LATTIDE_CONFIG,("`n[[window_groups]]`n"+'name = "Demo"'+"`n"+'apps = ["lattide.exe","offline.exe"]'+"`ntabbed = false`n"))
     Invoke-Row 'sort-group'
     Wait-Condition { (Find-StaticControl Text "group-first").Current.Name -eq "Demo" } "group reload"
     Invoke-Row 'overview-manage'
