@@ -67,6 +67,7 @@ pub struct FocusEffects {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
+    pub build: build::Status,
     pub current: usize,
     pub paused: bool,
     pub warning: bool,

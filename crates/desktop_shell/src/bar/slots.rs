@@ -30,7 +30,7 @@ impl Slot {
             Center => Some(Dispatch(Command::Center)),
             Clock => Some(Open(Panel::Calendar)),
             Volume => Some(Open(Panel::Volume)),
-            Cpu | Memory | Media => None,
+            Cpu | Memory | Media | Build => None,
         }
     }
     pub fn contains(&self, x: i32) -> bool {
@@ -78,6 +78,7 @@ impl Layout<'_> {
             (Media, 3),
             (Cpu, 3),
             (Memory, 3),
+            (Build, 3),
         ] {
             if has(w) && spare >= n * h {
                 sizes[w as usize] = n * h;
@@ -166,7 +167,7 @@ mod tests {
     fn order_and_narrow_hit_targets() {
         let mut c = Config::parse(DEFAULT).unwrap();
         let names = vec![String::new(); 9];
-        c.widgets = vec![Clock, Cpu, Media, Memory, Center];
+        c.widgets = vec![Clock, Cpu, Media, Memory, Build, Center];
         for w in Widget::ALL {
             c.widget_styles.insert(
                 w,

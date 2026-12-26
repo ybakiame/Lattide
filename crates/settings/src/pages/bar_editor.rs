@@ -14,6 +14,7 @@ fn describe(w: Widget) -> (&'static str, &'static str) {
         Clock => ("时钟", "bar-clock"),
         Cpu => ("CPU", "bar-cpu"),
         Memory => ("内存", "bar-memory"),
+        Build => ("构建状态", "bar-build"),
     }
 }
 
@@ -87,6 +88,7 @@ fn sample(
                 Clock => "09:41",
                 Cpu => "CPU 12%",
                 Memory => "内存 36%",
+                Build => "构建通过",
             })
             .truncate()
             .text_size(scaled_text(13.))
@@ -263,7 +265,11 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
         move |w, p| place(w, p.lane, p.index),
     );
     let arrange = section("组件编排")
-        .description("拖动组件或选中后调整位置。每列从上到下，对应预览中从左到右。")
+        .description(move || if selected.get()==Build {
+            "移入顶栏并保存后读取本地构建状态。用 lattidectl build running 发布进度，移回隐藏区即可停用。"
+        } else {
+            "拖动组件或选中后调整位置。每列从上到下，对应预览中从左到右。"
+        })
         .child(view().px_4().child(board))
         .child(
             view()
@@ -384,6 +390,30 @@ mod tests {
                     .child(text(move || draft.with(|c| format!("{:?}", c.bar_zones()))))
             })
             .into_element()
+    }
+    #[test]
+    fn preview_can_place_and_hide_the_build_sample() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(632.), px(1150.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let wait = std::time::Duration::from_secs(3);
+        app.wait_for_within("id:bar-build", wait).unwrap();
+        app.press("id:bar-build").unwrap();
+        app.press("id:widget-right").unwrap();
+        app.wait_for_within(
+            "[[Launcher, Workspaces], [Title], [Media, Center, Clock, Build]]",
+            wait,
+        )
+        .unwrap();
+        app.wait_for_within("构建通过", wait).unwrap();
+        app.press("id:widget-hide").unwrap();
+        app.wait_for_within(
+            "[[Launcher, Workspaces], [Title], [Media, Center, Clock]]",
+            wait,
+        )
+        .unwrap();
     }
     #[test]
     fn drag_drop_and_cancel() {

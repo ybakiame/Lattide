@@ -781,6 +781,12 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         if refresh {
             // Publish the effective row/tab presentation after native sizing.
             server.publish_layout(m.shell_layout());
+            server.publish_build(
+                m.bar
+                    .as_ref()
+                    .map(bar::Bar::build_status)
+                    .unwrap_or_default(),
+            );
         }
         unsafe {
             MsgWaitForMultipleObjects(

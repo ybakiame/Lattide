@@ -1,3 +1,6 @@
+mod build;
+pub use build::run_host as run_build_host;
+use lattide_control::build::Status as BuildStatus;
 mod media_widget;
 mod slots;
 mod switcher;
@@ -38,6 +41,7 @@ struct Model {
     track: Option<Track>,
     slots: Vec<Slot>,
     workspace_names: [String; 9],
+    build: BuildStatus,
     cpu: String,
     memory: String,
     clock: String,
@@ -88,6 +92,7 @@ pub struct Bar {
     floating: bool,
     echo: Option<(Instant, String)>,
     meter: usage::Meter,
+    build: Option<build::Subscription>,
     panels: [Option<switcher::Attached>; 2],
 }
 impl Drop for Bar {
@@ -136,12 +141,16 @@ impl Bar {
                 floating,
                 echo: None,
                 meter: Default::default(),
+                build: None,
                 panels: [None, None],
             })
         }
     }
     pub fn notify(&mut self, message: String) {
         self.echo = Some((Instant::now() + Duration::from_millis(1450), message));
+    }
+    pub fn build_status(&self) -> BuildStatus {
+        MODEL.with_borrow(|m| m.build)
     }
     pub fn update(&mut self, area: [i32; 4], config: &Config, layout: &lattide_control::Layout) {
         let current = layout.current;
@@ -189,7 +198,19 @@ impl Bar {
             config,
         }
         .slots();
+        let build = if slots.iter().any(|s| s.widget == Widget::Build) {
+            if self.build.is_none() {
+                self.build = build::Subscription::start().ok();
+            }
+            self.build
+                .as_ref()
+                .map_or(BuildStatus::Disconnected, build::Subscription::status)
+        } else {
+            self.build = None;
+            BuildStatus::Off
+        };
         let m = Model {
+            build,
             theme: config.appearance(),
             volume: volume::label(slots.iter().any(|s| s.widget == Widget::Volume)),
             slots,
@@ -456,6 +477,23 @@ fn paint(dc: HDC, m: &Model) {
                 ),
                 Widget::Volume => label(&m.volume, l, r, gdi(colors.text)),
                 Widget::Clock => label(&m.clock, l, r, gdi(colors.text)),
+                Widget::Build => {
+                    let (text, color) = match m.build {
+                        BuildStatus::Running => ("构建中", colors.accent),
+                        BuildStatus::Success => ("构建通过", colors.accent),
+                        BuildStatus::Failed => ("构建失败", colors.text),
+                        BuildStatus::Warning => ("构建警告", colors.text),
+                        BuildStatus::Starting => ("构建连接中", colors.muted),
+                        BuildStatus::Off | BuildStatus::Idle => ("构建待机", colors.muted),
+                        BuildStatus::Stale => ("构建已过期", colors.muted),
+                        BuildStatus::Timeout => ("构建超时", colors.muted),
+                        BuildStatus::Disconnected => ("构建断开", colors.muted),
+                        BuildStatus::Invalid | BuildStatus::Oversize | BuildStatus::Unavailable => {
+                            ("构建源异常", colors.muted)
+                        }
+                    };
+                    label(text, l, r, gdi(color))
+                }
                 Widget::Cpu => label(&m.cpu, l, r, gdi(colors.text)),
                 Widget::Memory => label(&m.memory, l, r, gdi(colors.text)),
                 Widget::Media => {

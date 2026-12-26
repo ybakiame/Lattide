@@ -14,6 +14,7 @@ pub enum Widget {
     Cpu,
     Memory,
     Volume,
+    Build,
 }
 use Widget::*;
 
@@ -36,8 +37,8 @@ impl TitleAction {
 }
 
 impl Widget {
-    pub const ALL: [Self; 9] = [
-        Launcher, Workspaces, Title, Media, Center, Clock, Cpu, Memory, Volume,
+    pub const ALL: [Self; 10] = [
+        Launcher, Workspaces, Title, Media, Center, Clock, Cpu, Memory, Volume, Build,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -50,6 +51,7 @@ impl Widget {
             Cpu => "cpu",
             Memory => "memory",
             Volume => "volume",
+            Build => "build",
         }
     }
 }
@@ -226,6 +228,23 @@ mod tests {
         let saved = c.edit(crate::DEFAULT).unwrap();
         assert_eq!(Config::parse(&saved).unwrap().bar_zones()[0][0], Volume);
         assert!(Config::parse("widgets=['volume','volume']").is_err());
+    }
+    #[test]
+    fn build_is_opt_in_and_follows_regular_widget_settings() {
+        let mut c = Config::parse(crate::DEFAULT).unwrap();
+        assert!(!c.bar_zones().concat().contains(&Build));
+        c.place_widget(Build, Some(Zone::Right), 0);
+        c.widget_styles.entry(Build).or_default().gap = 6;
+        let saved = c.edit(crate::DEFAULT).unwrap();
+        assert_eq!(Config::parse(&saved).unwrap(), c);
+        c.place_widget(Build, None, 0);
+        assert!(
+            !Config::parse(&c.edit(&saved).unwrap())
+                .unwrap()
+                .bar_zones()
+                .concat()
+                .contains(&Build)
+        );
     }
     #[test]
     fn reject_conflicts_and_invalid_styles() {

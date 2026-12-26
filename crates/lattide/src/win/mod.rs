@@ -39,6 +39,7 @@ pub fn run(cmd: Option<&str>) -> Result<(), String> {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     match cmd {
+        Some("--build-host") => bar::run_build_host(),
         Some("--guard") => guard::watch(),
         Some("recover") => {
             if lattide_control::status().is_some() {

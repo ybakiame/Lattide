@@ -31,7 +31,7 @@ fn execute(args: &[&str]) -> Result<(), String> {
             let s = control::snapshot().ok_or("Lattide 未运行")?;
             println!(
                 "{}",
-                json!({"workspace":s.current+1, "paused":s.paused, "warning":s.warning,
+                json!({"workspace":s.current+1, "build":s.build.key(), "paused":s.paused, "warning":s.warning,
                 "effects":s.effects.map(|e|json!({"enabled":e.enabled, "active":e.active, "inactive":e.inactive}))})
             );
         }

@@ -231,9 +231,19 @@ impl Drop for Server {
 }
 
 const STATE: *const u16 = w!("lattide.state.v1");
+const BUILD: *const u16 = w!("lattide.build.v1");
 const EFFECTS: *const u16 = w!("lattide.effects.v1");
 const PID: *const u16 = w!("lattide.pid.v1");
 impl Server {
+    pub fn publish_build(&self, status: build::Status) {
+        unsafe {
+            if status == build::Status::Off {
+                RemovePropW(self.h, BUILD);
+            } else {
+                SetPropW(self.h, BUILD, status as usize as HANDLE);
+            }
+        }
+    }
     pub fn publish(
         &self,
         current: usize,
@@ -267,6 +277,7 @@ pub fn snapshot() -> Option<Snapshot> {
     }
     let e = unsafe { GetPropW(h, EFFECTS) } as usize;
     Some(Snapshot {
+        build: build::Status::decode(unsafe { GetPropW(h, BUILD) } as u8).unwrap_or_default(),
         effects: (e != 0).then_some(FocusEffects {
             active: e as u8,
             inactive: (e >> 8) as u8,
