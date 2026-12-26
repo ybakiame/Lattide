@@ -1,6 +1,53 @@
 //! Title and utility panels have independent lifetimes so a pinned list
 //! can stay open while browsing the calendar or adjusting volume.
 use super::*;
+use crate::widget::Data;
+use lattide_config::{CustomWidget, WidgetId};
+use std::{
+    io::Write,
+    process::Stdio,
+    sync::mpsc::{SyncSender, sync_channel},
+};
+pub(super) const BUTTON: u32 = WM_APP + 0x344;
+
+pub fn panel_button(owner: usize, generation: usize, index: u16) {
+    unsafe {
+        PostMessageW(owner as HWND, BUTTON, generation, index as isize);
+    }
+}
+struct Stream {
+    definition: CustomWidget,
+    sender: SyncSender<Data>,
+    last: Option<Data>,
+}
+impl Stream {
+    fn new(definition: CustomWidget, child: &mut Child) -> std::io::Result<Self> {
+        let (sender, rx) = sync_channel::<Data>(1);
+        let mut pipe = child.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        std::thread::Builder::new()
+            .name("widget-view".into())
+            .spawn(move || {
+                for data in rx {
+                    if serde_json::to_writer(&mut pipe, &data).is_err()
+                        || pipe.write_all(b"\n").is_err()
+                    {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            definition,
+            sender,
+            last: None,
+        })
+    }
+    fn publish(&mut self, data: &Data) {
+        if self.last.as_ref() != Some(data) && self.sender.try_send(data.clone()).is_ok() {
+            self.last = Some(data.clone());
+        }
+    }
+}
+
 use crate::switcher::{Anchor, Panel};
 use std::process::{Child, Command as Process};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,10 +56,14 @@ static NEXT: AtomicUsize = AtomicUsize::new(1);
 pub(super) struct Attached {
     kind: Panel,
     child: Child,
+    generation: usize,
+    stream: Option<Stream>,
 }
 
 fn properties(panel: Panel) -> (*const u16, *const u16) {
     match panel {
+        Panel::Custom(_, true) => (w!("Lattide.SideCenter"), w!("Lattide.SidePanel")),
+        Panel::Custom(_, false) => (w!("Lattide.WidgetCenter"), w!("Lattide.WidgetPanel")),
         Panel::Switcher => (w!("Lattide.TitleCenter"), w!("Lattide.TitlePanel")),
         Panel::Calendar | Panel::Volume => {
             (w!("Lattide.UtilityCenter"), w!("Lattide.UtilityPanel"))
@@ -53,8 +104,85 @@ impl Bar {
             }
         }
     }
-    pub fn toggle_panel(&mut self, kind: Panel, cmd: &mut Process) -> std::io::Result<()> {
-        let index = usize::from(kind != Panel::Switcher);
+    // Transfer a running view to the other anchor without restarting the
+    // renderer, losing its scroll position, or replacing the script instance.
+    pub(super) fn repin(&mut self, generation: usize) {
+        let Some(from) = (2..4).find(|&i| {
+            self.panels[i]
+                .as_ref()
+                .is_some_and(|p| p.generation == generation)
+        }) else {
+            return;
+        };
+        let to = 5 - from;
+        let Panel::Custom(id, _) = self.panels[from].as_ref().unwrap().kind else {
+            return;
+        };
+        let kind = Panel::Custom(id, to == 3);
+        self.detach(to);
+        if !MODEL.with_borrow(|m| self.position(kind, &m.slots)) {
+            return;
+        }
+        let (center, token) = properties(kind);
+        if unsafe { SetPropW(self.hwnd, token, generation as HANDLE) } == 0 {
+            unsafe {
+                RemovePropW(self.hwnd, center);
+            }
+            return;
+        }
+        if let Some(mut p) = self.detach(from) {
+            p.kind = kind;
+            self.panels[to] = Some(p);
+        }
+    }
+
+    pub(super) fn custom_owner(&self, generation: usize) -> Option<WidgetId> {
+        let panel = self
+            .panels
+            .iter()
+            .flatten()
+            .find(|p| p.generation == generation)?;
+        Some(panel.stream.as_ref()?.definition.id)
+    }
+    pub(super) fn refresh_custom_panels(&mut self, config: &Config) {
+        for index in 2..self.panels.len() {
+            let Some(stream) = self.panels[index].as_mut().and_then(|a| a.stream.as_mut()) else {
+                continue;
+            };
+            let id = stream.definition.id;
+            if let Some(instance) = self.instances.0.get(&id)
+                && config.custom(id).is_some_and(|w| {
+                    w.panel == stream.definition.panel && w.name == stream.definition.name
+                })
+            {
+                stream.publish(&instance.data);
+            } else {
+                self.detach(index);
+            }
+        }
+    }
+    pub fn toggle_panel(
+        &mut self,
+        kind: Panel,
+        cmd: &mut Process,
+        config: &Config,
+    ) -> std::io::Result<()> {
+        let index = match kind {
+            Panel::Switcher => 0,
+            Panel::Custom(_, false) => 2,
+            Panel::Custom(_, true) => 3,
+            _ => 1,
+        };
+        if let Panel::Custom(id, pinned) = kind {
+            let other = if pinned { 2 } else { 3 };
+            if self.panels[other]
+                .as_ref()
+                .is_some_and(|p| p.kind.widget() == Widget::Custom(id))
+            {
+                self.detach(other);
+            }
+            cmd.stdin(Stdio::piped());
+        }
         if let Some(mut old) = self.detach(index)
             && old.kind == kind
             && old.child.try_wait()?.is_none()
@@ -75,7 +203,31 @@ impl Bar {
             .arg(generation.to_string())
             .spawn()
         {
-            Ok(child) => self.panels[index] = Some(Attached { kind, child }),
+            Ok(mut child) => {
+                let stream = if let Panel::Custom(id, _) = kind {
+                    let definition = config.custom(id).ok_or(std::io::ErrorKind::InvalidInput)?;
+                    match Stream::new(definition.clone(), &mut child) {
+                        Ok(stream) => Some(stream),
+                        Err(error) => {
+                            unsafe {
+                                RemovePropW(self.hwnd, token);
+                                RemovePropW(self.hwnd, center);
+                            }
+                            let _ = child.kill();
+                            return Err(error);
+                        }
+                    }
+                } else {
+                    None
+                };
+                self.panels[index] = Some(Attached {
+                    kind,
+                    child,
+                    generation,
+                    stream,
+                });
+                self.refresh_custom_panels(config);
+            }
             Err(e) => {
                 unsafe {
                     RemovePropW(self.hwnd, token);
@@ -90,8 +242,13 @@ impl Bar {
 
 /// Read geometry only while the same panel is attached.
 pub fn panel_anchor(kind: Panel, owner: usize, generation: usize) -> Option<Anchor> {
-    let (center, token) = properties(kind);
     let hwnd = owner as HWND;
+    let (mut center, mut token) = properties(kind);
+    if let Panel::Custom(id, pinned) = kind
+        && unsafe { GetPropW(hwnd, token) } as usize != generation
+    {
+        (center, token) = properties(Panel::Custom(id, !pinned));
+    }
     let mut bar = RECT::default();
     let mut area = RECT::default();
     unsafe {

@@ -1,4 +1,5 @@
 mod bar_editor;
+mod custom;
 mod panels;
 pub mod themes;
 use crate::ui::*;
@@ -202,55 +203,86 @@ fn desktop_preview(draft: Signal<Config>) -> impl IntoElement {
         )
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum BarTab {
+    Layout,
+    Custom,
+    Panels,
+}
+
 pub fn bar(draft: Signal<Config>) -> impl IntoElement {
-    let panels = signal(false);
-    let tab = move |id, label, flag| {
+    use BarTab::*;
+    use lattide_config::Widget;
+    let active = signal(Layout);
+    let selected = signal(Widget::Clock);
+    effect(move || {
+        // A reload or deletion can invalidate both the board and the inspector.
+        if let Widget::Custom(id) = selected.get()
+            && draft.with(|c| c.custom(id).is_none())
+        {
+            selected.set(Widget::Clock);
+        }
+    });
+    let tab = move |id, label, target| {
         option_button(
             palette,
             id,
             label,
-            move || panels.get() == flag,
-            move || panels.set(flag),
+            move || active.get() == target,
+            move || active.set(target),
         )
     };
-    scroll().flex_1().min_h_0().child(
-        view()
-            .px_7()
-            .py_6()
-            .gap_6()
-            .max_w(px(760.))
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(view().flex_1().min_w_0().child(::ui::chrome::page_header(
-                        palette,
-                        "状态栏",
-                        move || -> SharedString {
-                            if panels.get() {
-                                "调整面板宽度、间距和装饰线".into()
-                            } else {
-                                "调整布局、组件与点击行为".into()
-                            }
-                        },
-                    )))
-                    .child(
-                        option_group(palette)
-                            .child(tab("bar-layout", "布局与组件", false))
-                            .child(tab("bar-panels", "弹出面板", true)),
-                    ),
-            )
-            .child(dynamic(move || {
-                if panels.get() {
-                    untracked(|| panels::editor(draft).into_element())
-                } else {
-                    untracked(|| bar_layout(draft).into_element())
-                }
-            })),
-    )
+    view()
+        .flex_1()
+        .min_h_0()
+        .max_w(px(760.))
+        .child(
+            view()
+                .px_7()
+                .pt_5()
+                .pb_3()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(view().flex_1().min_w_0().child(::ui::chrome::page_header(
+                    palette,
+                    "状态栏",
+                    move || -> SharedString {
+                        match active.get() {
+                            Layout => "布局、组件与点击行为",
+                            Custom => "编辑与分享小组件",
+                            Panels => "面板宽度、间距和装饰线",
+                        }
+                        .into()
+                    },
+                )))
+                .child(
+                    option_group(palette)
+                        .child(tab("bar-layout", "布局与组件", Layout))
+                        .child(tab("bar-custom", "自定义", Custom))
+                        .child(tab("bar-panels", "弹出面板", Panels)),
+                ),
+        )
+        .child(dynamic(move || {
+            let tab = active.get();
+            untracked(|| {
+                let body = match tab {
+                    Layout => bar_layout(draft, selected, active).into_element(),
+                    Custom => custom::editor(draft, selected, active).into_element(),
+                    Panels => panels::editor(draft).into_element(),
+                };
+                scroll()
+                    .flex_1()
+                    .min_h_0()
+                    .child(view().px_7().pt_3().pb_6().child(body))
+            })
+        }))
 }
-fn bar_layout(draft: Signal<Config>) -> impl IntoElement {
+fn bar_layout(
+    draft: Signal<Config>,
+    selected: Signal<lattide_config::Widget>,
+    active: Signal<BarTab>,
+) -> impl IntoElement {
     let enabled = move || draft.with(|c| c.bar);
     let floating = move || draft.with(|c| c.bar_floating);
     let mode = move |label, f| {
@@ -364,7 +396,9 @@ fn bar_layout(draft: Signal<Config>) -> impl IntoElement {
                         }))
                 })),
         )
-        .child(when(enabled, move || bar_editor::editor(draft)))
+        .child(when(enabled, move || {
+            bar_editor::editor(draft, selected, active)
+        }))
 }
 
 pub fn launcher(draft: Signal<Config>) -> impl IntoElement {

@@ -1,9 +1,9 @@
-use super::Config;
-use serde::Deserialize;
+use super::{Config, WidgetId};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use std::collections::BTreeSet;
 use toml_edit::{Array, DocumentMut, InlineTable, value};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Widget {
     Launcher,
     Workspaces,
@@ -15,8 +15,22 @@ pub enum Widget {
     Memory,
     Volume,
     Build,
+    Custom(WidgetId),
 }
 use Widget::*;
+
+impl<'de> Deserialize<'de> for Widget {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(d)?;
+        if let Some(id) = key.strip_prefix("custom.") {
+            return WidgetId::parse(id).map(Custom).map_err(D::Error::custom);
+        }
+        Self::ALL
+            .into_iter()
+            .find(|w| w.key() == key)
+            .ok_or_else(|| D::Error::custom(format!("未知组件 {key}")))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -40,7 +54,7 @@ impl Widget {
     pub const ALL: [Self; 10] = [
         Launcher, Workspaces, Title, Media, Center, Clock, Cpu, Memory, Volume, Build,
     ];
-    pub fn key(self) -> &'static str {
+    pub fn key(self) -> String {
         match self {
             Launcher => "launcher",
             Workspaces => "workspaces",
@@ -52,7 +66,9 @@ impl Widget {
             Memory => "memory",
             Volume => "volume",
             Build => "build",
+            Custom(id) => return format!("custom.{}", id.as_str()),
         }
+        .to_owned()
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,13 +91,28 @@ pub(super) fn right() -> Vec<Widget> {
     vec![Media, Center, Clock]
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WidgetStyle {
     pub gap: u8,
     pub radius: u8,
     pub foreground: Option<String>,
     pub background: Option<String>,
+}
+
+impl WidgetStyle {
+    pub(super) fn validate(&self) -> Result<(), &'static str> {
+        if self.gap > 16
+            || self.radius > 18
+            || [&self.foreground, &self.background]
+                .into_iter()
+                .flatten()
+                .any(|v| lattide_visual_effects::border::colorref(v).is_none())
+        {
+            return Err("间距应为 0–16，圆角为 0–18，颜色为 #RRGGBB");
+        }
+        Ok(())
+    }
 }
 
 impl Config {
@@ -124,30 +155,34 @@ impl Config {
         }
     }
     pub(super) fn validate_widgets(&self) -> Result<(), String> {
-        let mut seen = Vec::new();
+        self.validate_custom()?;
+        let mut seen = BTreeSet::new();
         for &widget in Zone::ALL.iter().flat_map(|&z| self.zone(z)) {
-            if seen.contains(&widget) {
+            if !seen.insert(widget) {
                 return Err(format!("重复的状态栏组件 {}", widget.key()));
             }
-            seen.push(widget);
+        }
+        for w in seen.iter().chain(self.widget_styles.keys()) {
+            if let Custom(id) = w
+                && self.custom(*id).is_none()
+            {
+                return Err(format!("未定义的组件 {}", w.key()));
+            }
         }
         for (w, s) in &self.widget_styles {
-            if s.gap > 16
-                || s.radius > 18
-                || [&s.foreground, &s.background]
-                    .into_iter()
-                    .flatten()
-                    .any(|v| lattide_visual_effects::border::colorref(v).is_none())
-            {
-                return Err(format!(
-                    "{} 的间距应为 0–16，圆角为 0–18，颜色为 #RRGGBB",
-                    w.key()
-                ));
-            }
+            s.validate().map_err(|err| format!("{} 的{err}", w.key()))?;
         }
         Ok(())
     }
     pub(super) fn edit_widgets(&self, old: &Self, d: &mut DocumentMut) {
+        if self.widget_sources != old.widget_sources {
+            d["widget_sources"] = value(
+                self.widget_sources
+                    .iter()
+                    .map(|s| s.name())
+                    .collect::<Array>(),
+            );
+        }
         if self.build_source != old.build_source {
             d["build_source"] = value(self.build_source.map_or_else(|| "off".into(), |s| s.name()));
         }
@@ -162,7 +197,13 @@ impl Config {
                 d[key] = value(self.zone(zone).iter().map(|w| w.key()).collect::<Array>());
             }
         }
-        for w in Widget::ALL {
+        let styled: BTreeSet<_> = self
+            .widget_styles
+            .keys()
+            .chain(old.widget_styles.keys())
+            .copied()
+            .collect();
+        for w in styled {
             let style = self.widget_styles.get(&w);
             if style == old.widget_styles.get(&w) {
                 continue;
@@ -176,12 +217,12 @@ impl Config {
                         t.insert(key, v.as_str().into());
                     }
                 }
-                d["widget_styles"][w.key()] = value(t);
+                d["widget_styles"][&w.key()] = value(t);
             } else if let Some(t) = d
                 .get_mut("widget_styles")
                 .and_then(|i| i.as_table_like_mut())
             {
-                t.remove(w.key());
+                t.remove(&w.key());
                 if t.is_empty() {
                     d.remove("widget_styles");
                 }

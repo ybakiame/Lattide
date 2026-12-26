@@ -1,13 +1,9 @@
 //! One local build snapshot. The bar never accepts free-form text or actions.
-pub mod pipe;
+
+use crate::snapshot_file as file;
 use lattide_config::BuildSource;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::{self, File},
-    io::{self, Read, Write},
-    path::{Path, PathBuf},
-    time::{Duration, SystemTime},
-};
+use std::{io, path::Path, time::Duration};
 
 const LIMIT: usize = 512;
 const VERSION: u8 = 1;
@@ -34,6 +30,17 @@ pub enum Status {
 }
 
 impl Status {
+    pub(crate) fn publishable(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::Success | Self::Failed | Self::Warning
+        )
+    }
+    pub(crate) fn published(key: &str) -> Option<Self> {
+        [Self::Running, Self::Success, Self::Failed, Self::Warning]
+            .into_iter()
+            .find(|s| s.key() == key)
+    }
     pub fn decode(code: u8) -> Option<Self> {
         use Status::*;
         [
@@ -77,7 +84,7 @@ impl Status {
     }
 }
 
-/// A single atomic value shared by the supervisor, bar and scalar IPC.
+/// Content-free metadata that fits in one scalar window property.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Diagnostics {
     pub status: Status,
@@ -117,40 +124,18 @@ impl Report<'_> {
         if !(1000..=3_600_000).contains(&self.ttl_ms) {
             return None;
         }
-        [
-            Status::Running,
-            Status::Success,
-            Status::Failed,
-            Status::Warning,
-        ]
-        .into_iter()
-        .find(|s| s.key() == self.state)
+        Status::published(self.state)
     }
-}
-
-/// Test and portable configurations have their own sibling snapshot.
-fn path() -> io::Result<PathBuf> {
-    if std::env::var_os("LATTIDE_CONFIG").is_some() {
-        let mut name = lattide_config::path().into_os_string();
-        name.push(".build.json");
-        return Ok(name.into());
-    }
-    std::env::var_os("LOCALAPPDATA")
-        .map(|root| PathBuf::from(root).join("Lattide/build.json"))
-        .ok_or_else(|| io::Error::other("缺少 LOCALAPPDATA"))
 }
 
 pub fn publish(args: &[&str]) -> Result<(), String> {
-    let source = match fs::read_to_string(lattide_config::path()) {
-        Ok(text) => {
-            lattide_config::Config::parse(&text)
-                .map_err(|_| "构建发布失败，请先检查配置")?
-                .build_source
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(BuildSource::DEFAULT),
-        Err(e) => return Err(e.to_string()),
-    };
-    publish_to(&path().map_err(|e| e.to_string())?, source, args)
+    let config = file::config()?;
+    let source = config.build_source.filter(|_| config.external_enabled);
+    publish_to(
+        &file::path("build.json").map_err(|e| e.to_string())?,
+        source,
+        args,
+    )
 }
 
 fn publish_to(path: &Path, allowed: Option<BuildSource>, args: &[&str]) -> Result<(), String> {
@@ -159,14 +144,10 @@ fn publish_to(path: &Path, allowed: Option<BuildSource>, args: &[&str]) -> Resul
         _ => (BuildSource::DEFAULT, args),
     };
     if Some(source) != allowed {
-        return Err("构建来源未获授权，请检查 build_source".into());
+        return Err("构建来源未获授权，请检查 external_enabled 和 build_source".into());
     }
     if args == ["clear"] {
-        return match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.to_string()),
-        };
+        return file::clear(path);
     }
     let (state, ttl) = match args {
         [state] => (*state, 60),
@@ -192,16 +173,7 @@ fn write(path: &Path, source: BuildSource, state: &str, seconds: u32) -> io::Res
             "构建状态应为 running、success、failed 或 warning，有效期为 1–3600 秒",
         ));
     }
-    let dir = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut tmp, &report)?;
-    tmp.flush()?;
-    tmp.persist(path)?;
-    Ok(())
+    file::replace(path, &report)
 }
 
 fn decode(bytes: &[u8], age: Duration, source: BuildSource) -> Status {
@@ -227,47 +199,30 @@ fn decode(bytes: &[u8], age: Duration, source: BuildSource) -> Status {
     }
 }
 
-fn read(path: &Path, source: BuildSource) -> io::Result<(Status, u32)> {
-    let file = match File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Status::Idle, 0)),
-        Err(e) => return Err(e),
+fn read(path: &Path, source: BuildSource) -> (Status, u32) {
+    let snapshot = match file::read(path, LIMIT) {
+        Ok(snapshot) => snapshot,
+        Err(status) => return (status, 0),
     };
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Ok((Status::Invalid, 0));
-    }
-    if meta.len() > LIMIT as u64 {
-        return Ok((Status::Oversize, 0));
-    }
-    let mut buf = Vec::with_capacity(LIMIT + 1);
-    file.take((LIMIT + 1) as u64).read_to_end(&mut buf)?;
-    let Ok(age) = SystemTime::now().duration_since(meta.modified()?) else {
-        return Ok((Status::Invalid, 0));
-    };
-    let status = decode(&buf, age, source);
+    let status = decode(&snapshot.bytes, snapshot.age, source);
     let updated = match status {
         Status::Invalid | Status::Oversize | Status::Denied | Status::Incompatible => 0,
-        _ => meta
-            .modified()?
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| d.as_secs().try_into().ok())
-            .unwrap_or(0),
+        _ => snapshot.modified.as_secs().try_into().unwrap_or(0),
     };
-    Ok((status, updated))
+    (status, updated)
 }
 
 /// Only the isolated reader calls this. The layout and drawing threads do no file I/O.
-pub fn sample(source: BuildSource) -> (Status, u32) {
-    path()
-        .and_then(|p| read(&p, source))
+pub(crate) fn sample(source: BuildSource) -> (Status, u32) {
+    file::path("build.json")
+        .map(|p| read(&p, source))
         .unwrap_or((Status::Unavailable, 0))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn source_grant_covers_publish_clear_and_read() {
         let dir = tempfile::tempdir().unwrap();
@@ -283,11 +238,8 @@ mod tests {
                 assert!(publish_to(&path, grant, args).is_err());
             }
         }
-        assert_eq!(
-            read(&path, BuildSource::DEFAULT).unwrap(),
-            (Status::Denied, 0)
-        );
-        let (state, timestamp) = read(&path, ci).unwrap();
+        assert_eq!(read(&path, BuildSource::DEFAULT), (Status::Denied, 0));
+        let (state, timestamp) = read(&path, ci);
         assert_eq!(state, Status::Running);
         assert_ne!(timestamp, 0);
         publish_to(&path, Some(ci), &["--source", "local.ci", "clear"]).unwrap();
@@ -331,7 +283,7 @@ mod tests {
     fn atomic_latest_value_and_invalid_write_preserves_previous() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("build.json");
-        assert_eq!(read(&path, BuildSource::DEFAULT).unwrap().0, Status::Idle);
+        assert_eq!(read(&path, BuildSource::DEFAULT).0, Status::Idle);
         for s in [
             Status::Running,
             Status::Warning,
@@ -339,15 +291,12 @@ mod tests {
             Status::Failed,
         ] {
             write(&path, BuildSource::DEFAULT, s.key(), 60).unwrap();
-            assert_eq!(read(&path, BuildSource::DEFAULT).unwrap().0, s);
+            assert_eq!(read(&path, BuildSource::DEFAULT).0, s);
         }
         assert!(write(&path, BuildSource::DEFAULT, "off", 60).is_err());
         assert!(write(&path, BuildSource::DEFAULT, "success", u32::MAX).is_err());
-        assert_eq!(read(&path, BuildSource::DEFAULT).unwrap().0, Status::Failed);
+        assert_eq!(read(&path, BuildSource::DEFAULT).0, Status::Failed);
         fs::write(&path, [0; LIMIT + 1]).unwrap();
-        assert_eq!(
-            read(&path, BuildSource::DEFAULT).unwrap().0,
-            Status::Oversize
-        );
+        assert_eq!(read(&path, BuildSource::DEFAULT).0, Status::Oversize);
     }
 }

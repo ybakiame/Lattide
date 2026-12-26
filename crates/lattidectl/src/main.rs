@@ -6,6 +6,9 @@ const USAGE: &str = "lattidectl <command>
   status | watch [--once]
   build [--source local.ID] <running|success|failed|warning> [ttl-seconds]
   build [--source local.ID] clear
+  widget publish local.ID <value> [--detail TEXT] [--percent 0..100]
+      [--status running|success|failed|warning] [--ttl 1..3600]
+  widget clear local.ID
   workspace <1..9> | width | toggle-effects
   launcher | overview | center | settings | shortcuts
   quit
@@ -26,6 +29,7 @@ fn execute(args: &[&str]) -> Result<(), String> {
     match args {
         [] | ["--help" | "-h"] => println!("{USAGE}"),
         ["--version" | "-V"] => println!("lattidectl {}", env!("CARGO_PKG_VERSION")),
+        ["widget", args @ ..] => return control::widget::publish(args),
         ["build", args @ ..] => return control::build::publish(args),
         ["quit"] => return control::quit(),
         ["status"] => {
@@ -39,6 +43,13 @@ fn execute(args: &[&str]) -> Result<(), String> {
                     "updated_unix":(s.build.updated != 0).then_some(s.build.updated),
                     "retries":s.build.retries
                 },
+                "widget_hosts": s.widget_hosts.iter().map(|(source,info)|json!({
+                    "source":source.name(),
+                    "status":info.status.key(),
+                    "protocol":(info.version!=0).then_some(info.version),
+                    "updated_unix":(info.updated!=0).then_some(info.updated),
+                    "retries":info.retries
+                })).collect::<Vec<_>>(),
                 "paused":s.paused, "warning":s.warning,
                 "effects":s.effects.map(|e|json!({"enabled":e.enabled, "active":e.active, "inactive":e.inactive}))})
             );

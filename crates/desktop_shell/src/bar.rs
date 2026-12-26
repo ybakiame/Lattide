@@ -1,7 +1,12 @@
-mod build;
-pub use build::run_host as run_build_host;
+mod custom;
+mod feeds;
+use crate::widget::Gesture;
+use feeds::reader as build;
+pub use feeds::{run_build_host, run_feed_host};
 use lattide_config::BuildSource;
 use lattide_control::build::{Diagnostics, Status as BuildStatus};
+use std::collections::{BTreeMap, VecDeque};
+pub use switcher::panel_button;
 mod media_widget;
 mod slots;
 mod switcher;
@@ -38,6 +43,7 @@ const CLASS: *const u16 = w!("Lattide.Bar");
 struct Model {
     theme: lattide_config::Appearance,
     title: String,
+    custom: BTreeMap<lattide_config::WidgetId, String>,
     echo: Option<String>,
     track: Option<Track>,
     slots: Vec<Slot>,
@@ -60,7 +66,7 @@ impl Model {
             return;
         };
         if let Some(cmd) = slot.command() {
-            CLICK.set(Some(cmd));
+            enqueue(cmd);
         } else if slot.widget == Widget::Media
             && let Some(track) = &self.track
         {
@@ -70,10 +76,17 @@ impl Model {
 }
 thread_local! {
     static MODEL:RefCell<Model>=RefCell::default();
-    static CLICK:std::cell::Cell<Option<Action>>=const{std::cell::Cell::new(None)};
+    static CLICK:RefCell<VecDeque<Action>>=const{RefCell::new(VecDeque::new())};
+}
+fn enqueue(action: Action) {
+    CLICK.with_borrow_mut(|q| {
+        if q.len() < 32 {
+            q.push_back(action);
+        }
+    });
 }
 pub fn click() -> Option<Action> {
-    CLICK.take()
+    CLICK.with_borrow_mut(VecDeque::pop_front)
 }
 pub fn height() -> i32 {
     unsafe { GetDpiForSystem() as i32 * 36 / 96 }
@@ -94,12 +107,16 @@ pub struct Bar {
     echo: Option<(Instant, String)>,
     meter: usage::Meter,
     build: Option<build::Subscription>,
-    panels: [Option<switcher::Attached>; 2],
+    panels: [Option<switcher::Attached>; 4],
+    instances: custom::Instances,
+    feeds: feeds::Feeds,
 }
 impl Drop for Bar {
     fn drop(&mut self) {
         unsafe {
             DestroyWindow(self.hwnd);
+            MODEL.with_borrow_mut(|m| *m = Model::default());
+            CLICK.with_borrow_mut(VecDeque::clear);
             media_widget::stop();
             volume::stop();
         }
@@ -143,7 +160,9 @@ impl Bar {
                 echo: None,
                 meter: Default::default(),
                 build: None,
-                panels: [None, None],
+                panels: [None, None, None, None],
+                instances: Default::default(),
+                feeds: Default::default(),
             })
         }
     }
@@ -184,7 +203,32 @@ impl Bar {
             self.echo = None;
         }
         let mut zones = config.bar_zones();
-        let track = media_widget::snapshot(zones.iter().any(|z| z.contains(&Widget::Media)));
+        let mut requested = zones.concat();
+        let mut custom_build = false;
+        for &widget in zones.iter().flatten() {
+            if let Widget::Custom(id) = widget
+                && let Some(item) = config.custom(id)
+            {
+                for (token, kind) in [
+                    ("{cpu}", Widget::Cpu),
+                    ("{memory}", Widget::Memory),
+                    ("{media}", Widget::Media),
+                    ("{volume}", Widget::Volume),
+                    ("{build}", Widget::Build),
+                ] {
+                    if item.label.contains(token)
+                        || crate::widget::uses(&item.panel, token)
+                        || (config.external_enabled
+                            && item.script_enabled
+                            && item.script.contains(&format!(".{}", kind.key())))
+                    {
+                        custom_build |= kind == Widget::Build;
+                        requested.push(kind);
+                    }
+                }
+            }
+        }
+        let track = media_widget::snapshot(requested.contains(&Widget::Media));
         if track.is_none() {
             for zone in &mut zones {
                 zone.retain(|w| *w != Widget::Media);
@@ -193,17 +237,35 @@ impl Bar {
         if warning && !zones.iter().any(|z| z.contains(&Widget::Center)) {
             zones[2].push(Widget::Center);
         }
-        let (cpu, memory) = self.meter.read(&zones.concat());
-        let slots = Layout {
-            width,
-            height,
-            names: &config.workspace_names[..config.workspace_count(current, &counts)],
-            zones: &zones,
-            config,
+        let (cpu, memory) = self.meter.read(&requested);
+        let arrange = |zones: &[Vec<Widget>; 3]| {
+            Layout {
+                width,
+                height,
+                names: &config.workspace_names[..config.workspace_count(current, &counts)],
+                zones,
+                config,
+            }
+            .slots()
+        };
+        // A script which has hidden its slot must keep receiving ticks.
+        // Reclaim its space before selecting the other active instances.
+        let mut hidden = Vec::new();
+        for zone in &mut zones {
+            zone.retain(|w| {
+                if self.shown(w) {
+                    true
+                } else {
+                    hidden.push(*w);
+                    false
+                }
+            });
         }
-        .slots();
-        let visible = slots.iter().any(|s| s.widget == Widget::Build);
-        let grant = config.build_source.filter(|_| visible);
+        let slots = arrange(&zones);
+        let visible = slots.iter().any(|s| s.widget == Widget::Build) || custom_build;
+        let grant = config
+            .build_source
+            .filter(|_| visible && config.external_enabled);
         if self.build.as_ref().map(|b| b.source) != grant {
             self.build = None;
             self.build = grant.and_then(|source| build::Subscription::start(source).ok());
@@ -221,10 +283,11 @@ impl Bar {
             },
             build::Subscription::status,
         );
-        let m = Model {
+        let mut m = Model {
+            custom: BTreeMap::new(),
             build,
             theme: config.appearance(),
-            volume: volume::label(slots.iter().any(|s| s.widget == Widget::Volume)),
+            volume: volume::label(requested.contains(&Widget::Volume)),
             slots,
             workspace_names: config.workspace_names.clone(),
             cpu,
@@ -244,6 +307,12 @@ impl Bar {
                 0
             },
         };
+        self.update_custom(config, &mut m, t, &hidden);
+        if m.slots.iter().any(|s| !self.shown(&s.widget)) {
+            // A new visibility change will reclaim its space on the next tick.
+            m.slots.retain(|s| self.shown(&s.widget));
+        }
+        self.style_custom(&mut m.slots);
         unsafe {
             let mut r = RECT::default();
             let changed = MODEL.with_borrow(|old| *old != m);
@@ -284,6 +353,10 @@ impl Bar {
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        switcher::BUTTON => {
+            enqueue(Action::PanelButton(wp, lp as u16));
+            0
+        }
         WM_PAINT => {
             unsafe {
                 let mut ps = PAINTSTRUCT::default();
@@ -304,15 +377,41 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             };
             if wp as u32 & (MK_CONTROL | MK_SHIFT) == 0
                 && unsafe { ScreenToClient(h, &mut point) } != 0
-                && MODEL.with_borrow(|m| {
-                    (0..m.height).contains(&point.y)
-                        && m.slots
-                            .iter()
-                            .any(|s| s.widget == Widget::Volume && s.contains(point.x))
-                })
             {
-                volume::wheel((wp >> 16) as i16);
-                return 0;
+                let target = MODEL.with_borrow(|m| {
+                    m.slots
+                        .iter()
+                        .find(|s| (0..m.height).contains(&point.y) && s.contains(point.x))
+                        .map(|s| s.widget)
+                });
+                let delta = (wp >> 16) as i16;
+                match target {
+                    Some(Widget::Volume) => {
+                        volume::wheel(delta);
+                        return 0;
+                    }
+                    Some(Widget::Custom(id)) => {
+                        thread_local! {static WHEEL:std::cell::Cell<Option<(lattide_config::WidgetId,i32)>>=const{std::cell::Cell::new(None)};}
+                        let total = WHEEL
+                            .get()
+                            .filter(|(last, _)| *last == id)
+                            .map_or(0, |(_, v)| v)
+                            + i32::from(delta);
+                        WHEEL.set(Some((id, total % 120)));
+                        for _ in 0..(total.abs() / 120).min(8) {
+                            enqueue(Action::Custom(
+                                id,
+                                if total > 0 {
+                                    Gesture::ScrollUp
+                                } else {
+                                    Gesture::ScrollDown
+                                },
+                            ));
+                        }
+                        return 0;
+                    }
+                    _ => {}
+                }
             }
             unsafe { DefWindowProcW(h, msg, wp, lp) }
         }
@@ -321,8 +420,22 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             MODEL.with_borrow(|m| m.click(x));
             0
         }
-        WM_RBUTTONUP => {
-            CLICK.set(Some(Action::Dispatch(Command::Settings)));
+        WM_RBUTTONUP | WM_MBUTTONUP => {
+            let x = lp as i16 as i32;
+            let hit =
+                MODEL.with_borrow(|m| m.slots.iter().find(|s| s.contains(x)).map(|s| s.widget));
+            if let Some(Widget::Custom(id)) = hit {
+                enqueue(Action::Custom(
+                    id,
+                    if msg == WM_RBUTTONUP {
+                        Gesture::Right
+                    } else {
+                        Gesture::Middle
+                    },
+                ));
+            } else if msg == WM_RBUTTONUP {
+                enqueue(Action::Dispatch(Command::Settings));
+            }
             0
         }
         _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
@@ -426,6 +539,11 @@ fn paint(dc: HDC, m: &Model) {
                 panel(l, r, 2, bg, skin.radius);
             }
             match widget {
+                Widget::Custom(id) => {
+                    if let Some(s) = m.custom.get(&id) {
+                        label(s, l, r, gdi(colors.text));
+                    }
+                }
                 Widget::Launcher => label("LT", l, r, gdi(colors.accent)),
                 Widget::Workspaces => {
                     let Some((index, named)) = slot.workspace else {

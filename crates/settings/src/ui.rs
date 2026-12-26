@@ -258,9 +258,182 @@ pub fn color_labels() -> ::ui::picker::ColorLabels {
     }
 }
 
+/// A controlled Windows dropdown, using NSH for focus, typeahead and dismissal.
+pub fn choice(
+    id: &'static str,
+    label: &'static str,
+    items: impl Fn() -> Vec<nsh_base::SelectItem> + 'static,
+    current: impl Fn() -> String + Copy + 'static,
+    change: impl Fn(&str) + 'static,
+) -> impl IntoElement {
+    let items = computed(items);
+    let title = move || {
+        let key = current();
+        items.with(|list| {
+            list.iter()
+                .find(|item| item.value.as_ref() == key)
+                .map(|item| item.title.clone())
+                .unwrap_or_else(|| "请选择".into())
+        })
+    };
+    nsh_base::select()
+        .accessibility_label(label)
+        .items(move || items.get())
+        .value(move || Some(SharedString::from(current())))
+        .on_change(move |v: &Option<SharedString>| {
+            if let Some(v) = v {
+                change(v);
+            }
+        })
+        .offset(px(4.))
+        .popup_style(|s| {
+            s.p_1()
+                .rounded_lg()
+                .border_1()
+                .border_color(move || palette().border)
+                .bg(move || palette().panel)
+                .shadow_md()
+        })
+        .item_class("rounded-md focus:bg-accent selected:font-semibold disabled:opacity-50")
+        .render_item(move |entry: &nsh_base::SelectEntry| {
+            view()
+                .px_3()
+                .py_2()
+                .test_id(&format!("{id}-{}", entry.value))
+                .child(
+                    text(entry.title.clone())
+                        .truncate()
+                        .text_size(scaled_text(14.))
+                        .text_color(move || palette().text),
+                )
+        })
+        .trigger(
+            view()
+                .test_id(id)
+                .h(px(38.))
+                .w(px(228.))
+                .px_3()
+                .gap_2()
+                .flex_row()
+                .items_center()
+                .rounded_lg()
+                .border_1()
+                .border_color(move || palette().border)
+                .bg(move || palette().inset)
+                .hover(move |s| s.bg(move || palette().hover(palette().inset)))
+                .active(move |s| s.bg(move || palette().press(palette().inset)))
+                .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+                .child(
+                    view().flex_1().min_w_0().child(
+                        text(title)
+                            .truncate()
+                            .text_size(scaled_text(14.))
+                            .text_color(move || palette().text),
+                    ),
+                )
+                .child(
+                    view()
+                        .text_color(move || palette().muted)
+                        .child(icon::glyph(icon::icons::CHEVRON_DOWN, 16.)),
+                ),
+        )
+}
+
+pub fn javascript_editor(
+    value: impl Fn() -> String + 'static,
+    change: impl Fn(&str) + 'static,
+) -> impl IntoElement {
+    // The app can pin a light palette while Windows and NSH are dark (or vice
+    // versa). Editor draws its rows and gutter separately from the outer view.
+    use nsh_base::{editor::EditorStyles, text_view::PartStyle};
+    use nsh_core::element::StyleRefinement;
+    let styles = move || {
+        let p = palette();
+        let ink = |c: AdaptiveColor| PartStyle(StyleRefinement::default().text_color(c).into());
+        let fill = |c: AdaptiveColor| PartStyle(StyleRefinement::default().bg(c).into());
+        let mut styles = EditorStyles::default();
+        styles.line = Some(ink(p.text));
+        styles.line_number = Some(ink(p.muted));
+        styles.active_line_number = Some(ink(p.primary));
+        styles.active_line = Some(fill(p.inset));
+        styles.caret = Some(fill(p.text));
+        styles.indent_guide = Some(fill(p.hairline));
+        styles.selection = Some(fill(p.primary.opacity(0.22)));
+        styles
+    };
+    nsh_base::editor()
+        .test_id("custom-script")
+        .accessibility_label("组件 JavaScript 函数体")
+        .value(move || SharedString::from(value()))
+        .language("javascript")
+        .styles(styles)
+        .highlighting(false)
+        .text_color(move || palette().text)
+        .bg(move || palette().panel)
+        .border_1()
+        .border_color(move || palette().border)
+        .rounded_lg()
+        .focus_within(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
+        .soft_wrap(true)
+        .tab_size(2u32)
+        .h(px(216.))
+        .on_change(move |v: &SharedString| change(v))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[component]
+    fn ScriptEditor() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("script-editor")
+            .content(|| {
+                let pin = |dark| {
+                    let appearance = DesktopAppearance::default();
+                    let colors = lattide_desktop_shell::panel_colors(appearance, dark);
+                    global::<ActiveTheme>().set(ActiveTheme(appearance, operator_palette(&colors)));
+                };
+                pin(false);
+                view()
+                    .child(javascript_editor(|| "first\nsecond".into(), |_| {}))
+                    .child(named_button(
+                        "深色",
+                        "script-dark",
+                        || false,
+                        move || pin(true),
+                    ))
+            })
+            .into_element()
+    }
+    #[test]
+    fn script_uses_the_app_palette_even_when_windows_is_dark() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<ScriptEditor>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.environment.color_scheme = nsh_core::platform::ColorScheme::Dark;
+        cfg.viewport = Size::new(px(380.), px(400.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        app.wait_for_within("second", std::time::Duration::from_secs(2))
+            .unwrap();
+        for dark in [false, true] {
+            if dark {
+                app.press("id:script-dark").unwrap();
+            }
+            let colors = lattide_desktop_shell::panel_colors(Default::default(), dark);
+            let screen = app.screen();
+            let ink = |label| screen.span_style(label).unwrap().color.0 >> 8;
+            assert_eq!(ink("first"), colors.text);
+            assert_eq!(ink("second"), colors.text);
+            assert_eq!(ink("id:custom-script >> text:1"), colors.accent);
+            assert_eq!(ink("id:custom-script >> text:2"), colors.muted);
+            let fill = screen
+                .view_style("id:custom-script")
+                .unwrap()
+                .unwrap()
+                .background_color;
+            assert_eq!(fill.map(|v| v >> 8), Some(colors.panel));
+        }
+    }
     #[component]
     fn SearchPager() -> impl IntoElement {
         nsh_core::element::desktop::window()

@@ -1,0 +1,283 @@
+//! The editor and the panel use the same tree. Only a live panel gets a dock
+//! capability and a read-only stream of already evaluated bindings.
+use super::*;
+use lattide_config::{CustomWidget, NodeKind, WidgetId, WidgetNode};
+use lattide_desktop_shell::widget::Data;
+use std::io::BufRead;
+
+pub(crate) fn preview(widget: CustomWidget) -> impl IntoElement {
+    body(widget.panel, signal(Data::sample(&widget.name)), None)
+}
+
+pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
+    load_theme();
+    let win = nsh_core::element::desktop::current_window();
+    let Some(widget) = std::fs::read_to_string(lattide_config::path())
+        .ok()
+        .and_then(|s| lattide_config::Config::parse(&s).ok())
+        .and_then(|c| c.custom(id).cloned())
+    else {
+        win.close();
+        return view().into_element();
+    };
+    let data = signal(Data::default());
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Data>(1);
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            let Ok(value) = serde_json::from_str(&line) else {
+                break;
+            };
+            if tx.send(value).is_err() {
+                break;
+            }
+        }
+    });
+    let dismiss = win.clone();
+    set_interval(Duration::from_millis(60), move || match rx.try_recv() {
+        Ok(value) => data.set(value),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => dismiss.close(),
+        _ => {}
+    });
+    let dismiss = win.clone();
+    on_key_with(
+        "escape",
+        KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| dismiss.close(),
+    );
+    let pinned = signal(dock.pinned);
+    let height = signal(484.);
+    dock.follow(pinned, || true, move || height.get());
+    let pin = move |value| {
+        #[cfg(windows)]
+        lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, 0);
+        pinned.set(value);
+    };
+    let header = view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(move || palette().hairline)
+        .child(
+            view()
+                .text_color(move || palette().primary)
+                .child(icon::symbol(Lucide::Layers, 18.)),
+        )
+        .child(
+            text(widget.name)
+                .ml_1()
+                .flex_1()
+                .truncate()
+                .text_size(scaled_text(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || palette().text),
+        )
+        .child(dynamic(move || {
+            if pinned.get() {
+                icon::action(
+                    palette,
+                    "widget-unpin",
+                    "取消固定",
+                    Lucide::PinOff,
+                    move || pin(false),
+                )
+                .into_element()
+            } else {
+                icon::action(
+                    palette,
+                    "widget-pin",
+                    "固定到右侧",
+                    Lucide::Pin,
+                    move || pin(true),
+                )
+                .into_element()
+            }
+        }))
+        .child(icon::action(
+            palette,
+            "widget-close",
+            "关闭",
+            Lucide::X,
+            move || win.close(),
+        ));
+    view()
+        .relative()
+        .size_full()
+        .bg(move || palette().background)
+        .child(header)
+        .child(
+            scroll().flex_1().child(
+                view()
+                    .p_4()
+                    .child(body(widget.panel, data, Some(dock)))
+                    .on_layout(move |r: &Bounds<Points>| {
+                        height.set((r.size.height.0 + 52.).max(116.))
+                    }),
+            ),
+        )
+        .child(accent_line(show_line))
+        .into_element()
+}
+
+fn body(nodes: Vec<WidgetNode>, data: Signal<Data>, dock: Option<Dock>) -> impl IntoElement {
+    let mut ordinal = 0;
+    let mut layout = view().gap_3();
+    if nodes.is_empty() {
+        layout = layout.child(
+            text(move || data.with(|d| d.format("{value} {script}")))
+                .text_color(move || palette().text),
+        );
+    }
+    for node in nodes {
+        layout = layout.child(render(node, data, dock, &mut ordinal));
+    }
+    layout
+}
+
+fn color(value: Option<String>) -> Option<AdaptiveColor> {
+    let rgb = u32::from_str_radix(value?.strip_prefix('#')?, 16).ok()?;
+    Some(AdaptiveColor::rgb(rgb, rgb))
+}
+
+fn render(
+    node: WidgetNode,
+    data: Signal<Data>,
+    dock: Option<Dock>,
+    ordinal: &mut u16,
+) -> AnyElement {
+    use NodeKind::*;
+    let fg = color(node.style.foreground);
+    let bg = color(node.style.background);
+    let radius = f32::from(node.style.radius);
+    let gap = f32::from(node.style.gap);
+    let t = node.text;
+    let label = move || data.with(|d| d.format(&t));
+    let ink = move || fg.unwrap_or_else(|| palette().text);
+    let accent = move || fg.unwrap_or_else(|| palette().primary);
+    let mut root = view().rounded(px(radius));
+    if let Some(fill) = bg
+        && node.kind != Button
+    {
+        root = root.bg(fill).p_2();
+    }
+    match node.kind {
+        Row | Column | List => {
+            root = root.gap(px(gap));
+            if node.kind == Row {
+                root = root.flex_row().items_center();
+            }
+            for (i, child) in node.children.into_iter().enumerate() {
+                let icon = child.kind == Icon;
+                let item = render(child, data, dock, ordinal);
+                if node.kind == Row && !icon {
+                    root = root.child(view().flex_1().child(item));
+                } else {
+                    if node.kind == List && i > 0 {
+                        root = root.child(view().h(px(1.)).bg(move || palette().hairline));
+                    }
+                    root = root.child(item);
+                }
+            }
+        }
+        Progress => {
+            root = root
+                .gap_1()
+                .child(
+                    text(label)
+                        .test_id("widget-text")
+                        .text_color(ink)
+                        .text_size(scaled_text(13.)),
+                )
+                .child(
+                    view()
+                        .h(px(6.))
+                        .rounded(px(3.))
+                        .bg(move || palette().hairline)
+                        .child(view().h_full().rounded(px(3.)).bg(accent).w(move || {
+                            relative(data.with(|d| f32::from(d.percent.unwrap_or(0)) / 100.))
+                        })),
+                );
+        }
+        Button => {
+            *ordinal += 1;
+            let n = *ordinal;
+            let spoken = label.clone();
+            root = root.child(
+                ::ui::button::surface_button(palette)
+                    .test_id("widget-action")
+                    .height(36.)
+                    .radius(radius)
+                    .padding(10., 0.)
+                    .spoken(move || spoken().into())
+                    .fill(move || bg.unwrap_or_else(|| palette().panel))
+                    .child(
+                        text(label)
+                            .truncate()
+                            .text_color(ink)
+                            .text_size(scaled_text(14.)),
+                    )
+                    .on_press(move || {
+                        #[cfg(windows)]
+                        if let Some(dock) = dock {
+                            lattide_desktop_shell::bar::panel_button(
+                                dock.owner,
+                                dock.generation,
+                                n,
+                            );
+                        }
+                        #[cfg(not(windows))]
+                        let _ = (dock, n);
+                    }),
+            );
+        }
+        Divider => {
+            root = root
+                .h(px(1.))
+                .bg(move || fg.unwrap_or_else(|| palette().hairline))
+        }
+        Icon => {
+            root = root
+                .text_color(accent)
+                .child(icon::symbol(symbol(&label()), 18.))
+        }
+        Text | Heading => {
+            let heading = node.kind == Heading;
+            let mut value = text(label)
+                .test_id("widget-text")
+                .text_color(ink)
+                .text_size(scaled_text(if heading { 17. } else { 14. }));
+            if heading {
+                value = value.font_weight(FontWeight::SEMIBOLD);
+            }
+            root = root.child(value);
+        }
+    }
+    root.into_element()
+}
+
+fn symbol(name: &str) -> icon::Icon {
+    match name {
+        "clock" => Lucide::Clock,
+        "calendar" => Lucide::CalendarDays,
+        "cpu" => Lucide::Cpu,
+        "memory" => Lucide::MemoryStick,
+        "volume" => Lucide::Volume2,
+        "music" => Lucide::Music,
+        "window" => Lucide::AppWindow,
+        "activity" => Lucide::Activity,
+        "battery" => Lucide::Battery,
+        "cloud" => Lucide::Cloud,
+        "star" => Lucide::Star,
+        "terminal" => Lucide::Terminal,
+        "settings" => Lucide::Settings,
+        "check" => Lucide::Check,
+        "pin" => Lucide::Pin,
+        _ => Lucide::Layers,
+    }
+}

@@ -6,11 +6,12 @@ pub enum Panel {
     Switcher,
     Calendar,
     Volume,
+    Custom(lattide_config::WidgetId, bool),
 }
 impl Panel {
     pub fn width(self, width: PanelWidth) -> f32 {
         let standard = match self {
-            Self::Switcher => 420.,
+            Self::Switcher | Self::Custom(..) => 420.,
             Self::Calendar => 364.,
             Self::Volume => 360.,
         };
@@ -25,6 +26,7 @@ impl Panel {
             Self::Switcher => Widget::Title,
             Self::Calendar => Widget::Clock,
             Self::Volume => Widget::Volume,
+            Self::Custom(id, _) => Widget::Custom(id),
         }
     }
     pub fn mode(self) -> &'static str {
@@ -32,6 +34,7 @@ impl Panel {
             Self::Switcher => "switcher",
             Self::Calendar => "calendar",
             Self::Volume => "volume",
+            Self::Custom(..) => "widget",
         }
     }
 }
@@ -49,7 +52,7 @@ impl Anchor {
     pub fn place(self, panel: Panel, pinned: bool, settings: PanelSettings) -> [f32; 4] {
         let w = panel.width(settings.width);
         let h = match panel {
-            Panel::Switcher => 484.,
+            Panel::Switcher | Panel::Custom(..) => 484.,
             Panel::Calendar => 336.,
             Panel::Volume => 96.,
         };
@@ -61,7 +64,7 @@ impl Anchor {
         let width = (self.right - side - left).clamp(1., w);
         let height = (self.bottom - gap - top).max(1.);
         let end = (self.right - side - width).max(left);
-        if pinned && panel == Panel::Switcher {
+        if pinned && matches!(panel, Panel::Switcher | Panel::Custom(..)) {
             [end, top, width, height]
         } else {
             [

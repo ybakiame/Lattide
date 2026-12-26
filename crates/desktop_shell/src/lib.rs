@@ -12,6 +12,7 @@ pub mod layered;
 #[cfg(windows)]
 mod media;
 pub mod switcher;
+pub mod widget;
 use lattide_config::{Appearance, Config, Rgb, Theme, ThemeColors};
 use lattide_control::Snapshot;
 use nsh_ui_palette::operator::{Colors, ThemeId};

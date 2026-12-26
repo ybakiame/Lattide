@@ -1,5 +1,8 @@
 //! Manager discovery and shortcut status, independent of the visible bar.
 pub mod build;
+pub mod reader;
+mod snapshot_file;
+pub mod widget;
 use lattide_config::shortcuts::Chord;
 use std::collections::BTreeMap;
 pub type Active = BTreeMap<usize, Chord>;
@@ -67,6 +70,7 @@ pub struct FocusEffects {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
+    pub widget_hosts: Vec<(lattide_config::BuildSource, build::Diagnostics)>,
     pub build: build::Diagnostics,
     pub build_source: Option<lattide_config::BuildSource>,
     pub current: usize,

@@ -440,31 +440,8 @@ fn active_float_has_no_selected_tab_or_column_size() {
 
 #[test]
 fn subscription_coalesces_recovers_and_rejects_stale_targets() {
-    // A private message-only publisher avoids desktop windows and hotkeys.
-    let h = unsafe {
-        CreateWindowExW(
-            0,
-            w!("STATIC"),
-            null(),
-            0,
-            0,
-            0,
-            0,
-            0,
-            HWND_MESSAGE,
-            null_mut(),
-            GetModuleHandleW(null()),
-            null(),
-        )
-    };
-    assert!(!h.is_null());
-    let mut server = Server {
-        h,
-        recent: Default::default(),
-        slots: Default::default(),
-        actions: Default::default(),
-        layout: Default::default(),
-    };
+    let mut server = super::test_server();
+    let h = server.h;
     let mut sub = LayoutSubscription::attach(h).unwrap();
     let mut msg = MSG::default();
     assert_ne!(

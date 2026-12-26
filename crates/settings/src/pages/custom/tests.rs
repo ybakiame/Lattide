@@ -1,0 +1,277 @@
+use super::*;
+use nsh_testing::Headless;
+use std::{path::PathBuf, sync::OnceLock, time::Duration};
+static PATH: OnceLock<PathBuf> = OnceLock::new();
+const WAIT: Duration = Duration::from_secs(2);
+
+#[component]
+fn Harness() -> impl IntoElement {
+    nsh_core::element::desktop::window()
+        .id("widget-settings")
+        .content(|| crate::editor(PATH.get().unwrap().clone()))
+        .into_element()
+}
+
+fn press(app: &mut Headless, ids: &[&str]) {
+    for id in ids {
+        let selector = format!("id:{id}");
+        app.wait_for_within(&selector, WAIT).unwrap();
+        app.press(&selector).unwrap();
+    }
+}
+
+#[test]
+fn visual_editor_roundtrip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("settings.toml");
+    PATH.set(path.clone()).unwrap();
+    let disk = || Config::parse(&lattide_config::open(&path).unwrap()).unwrap();
+    let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());
+    cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    cfg.environment.os = nsh_core::platform::Os::Windows;
+    cfg.viewport = Size::new(px(840.), px(1300.));
+    let mut app = Headless::start(cfg).unwrap();
+    press(
+        &mut app,
+        &[
+            "nav-bar",
+            "bar-custom",
+            "custom-counter",
+            "custom-script-tab",
+            "custom-script-enabled",
+            "settings-save",
+        ],
+    );
+    app.wait_for_within("已保存", WAIT).unwrap();
+    assert!(disk().custom_widgets[0].script_enabled);
+    app.type_text("id:custom-script", " ").unwrap();
+    press(&mut app, &["settings-save"]);
+    assert!(!disk().custom_widgets[0].script_enabled);
+    press(&mut app, &["custom-script-enabled", "settings-save"]);
+    let share = tmp.path().join("sample.toml");
+    app.on_save_dialog(Some(share.clone())).unwrap();
+    press(&mut app, &["custom-export"]);
+    app.wait_for_within("组件已导出，副本中的脚本已停用。", WAIT)
+        .unwrap();
+    assert!(share.exists());
+    press(
+        &mut app,
+        &[
+            "custom-duplicate",
+            "custom-actions",
+            "custom-click",
+            "custom-click-sidebar",
+            "custom-data",
+        ],
+    );
+    app.type_text("id:custom-source", "local.ci").unwrap();
+    press(
+        &mut app,
+        &["custom-source-apply", "custom-grant", "settings-save"],
+    );
+    let c = disk();
+    assert_eq!(c.custom_widgets.len(), 2);
+    let copy = &c.custom_widgets[1];
+    assert!(!copy.script_enabled);
+    assert_eq!(copy.on_click, WidgetAction::Sidebar);
+    assert!(c.source_enabled(copy.source.unwrap()));
+    press(
+        &mut app,
+        &[
+            "custom-external",
+            "custom-revoke-local.ci",
+            "custom-panel",
+            "node-add",
+            "node-type",
+            "node-type-row",
+            "node-child",
+            "node-type",
+            "node-type-button",
+            "node-action",
+            "node-action-center",
+            "node-outdent",
+            "node-indent",
+            "node-style",
+            "node-background",
+            "color-picker-swatch-1",
+            "color-picker-confirm",
+            "settings-save",
+        ],
+    );
+    let c = disk();
+    assert!(c.widget_sources.is_empty() && !c.external_enabled);
+    let row = &c.custom_widgets[1].panel[2];
+    assert_eq!(row.kind, NodeKind::Row);
+    assert_eq!(row.children[0].kind, NodeKind::Button);
+    assert_eq!(row.children[0].action, WidgetAction::Center);
+    assert_eq!(row.children[0].style.background.as_deref(), Some("#60A5FA"));
+    press(
+        &mut app,
+        &[
+            "node-reset",
+            "custom-basic",
+            "custom-place",
+            "widget-left",
+            "widget-hide",
+            "widget-edit",
+            "settings-save",
+        ],
+    );
+    assert!(
+        !disk()
+            .bar_zones()
+            .concat()
+            .contains(&Widget::Custom(copy.id))
+    );
+    app.set_viewport(Size::new(px(530.), px(850.))).unwrap();
+    press(
+        &mut app,
+        &[
+            "custom-remove",
+            "custom-cancel",
+            "custom-remove",
+            "custom-confirm",
+            "settings-save",
+        ],
+    );
+    assert_eq!(disk().custom_widgets.len(), 1);
+    press(&mut app, &["custom-monitor", "custom-panel"]);
+    app.wait_for_within("系统概况", WAIT).unwrap();
+    press(&mut app, &["custom-add", "bar-layout", "重新加载"]);
+    app.wait_for_within("已加载", WAIT).unwrap();
+    press(
+        &mut app,
+        &[
+            "bar-custom-widget",
+            "widget-edit",
+            "custom-remove",
+            "custom-confirm",
+            "settings-save",
+        ],
+    );
+    assert!(disk().custom_widgets.is_empty());
+    app.on_open_dialog(vec![share.clone()]).unwrap();
+    press(
+        &mut app,
+        &["custom-import", "custom-basic", "settings-save"],
+    );
+    assert!(!disk().custom_widgets[0].script_enabled);
+    std::fs::write(share, "version = 'not a valid package'").unwrap();
+    press(&mut app, &["custom-import"]);
+    app.wait_for_within("组件分享包格式错误，请检查字段和动作", WAIT)
+        .unwrap();
+    press(&mut app, &["settings-save"]);
+    assert_eq!(disk().custom_widgets.len(), 1);
+}
+
+#[component]
+fn Compact() -> impl IntoElement {
+    nsh_core::element::desktop::window()
+        .id("compact")
+        .content(|| {
+            let mut c = Config::parse(lattide_config::DEFAULT).unwrap();
+            templates::create(&mut c, templates::Template::Monitor).unwrap();
+            super::super::bar(signal(c))
+        })
+        .into_element()
+}
+
+#[test]
+fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
+    let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Compact>());
+    cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    cfg.environment.os = nsh_core::platform::Os::Windows;
+    // A 700 pt settings window uses 212 pt for navigation.
+    cfg.viewport = Size::new(px(488.), px(1400.));
+    let mut app = Headless::start(cfg).unwrap();
+    press(&mut app, &["bar-custom"]);
+    for id in [
+        "bar-panels",
+        "custom-script-tab",
+        "custom-name",
+        "custom-bind",
+        "custom-width",
+        "custom-remove",
+    ] {
+        let bounds = app
+            .screen()
+            .layout(&format!("id:{id}"))
+            .unwrap()
+            .unwrap()
+            .bounds;
+        assert!(
+            bounds.origin.x.0 >= 0. && bounds.origin.x.0 + bounds.size.width.0 <= 488.,
+            "{id} {bounds:?}"
+        );
+    }
+    press(
+        &mut app,
+        &[
+            "custom-bind",
+            "custom-bind-clock",
+            "custom-bind",
+            "custom-bind-clock",
+        ],
+    );
+    assert_eq!(
+        app.screen().input_text("id:custom-label").unwrap(),
+        Some("{cpu} · {memory}{clock}{clock}")
+    );
+    press(
+        &mut app,
+        &[
+            "custom-add",
+            "custom-select",
+            "custom-select-widget",
+            "custom-panel",
+            "node-select",
+            "node-select-2.1",
+            "node-icon",
+            "node-icon-cloud",
+            "node-select",
+            "node-select-2.2",
+            "node-bind",
+            "node-bind-time",
+        ],
+    );
+    assert_eq!(
+        app.screen().input_text("id:node-text").unwrap(),
+        Some("{cpu} · {memory}{time}")
+    );
+    press(
+        &mut app,
+        &[
+            "node-up",
+            "node-down",
+            "node-remove",
+            "node-outdent",
+            "node-indent",
+            "node-style",
+            "node-foreground",
+            "color-picker-cancel",
+            "custom-actions",
+            "custom-scroll-up",
+        ],
+    );
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_within("打开弹窗", WAIT).unwrap();
+    press(&mut app, &["custom-counter", "custom-script-tab"]);
+    for id in [
+        "custom-script",
+        "custom-script-enabled",
+        "custom-export",
+        "custom-duplicate",
+    ] {
+        let bounds = app
+            .screen()
+            .layout(&format!("id:{id}"))
+            .unwrap()
+            .unwrap()
+            .bounds;
+        assert!(
+            bounds.origin.x.0 >= 0. && bounds.origin.x.0 + bounds.size.width.0 <= 488.,
+            "{id} {bounds:?}"
+        );
+    }
+}

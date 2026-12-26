@@ -65,6 +65,7 @@ impl Dock {
 }
 
 mod calendar;
+pub(crate) mod custom;
 pub(crate) mod volume;
 use crate::ui::{load_theme, palette};
 use ::ui::{
@@ -89,7 +90,10 @@ pub(crate) fn show_line() -> bool {
     global::<PanelSettings>().get().accent_line
 }
 
-pub fn utility(dock: Dock) -> impl IntoElement {
+pub fn utility(dock: Dock) -> AnyElement {
+    if let Panel::Custom(id, _) = dock.kind {
+        return custom::panel(dock, id).into_element();
+    }
     load_theme();
     let dismiss = nsh_core::element::desktop::current_window();
     on_key_with(
@@ -104,7 +108,7 @@ pub fn utility(dock: Dock) -> impl IntoElement {
     let body = match dock.kind {
         Panel::Calendar => calendar::month().into_element(),
         Panel::Volume => volume::controls(true).into_element(),
-        Panel::Switcher => unreachable!(),
+        Panel::Switcher | Panel::Custom(..) => unreachable!(),
     };
     view()
         .relative()
@@ -112,4 +116,5 @@ pub fn utility(dock: Dock) -> impl IntoElement {
         .bg(move || palette().background)
         .child(scroll().flex_1().child(body))
         .child(accent_line(show_line))
+        .into_element()
 }

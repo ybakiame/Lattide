@@ -1,13 +1,20 @@
 //! One geometry snapshot drives both rendering and pointer input.
 use crate::WidgetSkin;
 use crate::switcher::Panel;
+use crate::widget::Gesture;
 use Widget::*;
-use lattide_config::{Config, Widget};
+use lattide_config::{Config, Widget, WidgetId};
 use lattide_control::Command;
+use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Dispatch(Command),
     Open(Panel),
+    Custom(WidgetId, Gesture),
+    #[cfg(windows)]
+    Requested(WidgetId, lattide_config::WidgetAction),
+    #[cfg(windows)]
+    PanelButton(usize, u16),
 }
 use Action::{Dispatch, Open};
 
@@ -30,6 +37,7 @@ impl Slot {
             Center => Some(Dispatch(Command::Center)),
             Clock => Some(Open(Panel::Calendar)),
             Volume => Some(Open(Panel::Volume)),
+            Custom(id) => Some(Action::Custom(id, Gesture::Click)),
             Cpu | Memory | Media | Build => None,
         }
     }
@@ -52,8 +60,12 @@ impl Layout<'_> {
         let width = self.width.max(0);
         let has = |w| self.zones.iter().any(|z| z.contains(&w));
         let mut spare = width;
-        let mut sizes = [0; Widget::ALL.len()];
-        let mut gaps = sizes;
+        let mut sizes: BTreeMap<_, _> = Widget::ALL
+            .into_iter()
+            .chain(self.zones.iter().flatten().copied())
+            .map(|w| (w, 0))
+            .collect();
+        let mut gaps = sizes.clone();
         let mut names = vec![];
         let mut unit = 0;
         // Compact workspaces before sacrificing actions. Never leave a clipped media button.
@@ -62,11 +74,11 @@ impl Layout<'_> {
         if units > 0 {
             unit = h.min((width * 2 / 3) / units).max(1);
             if has(Launcher) {
-                sizes[Launcher as usize] = 2 * unit;
+                sizes.insert(Launcher, 2 * unit);
             }
             if has(Workspaces) {
                 names = vec![unit; self.names.len()];
-                sizes[Workspaces as usize] = unit * names.len() as i32;
+                sizes.insert(Workspaces, unit * names.len() as i32);
             }
             spare = (width - units * unit).max(0);
         }
@@ -81,14 +93,25 @@ impl Layout<'_> {
             (Build, 3),
         ] {
             if has(w) && spare >= n * h {
-                sizes[w as usize] = n * h;
+                sizes.insert(w, n * h);
                 spare -= n * h;
             }
         }
-        for w in Widget::ALL {
-            if sizes[w as usize] > 0 {
+        for &widget in self.zones.iter().flatten() {
+            if let Custom(id) = widget
+                && let Some(instance) = self.config.custom(id)
+            {
+                let size = (i32::from(instance.width) * h + 18) / 36;
+                if spare >= size {
+                    sizes.insert(widget, size);
+                    spare -= size;
+                }
+            }
+        }
+        for (&w, &size) in &sizes {
+            if size > 0 {
                 let gap = (WidgetSkin::new(self.config, w, h).gap).min(spare / 2);
-                gaps[w as usize] = gap;
+                gaps.insert(w, gap);
                 spare -= 2 * gap;
             }
         }
@@ -101,23 +124,22 @@ impl Layout<'_> {
             let extra = ((chars + 2) * h / 4 - unit).clamp(h / 2, 3 * h);
             if spare >= extra {
                 *size += extra;
-                sizes[Workspaces as usize] += extra;
+                *sizes.entry(Workspaces).or_default() += extra;
                 spare -= extra;
             }
         }
-        if sizes[Media as usize] > 0 && spare >= 4 * h {
+        if sizes[&Media] > 0 && spare >= 4 * h {
             let extra = (spare / 2).clamp(4 * h, 9 * h);
-            sizes[Media as usize] += extra;
+            *sizes.entry(Media).or_default() += extra;
             spare -= extra;
         }
         if has(Title) {
-            sizes[Title as usize] += spare.min(14 * h);
+            *sizes.entry(Title).or_default() += spare.min(14 * h);
         }
-        let [left, middle, right] = self.zones.each_ref().map(|z| {
-            z.iter()
-                .map(|&w| sizes[w as usize] + 2 * gaps[w as usize])
-                .sum::<i32>()
-        });
+        let [left, middle, right] = self
+            .zones
+            .each_ref()
+            .map(|z| z.iter().map(|&w| sizes[&w] + 2 * gaps[&w]).sum::<i32>());
         let center = ((width - middle) / 2)
             .max(left)
             .min(width - right - middle)
@@ -130,7 +152,7 @@ impl Layout<'_> {
         {
             for &widget in zone {
                 let skin = WidgetSkin::new(self.config, widget, h);
-                let gap = gaps[widget as usize];
+                let gap = gaps[&widget];
                 x += gap;
                 let mut push = |size: i32, workspace| {
                     let end = (x + size).min(width);
@@ -150,7 +172,7 @@ impl Layout<'_> {
                         push(size, Some((i, size > unit)));
                     }
                 } else {
-                    push(sizes[widget as usize], None);
+                    push(sizes[&widget], None);
                 }
                 x += gap;
             }

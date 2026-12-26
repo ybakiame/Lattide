@@ -1,0 +1,56 @@
+version = 1
+
+[style]
+background = "#203741"
+foreground = "#B4F4DF"
+radius = 12
+gap = 4
+
+[widget]
+id = "focus"
+name = "专注进度"
+label = "专注 {script}"
+width = 136
+on_click = "popup"
+on_right = "sidebar"
+on_middle = "toggle"
+script = '''
+state.count ??= 0;
+if (event === "scroll_up" || (event === "button" && data.button === 1))
+    state.count = Math.min(4, state.count + 1);
+if (event === "scroll_down" || (event === "button" && data.button === 2))
+    state.count = Math.max(0, state.count - 1);
+return {
+    text: state.count + " / 4",
+    percent: state.count * 25,
+    detail: state.count === 4 ? "已达成今天的目标" : "剩余 " + (4 - state.count) + " 次",
+    background: state.count === 4 ? "#14604F" : "#203741"
+};
+'''
+
+[[widget.panel]]
+kind = "row"
+style = { gap = 8 }
+children = [
+    { kind = "icon", text = "check" },
+    { kind = "heading", text = "专注进度 · {script}" }
+]
+
+[[widget.panel]]
+kind = "progress"
+text = "{detail}"
+
+[[widget.panel]]
+kind = "row"
+style = { gap = 8 }
+children = [
+    { kind = "button", text = "完成一次", style = { radius = 8 } },
+    { kind = "button", text = "撤回一次", style = { radius = 8 } }
+]
+
+[[widget.panel]]
+kind = "divider"
+
+[[widget.panel]]
+kind = "text"
+text = "{date}  ·  工作区 {workspace}  ·  {windows} 个窗口"

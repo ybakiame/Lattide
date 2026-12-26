@@ -3,8 +3,8 @@ use Widget::*;
 use lattide_config::{Widget, WidgetStyle, Zone};
 use lattide_desktop_shell::{WidgetSkin, bar_palette};
 
-fn describe(w: Widget) -> (&'static str, &'static str) {
-    match w {
+fn describe(draft: Signal<Config>, w: Widget) -> (SharedString, SharedString) {
+    let (label, id) = match w {
         Launcher => ("启动器", "bar-launcher"),
         Workspaces => ("工作区", "bar-workspaces"),
         Title => ("窗口标题", "bar-title"),
@@ -15,20 +15,30 @@ fn describe(w: Widget) -> (&'static str, &'static str) {
         Cpu => ("CPU", "bar-cpu"),
         Memory => ("内存", "bar-memory"),
         Build => ("构建状态", "bar-build"),
-    }
+        Custom(id) => {
+            return (
+                draft
+                    .with(|c| c.custom(id).map(|w| w.name.clone()).unwrap_or_default())
+                    .into(),
+                format!("bar-custom-{}", id.as_str()).into(),
+            );
+        }
+    };
+    (label.into(), id.into())
 }
 
 fn lanes(c: &Config) -> [Vec<Widget>; 4] {
     let zones = c.bar_zones();
     let hidden = Widget::ALL
         .into_iter()
+        .chain(c.custom_widgets.iter().map(|item| Custom(item.id)))
         .filter(|w| !zones.iter().any(|z| z.contains(w)))
         .collect();
     let [left, middle, right] = zones;
     [left, middle, right, hidden]
 }
 
-fn sample(
+pub(super) fn sample(
     draft: Signal<Config>,
     widget: impl Fn() -> Widget + Copy + 'static,
     preview: impl Fn() -> Option<(bool, u32)> + Copy + 'static,
@@ -49,6 +59,17 @@ fn sample(
             })
     };
     view()
+        .style_when(
+            move || matches!(widget(), Custom(_)),
+            move |s| {
+                s.w(move || {
+                    px(match widget() {
+                        Custom(id) => draft.with(|c| c.custom(id).map_or(0., |w| w.width as f32)),
+                        _ => 0.,
+                    })
+                })
+            },
+        )
         .mx(move || px(skin().gap as f32))
         .h(px(32.))
         .px(px(5.))
@@ -77,18 +98,33 @@ fn sample(
             },
         ))
         .child(
-            text(move || match widget() {
-                Launcher => "LT",
-                Workspaces => "  2  3",
-                Title if draft.with(|c| c.key_echo) => "Ctrl+Alt+L · 聚焦右列",
-                Title => "桌面设置",
-                Media => "♪ 媒体",
-                Center => "控制中心",
-                Volume => "音量 50%",
-                Clock => "09:41",
-                Cpu => "CPU 12%",
-                Memory => "内存 36%",
-                Build => "构建通过",
+            text(move || -> SharedString {
+                match widget() {
+                    Launcher => "LT",
+                    Workspaces => "  2  3",
+                    Title if draft.with(|c| c.key_echo) => "Ctrl+Alt+L · 聚焦右列",
+                    Title => "桌面设置",
+                    Media => "♪ 媒体",
+                    Center => "控制中心",
+                    Volume => "音量 50%",
+                    Clock => "09:41",
+                    Cpu => "CPU 12%",
+                    Memory => "内存 36%",
+                    Build => "构建通过",
+                    Custom(id) => {
+                        return draft
+                            .with(|c| {
+                                c.custom(id)
+                                    .map(|item| {
+                                        lattide_desktop_shell::widget::Data::sample(&item.name)
+                                            .format(&item.label)
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .into();
+                    }
+                }
+                .into()
             })
             .truncate()
             .text_size(scaled_text(13.))
@@ -125,8 +161,11 @@ pub(super) fn preview(draft: Signal<Config>) -> impl IntoElement {
     row
 }
 
-pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
-    let selected = signal(Clock);
+pub(super) fn editor(
+    draft: Signal<Config>,
+    selected: Signal<Widget>,
+    active: Signal<BarTab>,
+) -> impl IntoElement {
     let arrangement = move || draft.with(lanes);
     let location = move || {
         arrangement()
@@ -138,7 +177,7 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                     .position(|w| *w == selected.get())
                     .map(|i| (lane, i, items.len()))
             })
-            .unwrap()
+            .unwrap_or((3, 0, 0))
     };
     let place = move |w, lane: usize, index| {
         draft.update(|c| c.place_widget(w, Zone::ALL.get(lane).copied(), index))
@@ -256,15 +295,16 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                 )
             },
         ));
-    let board = ::ui::arrange::board(
+    let board = ::ui::arrange::named_board(
         palette,
         ["左区", "中区", "右区", "已隐藏"],
         arrangement,
-        describe,
+        move |w| describe(draft, w),
         selected,
         move |w, p| place(w, p.lane, p.index),
     );
     let arrange = section("组件编排")
+        .trailing(when(move ||matches!(selected.get(),Custom(_)),move ||labelled_button("编辑组件","widget-edit","编辑自定义组件",||false,move|| active.set(BarTab::Custom))))
         .description(move || {
             if selected.get() != Build {
                 return "拖动组件或选中后调整位置。每列从上到下，对应预览中从左到右。".to_owned();
@@ -309,11 +349,11 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                 .help(move || {
                     let (lane, i, count) = location();
                     if lane == 3 {
-                        format!("{}已隐藏", describe(selected.get()).0)
+                        format!("{}已隐藏", describe(draft,selected.get()).0)
                     } else {
                         format!(
                             "{} · 第 {} 个，共 {} 个",
-                            describe(selected.get()).0,
+                            describe(draft,selected.get()).0,
                             i + 1,
                             count
                         )
@@ -322,6 +362,8 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                 .divided(true),
         );
     let preview = view()
+        .max_w(px(244.))
+        .overflow_hidden()
         .h(px(42.))
         .min_w_0()
         .flex_row()
@@ -338,7 +380,12 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
             move || preview_color.get(),
         ));
     let appearance = section("组件样式")
-        .description(move || format!("{} · 设置背景色后可见圆角", describe(selected.get()).0))
+        .description(move || {
+            format!(
+                "{} · 设置背景色后可见圆角",
+                describe(draft, selected.get()).0
+            )
+        })
         .trailing(preview)
         .child(::ui::setting::numeric_row_named(
             palette,
@@ -392,7 +439,7 @@ mod tests {
             .content(|| {
                 let draft = signal(Config::parse(lattide_config::DEFAULT).unwrap());
                 view()
-                    .child(editor(draft))
+                    .child(editor(draft, signal(Clock), signal(BarTab::Layout)))
                     .child(text(move || draft.with(|c| format!("{:?}", c.bar_zones()))))
             })
             .into_element()

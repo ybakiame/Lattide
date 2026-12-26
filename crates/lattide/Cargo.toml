@@ -10,6 +10,7 @@ readme.workspace = true
 lattide-config.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+lattide-widget-runtime = { path = "../widget_runtime" }
 lattide-desktop-shell.workspace = true
 lattide-control.workspace = true
 lattide-workspace.workspace = true

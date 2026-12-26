@@ -2,6 +2,11 @@
 mod bar;
 mod build_source;
 pub use build_source::BuildSource;
+mod custom;
+pub use custom::{
+    CustomWidget, MAX_SHARE_BYTES, MAX_WIDGET_SOURCES, MAX_WIDGETS, NodeKind, WIDGET_ICONS,
+    WidgetAction, WidgetId, WidgetNode,
+};
 mod window_groups;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};
 pub use window_groups::WindowGroup;
@@ -88,6 +93,12 @@ pub struct Config {
         deserialize_with = "build_source::deserialize"
     )]
     pub build_source: Option<BuildSource>,
+    #[serde(default = "enabled")]
+    pub external_enabled: bool,
+    #[serde(default)]
+    pub widget_sources: Vec<BuildSource>,
+    #[serde(default)]
+    pub custom_widgets: Vec<CustomWidget>,
     #[serde(default)]
     pub widget_styles: std::collections::BTreeMap<Widget, WidgetStyle>,
     #[serde(default)]
@@ -289,6 +300,7 @@ impl Config {
     }
     pub fn edit(&self, src: &str) -> Result<String, String> {
         use toml_edit::{DocumentMut, value};
+        self.validate_widgets()?;
         let mut d = src.parse::<DocumentMut>().map_err(|e| e.to_string())?;
         let old = Self::parse(src)?;
         self.edit_layout(&old, &mut d)?;
@@ -303,6 +315,11 @@ impl Config {
             ("page_columns", self.page_columns, old.page_columns),
             ("key_echo", self.key_echo, old.key_echo),
             ("bar_media", self.bar_media, old.bar_media),
+            (
+                "external_enabled",
+                self.external_enabled,
+                old.external_enabled,
+            ),
         ] {
             if new != prior {
                 d[name] = value(new);
@@ -412,12 +429,7 @@ impl Config {
                             {
                                 tables.push(table.clone());
                             } else {
-                                let text = toml::to_string(rule).map_err(|e| e.to_string())?;
-                                tables.push(
-                                    text.parse::<DocumentMut>()
-                                        .map_err(|e| e.to_string())?
-                                        .into_table(),
-                                );
+                                tables.push(new_table(rule)?);
                             }
                         }
                         d[key] = toml_edit::Item::ArrayOfTables(tables);
@@ -428,6 +440,7 @@ impl Config {
         update_tables!(groups);
         update_tables!(window_groups);
         update_tables!(rules);
+        update_tables!(custom_widgets);
         let result = d.to_string();
         if Self::parse(&result)? != *self {
             return Err("无法无损写入当前配置".into());
@@ -435,6 +448,26 @@ impl Config {
         Ok(result)
     }
 }
+// Positions from the standalone document would interleave nested tables of
+// different widget instances when inserted into the same array.
+fn new_table(entry: &impl serde::Serialize) -> Result<toml_edit::Table, String> {
+    use toml_edit::visit_mut::{self, VisitMut};
+    struct ClearPositions;
+    impl VisitMut for ClearPositions {
+        fn visit_table_mut(&mut self, table: &mut toml_edit::Table) {
+            table.set_position(None);
+            visit_mut::visit_table_mut(self, table);
+        }
+    }
+    let text = toml::to_string(entry).map_err(|e| e.to_string())?;
+    let mut table = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| e.to_string())?
+        .into_table();
+    ClearPositions.visit_table_mut(&mut table);
+    Ok(table)
+}
+
 /// Update changed fields without materializing omitted defaults.
 fn edit_section<T: serde::Serialize + PartialEq>(
     d: &mut toml_edit::DocumentMut,

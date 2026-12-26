@@ -26,16 +26,21 @@ fn Settings() -> impl IntoElement {
 #[cfg(windows)]
 fn dock() -> Option<lattide_settings::popup::Dock> {
     use lattide_desktop_shell::switcher::Panel;
+    let mut args = std::env::args().skip(2);
     let kind = match mode().as_str() {
+        "--widget" => Panel::Custom(
+            lattide_config::WidgetId::parse(&args.next()?).ok()?,
+            args.next()? == "sidebar",
+        ),
         "--switcher" => Panel::Switcher,
         "--calendar" => Panel::Calendar,
         "--volume" => Panel::Volume,
         _ => return None,
     };
-    let mut args = std::env::args().skip(2);
     Some(lattide_settings::popup::Dock {
         kind,
-        pinned: kind == Panel::Switcher && args.next()? == "sidebar",
+        pinned: matches!(kind, Panel::Custom(_, true))
+            || (kind == Panel::Switcher && args.next()? == "sidebar"),
         owner: args.next()?.parse().ok()?,
         generation: args.next()?.parse().ok()?,
     })
@@ -56,13 +61,18 @@ fn main() -> impl std::process::Termination {
             .unwrap_or_default();
         Some(anchor.place(d.kind, d.pinned, style))
     });
-    if matches!(mode().as_str(), "--switcher" | "--calendar" | "--volume") && initial.is_none() {
+    if matches!(
+        mode().as_str(),
+        "--switcher" | "--calendar" | "--volume" | "--widget"
+    ) && initial.is_none()
+    {
         std::process::exit(0);
     }
     let (title, size, min) = if let Some([_, _, w, h]) = initial {
         (
             match mode().as_str() {
                 "--calendar" => "Lattide · 日历",
+                "--widget" => "Lattide · 小组件",
                 "--volume" => "Lattide · 音量",
                 _ => "Lattide · 工作区窗口",
             },
@@ -81,7 +91,7 @@ fn main() -> impl std::process::Termination {
         ("Lattide · 桌面设置", (840, 860), 530)
     };
     let mut options = nsh_core::desktop::MainWindowOptions::from_json(&serde_json::json!({
-        "title":title,"minSize":{"width":min,"height":if initial.is_some(){size.1.min(280)}else{440}},"defaultPosition":"center"
+        "title":title,"minSize":{"width":min,"height":if mode()=="--widget"{116}else if initial.is_some(){size.1.min(280)}else{440}},"defaultPosition":"center"
     }))
     .unwrap();
     if let Some([x, y, w, h]) = initial {

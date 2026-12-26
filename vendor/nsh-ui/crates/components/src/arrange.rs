@@ -40,6 +40,29 @@ pub fn board<K: Copy + Eq + Hash + 'static, const N: usize>(
     selected: Signal<K>,
     place: impl Fn(K, Position) + Copy + 'static,
 ) -> impl IntoElement {
+    named_board(
+        palette,
+        headers,
+        lanes,
+        move |key| {
+            let (label, id) = describe(key);
+            (label.into(), id.into())
+        },
+        selected,
+        place,
+    )
+}
+
+/// Like [`board`], with reactive item labels. An item's automation id must
+/// stay stable across renames and moves.
+pub fn named_board<K: Copy + Eq + Hash + 'static, const N: usize>(
+    palette: impl Palette,
+    headers: [&'static str; N],
+    lanes: impl Fn() -> [Vec<K>; N] + Copy + 'static,
+    describe: impl Fn(K) -> (SharedString, SharedString) + Copy + 'static,
+    selected: Signal<K>,
+    place: impl Fn(K, Position) + Copy + 'static,
+) -> impl IntoElement {
     let target = signal(None::<Position>);
     let width = signal(0f32);
     let mut board = view()
@@ -78,12 +101,13 @@ pub fn board<K: Copy + Eq + Hash + 'static, const N: usize>(
                 |key| *key,
                 move |item, index| {
                     let key = item.get();
-                    let (label, id) = describe(key);
+                    let id = untracked(|| describe(key).1);
+                    let label = move || describe(key).0;
                     let active = move || selected.get() == key;
                     let start = std::cell::Cell::new(None::<(u32, f32, f32)>);
                     let chip = surface_button(palette)
                         .test_id(id)
-                        .spoken(move || format!("{header} · {label}").into())
+                        .spoken(move || format!("{header} · {}", label()).into())
                         .selected(active)
                         .height(36.)
                         .padding(4., 0.)

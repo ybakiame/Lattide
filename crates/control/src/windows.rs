@@ -12,6 +12,7 @@ use windows_sys::{
 
 mod receipt;
 pub use receipt::*;
+mod feeds;
 mod layout;
 pub use layout::*;
 const CLASS: *const u16 = w!("Lattide.Manager.1");
@@ -98,6 +99,7 @@ pub struct Server {
     h: HWND,
     slots: BTreeMap<Chord, i32>,
     layout: layout::Publisher,
+    feeds: feeds::Publisher,
     recent: std::collections::VecDeque<(usize, usize)>,
     actions: BTreeMap<i32, (usize, String)>,
 }
@@ -136,6 +138,7 @@ impl Server {
         let mut s = Self {
             h,
             layout: Default::default(),
+            feeds: Default::default(),
             recent: Default::default(),
             slots: Default::default(),
             actions: Default::default(),
@@ -303,6 +306,7 @@ pub fn snapshot() -> Option<Snapshot> {
         }
     };
     Some(Snapshot {
+        widget_hosts: feeds::read(h),
         build,
         build_source,
         effects: (e != 0).then_some(FocusEffects {
@@ -336,5 +340,35 @@ pub fn executable(id: u32) -> Option<String> {
                 .next()?
                 .into(),
         )
+    }
+}
+
+#[cfg(test)]
+fn test_server() -> Server {
+    // A private message-only publisher avoids desktop windows and hotkeys.
+    let h = unsafe {
+        CreateWindowExW(
+            0,
+            w!("STATIC"),
+            null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        )
+    };
+    assert!(!h.is_null());
+    Server {
+        h,
+        recent: Default::default(),
+        slots: Default::default(),
+        actions: Default::default(),
+        layout: Default::default(),
+        feeds: Default::default(),
     }
 }

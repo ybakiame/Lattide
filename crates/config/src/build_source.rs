@@ -1,8 +1,19 @@
-//! One explicitly selected local channel. Never use a channel name as a path.
+//! Local channels. Never use a channel name as a path.
 use serde::{Deserialize, Deserializer, de::Error};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BuildSource([u8; 8]);
+
+impl serde::Serialize for BuildSource {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.name())
+    }
+}
+impl<'de> Deserialize<'de> for BuildSource {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Self::parse(&String::deserialize(d)?).map_err(D::Error::custom)
+    }
+}
 
 impl BuildSource {
     pub const DEFAULT: Self = Self(*b"build\0\0\0");

@@ -469,7 +469,17 @@ impl Manager {
     }
     fn bar_action(&mut self, action: bar::Action) -> Result<(), String> {
         use lattide_desktop_shell::switcher::Panel;
+        let Some(action) = self
+            .bar
+            .as_mut()
+            .and_then(|b| b.resolve_action(action, &self.config, self.desk.current))
+        else {
+            return Ok(());
+        };
         match action {
+            bar::Action::Custom(..) | bar::Action::PanelButton(..) | bar::Action::Requested(..) => {
+                return Ok(());
+            }
             bar::Action::Dispatch(cmd) => {
                 self.dispatch(cmd);
             }
@@ -484,7 +494,13 @@ impl Manager {
                     if panel == Panel::Switcher {
                         command.arg(self.config.title_action.key());
                     }
-                    bar.toggle_panel(panel, &mut command).map_err(err)?;
+                    if let Panel::Custom(id, pinned) = panel {
+                        command
+                            .arg(id.as_str())
+                            .arg(if pinned { "sidebar" } else { "popup" });
+                    }
+                    bar.toggle_panel(panel, &mut command, &self.config)
+                        .map_err(err)?;
                 }
             }
         }
@@ -781,6 +797,12 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         if refresh {
             // Publish the effective row/tab presentation after native sizing.
             server.publish_layout(m.shell_layout());
+            server.publish_feeds(
+                m.bar
+                    .as_ref()
+                    .map(bar::Bar::feed_status)
+                    .unwrap_or_default(),
+            );
             server.publish_build(
                 m.bar
                     .as_ref()
