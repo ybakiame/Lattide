@@ -161,8 +161,8 @@ fn rgb_value(color: Hsla) -> u32 {
 /// confirmation calls the host's change handler, with a #RRGGBB string.
 pub fn color_button(
     palette: impl crate::Palette,
-    id: &'static str,
-    title: &'static str,
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
     labels: ColorLabels,
     value: impl Fn() -> String + Copy + 'static,
     preview: impl Fn(Option<u32>) + Copy + 'static,
@@ -197,9 +197,11 @@ pub fn color_button(
                 AdaptiveColor::rgb(c, c)
             })
     };
+    let title = title.into();
+    let spoken = title.clone();
     let trigger = nsh_base::button()
-        .test_id(id)
-        .accessibility_label(move || Some(format!("{title} {}", value()).into()))
+        .test_id(&id.into())
+        .accessibility_label(move || Some(format!("{spoken} {}", value()).into()))
         .flex_row()
         .items_center()
         .gap_2()

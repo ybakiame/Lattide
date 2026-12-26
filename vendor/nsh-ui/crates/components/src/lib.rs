@@ -100,6 +100,7 @@ pub mod chrome;
 #[cfg(feature = "code-editor")]
 pub mod code_editor;
 pub mod data;
+pub mod form;
 pub mod icon;
 pub mod input;
 pub mod keycap;

@@ -22,3 +22,7 @@ nsh-ui-color = { path = "../color" }
 nsh-ui-theme = { path = "../theme" }
 nsh-base = { version = "=0.11.0", default-features = false }
 nsh-ui-palette = { path = "../palette" }
+
+[dev-dependencies]
+nsh-engine = { version = "=0.11.0", default-features = false }
+nsh-testing = { version = "=0.11.0", default-features = false }

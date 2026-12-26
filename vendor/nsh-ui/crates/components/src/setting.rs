@@ -248,18 +248,20 @@ pub fn numeric_row(
 /// Numeric row with a locale-independent automation identifier.
 pub fn numeric_row_named(
     palette: impl Palette,
-    id: &'static str,
-    label: &'static str,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     range: (f64, f64, f64),
     unit: &'static str,
     value: impl Fn() -> f64 + Copy + 'static,
     change: impl Fn(f64) + Copy + 'static,
 ) -> impl IntoElement {
+    let label = label.into();
+    let spoken = label.clone();
     let track = crate::slider(
         range,
         value,
         || false,
-        move || label.into(),
+        move || spoken.clone(),
         change,
         change,
         crate::SliderStyle {
@@ -272,7 +274,7 @@ pub fn numeric_row_named(
     // parent so automation can locate it without matching a translated label.
     let field = view()
         .role(AccessibilityRole::Group)
-        .test_id(id)
+        .test_id(&id.into())
         .flex_row()
         .items_center()
         .gap_3()
