@@ -18,7 +18,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 ## 在 Windows 11 x64 试用
 
-将 `lattide.exe`、`lattidectl.exe` 和 `lattide-settings.exe` 放在同一目录。若管理器已在运行，先正常退出。从该目录的 PowerShell 启动演示。
+将 `lattide.exe`、`lattidectl.exe`、`lattide-settings.exe` 和 `lattide-tsx.exe` 放在同一目录。若管理器已在运行，先正常退出。从该目录的 PowerShell 启动演示。
 
 ```powershell
 .\lattide.exe demo
@@ -48,6 +48,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | `lattide.exe launcher` | 搜索用户和公共开始菜单中的 .lnk 快捷方式 |
 | `lattide.exe center` | 打开控制中心，操作运行中的管理器 |
 | `lattide.exe shortcuts` | 显示可编辑的快捷键总览，管理器未启动时显示配置值 |
+| `lattide.exe studio` | 打开独立组件工作台，从示例开始编写 TSX |
 | `lattide.exe settings` | 打开设置，可独立使用 |
 | `lattide.exe overview` | 搜索当前 Windows 虚拟桌面内所有工作区的窗口并跳转 |
 | `lattidectl.exe widget publish local.sync 完成` | 向已授权的组件来源发布状态，用 `widget clear local.sync` 清除 |
@@ -83,6 +84,10 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 在「设置 → 状态栏 → 布局与组件 → 组件编排」中拖动组件，调整位置或移入「已隐藏」。也可以选中组件，再用区域和移位按钮操作。选中后可单独设置间距、背景圆角、文字色和背景色。预览满意后点击「保存」即可应用。
 
 **自定义小组件**　打开「设置 → 状态栏 → 自定义」，从系统监控、计数器或 [专注进度](docs/widgets/focus.toml) 开始。编排顶栏、弹窗和固定侧栏，给每个副本设置样式和交互，用 TOML 分享。脚本由用户逐个启用，在独立进程中计算显示属性并响应事件。[编写自己的组件](docs/widgets.md) · [发布本地数据](docs/widget-feeds.md)
+
+**使用别人分享的组件**　在「设置 → 状态栏 → 自定义」导入 [潮汐计数](docs/widgets/pulse.toml)，核对来源和权限后点击「隔离预览」。在弹窗里点「完成一次」，再切到侧栏查看计数。满意后授权并保存，位置和宽度都可以在设置里调整。只对可信来源运行预览和授权。
+
+**自己编写组件**　选择「新建 TSX」，保存后打开工作台。编辑顶栏、弹窗和侧栏时可用补全、错误定位和自动刷新。参见 [TSX 指南与分享格式](docs/tsx.md) 和 [Widget API 声明](docs/widgets/lattide.d.ts)。
 
 **本地构建状态**　把「构建状态」从已隐藏移到顶栏并保存。构建开始时运行 `lattidectl build running`，结束时运行 `lattidectl build success` 或 `lattidectl build failed`。默认 60 秒后标为过期。`lattidectl status` 的 `build` 字段显示当前状态，`build_host` 显示来源、协议版本、更新时间和重试次数。可用 `build_source` 限定来源或关闭读取。[接入构建脚本与诊断](docs/configuration.md#本地构建状态)
 
@@ -153,6 +158,9 @@ cargo build --locked --workspace --release
 .\tools\layout-smoke.ps1 -Bin .\target\release
 .\tools\tabs-smoke.ps1 -Bin .\target\release
 .\tools\overview-smoke.ps1 -Bin .\target\release
+.\tools\widget-editor-smoke.ps1 -Bin .\target\release
+.\tools\studio-smoke.ps1 -Bin .\target\release
+.\tools\tsx-smoke.ps1 -Bin .\target\release
 .\tools\settings-smoke.ps1 -Bin .\target\release
 .\tools\shortcuts-smoke.ps1 -Bin .\target\release
 ```

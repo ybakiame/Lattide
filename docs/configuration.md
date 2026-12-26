@@ -205,6 +205,8 @@ backdrop = "off"
 
 在「设置 → 状态栏 → 自定义」创建、复制或导入独立实例。在三区数组中以 `custom.<id>` 引用 `[[custom_widgets]]` 定义，每个标识只出现一次。编辑器可调整面板层级、样式、手势和脚本。保存后更新顶栏。参见[组件示例、字段与脚本事件](widgets.md)和[数据源发布与诊断](widget-feeds.md)。
 
+带 `[custom_widgets.tsx]` 的实例使用 [TSX 组件接口](tsx.md)，其中 `bar`、`popup` 和 `sidebar` 对应三个视图。分享包声明权限，导入时清除运行授权。手动编辑主配置时请先关闭该实例的 `script_enabled`，核对修改后的代码和权限后再启用。
+
 `external_enabled` 默认为 true。设为 false 会暂停全部脚本、外部数据和构建状态读取。每个脚本仍需单独启用。数据源通过顶部数组 `widget_sources` 授权，默认空。分享包不能改动这些开关。
 
 ### 本地构建状态
