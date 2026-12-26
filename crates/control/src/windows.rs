@@ -231,16 +231,30 @@ impl Drop for Server {
 }
 
 const STATE: *const u16 = w!("lattide.state.v1");
-const BUILD: *const u16 = w!("lattide.build.v1");
+const BUILD: *const u16 = w!("lattide.build.v2");
+const SOURCE: *const u16 = w!("lattide.build.source.v2");
 const EFFECTS: *const u16 = w!("lattide.effects.v1");
 const PID: *const u16 = w!("lattide.pid.v1");
 impl Server {
-    pub fn publish_build(&self, status: build::Status) {
+    pub fn publish_build(
+        &self,
+        (source, info): (Option<lattide_config::BuildSource>, build::Diagnostics),
+    ) {
+        let key = source.map_or(0, |s| u64::from_le_bytes(s.bytes()));
         unsafe {
-            if status == build::Status::Off {
+            // Invalidate the previous snapshot before switching channels.
+            if GetPropW(self.h, SOURCE) as u64 != key {
+                RemovePropW(self.h, BUILD);
+                if key == 0 {
+                    RemovePropW(self.h, SOURCE);
+                } else if SetPropW(self.h, SOURCE, key as HANDLE) == 0 {
+                    return;
+                }
+            }
+            if info.status == build::Status::Off {
                 RemovePropW(self.h, BUILD);
             } else {
-                SetPropW(self.h, BUILD, status as usize as HANDLE);
+                SetPropW(self.h, BUILD, info.pack() as HANDLE);
             }
         }
     }
@@ -276,8 +290,21 @@ pub fn snapshot() -> Option<Snapshot> {
         return None;
     }
     let e = unsafe { GetPropW(h, EFFECTS) } as usize;
+    let (build_source, build) = unsafe {
+        let id = GetPropW(h, SOURCE) as u64;
+        let info = build::Diagnostics::unpack(GetPropW(h, BUILD) as u64);
+        if id == GetPropW(h, SOURCE) as u64 && info.status != build::Status::Off {
+            (
+                lattide_config::BuildSource::from_bytes(id.to_le_bytes()),
+                info,
+            )
+        } else {
+            Default::default()
+        }
+    };
     Some(Snapshot {
-        build: build::Status::decode(unsafe { GetPropW(h, BUILD) } as u8).unwrap_or_default(),
+        build,
+        build_source,
         effects: (e != 0).then_some(FocusEffects {
             active: e as u8,
             inactive: (e >> 8) as u8,

@@ -1,6 +1,7 @@
 //! Only the isolated process opens the input. A supervisor owns the child
-//! and its bounded pipe. The window thread only reads the latest byte.
-use lattide_control::build::{self, Status};
+//! and its bounded pipe. The window thread only reads the latest snapshot.
+use lattide_config::BuildSource;
+use lattide_control::build::{self, Diagnostics, Status, pipe};
 use std::{
     io::{self, Read, Write},
     os::windows::io::AsRawHandle,
@@ -8,7 +9,7 @@ use std::{
     ptr::null_mut,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -23,10 +24,10 @@ const DEADLINE: Duration = Duration::from_secs(2);
 /// open as a lifetime signal, even when the source read itself is blocked.
 pub fn run_host() -> Result<(), String> {
     let mut input = io::stdin().lock();
-    let mut hello = [0; 1];
-    if input.read_exact(&mut hello).is_err() || hello != [1] {
+    let mut out = io::stdout();
+    let Ok(session) = pipe::Session::accept(&mut input, &mut out) else {
         return Ok(());
-    }
+    };
     drop(input);
     thread::Builder::new()
         .name("build-owner".into())
@@ -35,12 +36,9 @@ pub fn run_host() -> Result<(), String> {
             std::process::exit(0);
         })
         .map_err(|e| e.to_string())?;
-    let mut out = io::stdout();
     loop {
-        let status = build::sample();
-        if out
-            .write_all(&[status as u8])
-            .and_then(|_| out.flush())
+        if session
+            .send(&mut out, build::sample(session.source()))
             .is_err()
         {
             return Ok(());
@@ -50,54 +48,66 @@ pub fn run_host() -> Result<(), String> {
 }
 
 pub(super) struct Subscription {
-    latest: Arc<AtomicU8>,
+    pub source: BuildSource,
+    latest: Arc<AtomicU64>,
     // Disconnecting this channel wakes a sleeping supervisor immediately.
     _owner: Sender<()>,
 }
 
 impl Subscription {
-    pub fn start() -> io::Result<Self> {
-        let latest = Arc::new(AtomicU8::new(Status::Starting as u8));
+    pub fn start(source: BuildSource) -> io::Result<Self> {
+        let latest = Arc::new(AtomicU64::new(Status::Starting as u64));
         let state = latest.clone();
         let (owner, stop) = mpsc::channel();
         thread::Builder::new()
             .name("build-supervisor".into())
-            .spawn(move || supervise(state, stop, Host::launch))?;
+            .spawn(move || supervise(state, stop, || Host::launch(source)))?;
         Ok(Self {
+            source,
             latest,
             _owner: owner,
         })
     }
-    pub fn status(&self) -> Status {
-        Status::decode(self.latest.load(Ordering::Relaxed)).unwrap_or(Status::Disconnected)
+    pub fn status(&self) -> Diagnostics {
+        Diagnostics::unpack(self.latest.load(Ordering::Relaxed))
     }
 }
 
-struct Host(Child);
+struct Host {
+    child: Child,
+    source: BuildSource,
+    session: Option<pipe::Session>,
+}
 impl Drop for Host {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 impl Host {
-    fn launch() -> io::Result<Self> {
-        let mut host = Self(
-            Command::new(std::env::current_exe()?)
+    fn launch(source: BuildSource) -> io::Result<Self> {
+        let mut host = Self {
+            source,
+            session: None,
+            child: Command::new(std::env::current_exe()?)
                 .arg("--build-host")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()?,
-        );
-        host.0.stdin.as_mut().unwrap().write_all(&[1])?;
+        };
+        host.child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(&pipe::offer(source))?;
         Ok(host)
     }
-    fn poll(&mut self) -> io::Result<Option<Status>> {
-        if self.0.try_wait()?.is_some() {
+    fn poll(&mut self) -> io::Result<Option<Diagnostics>> {
+        if self.child.try_wait()?.is_some() {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        let pipe = self.0.stdout.as_mut().unwrap();
+        let pipe = self.child.stdout.as_mut().unwrap();
         let mut size = 0;
         if unsafe {
             PeekNamedPipe(
@@ -112,42 +122,47 @@ impl Host {
         {
             return Err(io::Error::last_os_error());
         }
-        if size == 0 {
-            return Ok(None);
+        let mut available = size as usize;
+        if self.session.is_none() {
+            if available < pipe::HEADER {
+                return Ok(None);
+            }
+            let mut ack = [0; pipe::HEADER];
+            pipe.read_exact(&mut ack)?;
+            self.session = Some(pipe::Session::confirm(self.source, ack)?);
+            available -= pipe::HEADER;
         }
-        // A healthy reader produces only four frames per deadline. Do not
-        // grow a buffer or drain an unbounded backlog from a faulty host.
-        let mut frames = [0u8; 8];
-        let Some(data) = frames.get_mut(..size as usize) else {
+        let session = self.session.unwrap();
+        let width = session.width();
+        // Leave partial frames in the pipe. Validate every complete frame
+        // even though only the most recent value is displayed.
+        let mut frames = [0; 8 * pipe::MAX_FRAME];
+        if available > 8 * width {
             return Err(io::ErrorKind::InvalidData.into());
-        };
+        }
+        let data = &mut frames[..available / width * width];
         pipe.read_exact(data)?;
-        let status = Status::decode(data[data.len() - 1])
-            .filter(|s| {
-                matches!(
-                    s,
-                    Status::Idle
-                        | Status::Running
-                        | Status::Success
-                        | Status::Warning
-                        | Status::Failed
-                        | Status::Stale
-                        | Status::Invalid
-                        | Status::Oversize
-                        | Status::Unavailable
-                )
-            })
-            .ok_or(io::ErrorKind::InvalidData)?;
-        Ok(Some(status))
+        let mut latest = None;
+        for frame in data.chunks_exact(width) {
+            let (status, updated) = session.decode(frame)?;
+            latest = Some(Diagnostics {
+                status,
+                updated,
+                version: session.version(),
+                retries: 0,
+            });
+        }
+        Ok(latest)
     }
 }
 
 fn supervise(
-    latest: Arc<AtomicU8>,
+    latest: Arc<AtomicU64>,
     stop: Receiver<()>,
     mut launch: impl FnMut() -> io::Result<Host>,
 ) {
-    let mut retry = Duration::from_millis(500);
+    let mut retry = INTERVAL;
+    let mut retries = 0u16;
     loop {
         if stop.try_recv() != Err(mpsc::TryRecvError::Empty) {
             return;
@@ -159,8 +174,9 @@ fn supervise(
                 let mut last = start;
                 loop {
                     match host.poll() {
-                        Ok(Some(value)) => {
-                            latest.store(value as u8, Ordering::Relaxed);
+                        Ok(Some(mut value)) => {
+                            value.retries = retries;
+                            latest.store(value.pack(), Ordering::Relaxed);
                             last = Instant::now();
                             if start.elapsed() >= DEADLINE {
                                 retry = INTERVAL;
@@ -168,6 +184,9 @@ fn supervise(
                         }
                         Ok(None) if last.elapsed() >= DEADLINE => break Status::Timeout,
                         Ok(None) => {}
+                        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                            break Status::Incompatible;
+                        }
                         Err(_) => break Status::Disconnected,
                     }
                     if stop.recv_timeout(Duration::from_millis(200))
@@ -178,7 +197,16 @@ fn supervise(
                 }
             }
         };
-        latest.store(reason as u8, Ordering::Relaxed);
+        retries = retries.saturating_add(1);
+        latest.store(
+            Diagnostics {
+                status: reason,
+                retries,
+                ..Default::default()
+            }
+            .pack(),
+            Ordering::Relaxed,
+        );
         if stop.recv_timeout(retry) != Err(RecvTimeoutError::Timeout) {
             return;
         }
@@ -196,13 +224,15 @@ mod tests {
     fn silent_process_times_out_and_stop_interrupts_retry() {
         let (owner, stop) = mpsc::channel();
         let (events, observed) = mpsc::channel();
-        let latest = Arc::new(AtomicU8::new(Status::Starting as u8));
+        let latest = Arc::new(AtomicU64::new(Status::Starting as u64));
         let state = latest.clone();
         let worker = thread::spawn(move || {
             let mut first = true;
             supervise(state.clone(), stop, move || {
                 if !first {
-                    events.send(state.load(Ordering::Relaxed)).unwrap();
+                    events
+                        .send(Diagnostics::unpack(state.load(Ordering::Relaxed)))
+                        .unwrap();
                     return Err(io::ErrorKind::NotFound.into());
                 }
                 first = false;
@@ -221,12 +251,23 @@ mod tests {
                     .creation_flags(CREATE_NO_WINDOW)
                     .spawn()
                     .unwrap();
-                Ok(Host(child))
+                Ok(Host {
+                    child,
+                    source: BuildSource::DEFAULT,
+                    session: None,
+                })
             })
         });
         let result = observed.recv_timeout(Duration::from_secs(8));
         drop(owner);
         worker.join().unwrap();
-        assert_eq!(result, Ok(Status::Timeout as u8));
+        assert_eq!(
+            result,
+            Ok(Diagnostics {
+                status: Status::Timeout,
+                retries: 1,
+                ..Default::default()
+            })
+        );
     }
 }

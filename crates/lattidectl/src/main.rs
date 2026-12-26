@@ -4,7 +4,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "lattidectl <command>
   status | watch [--once]
-  build <running|success|failed|warning> [ttl-seconds] | build clear
+  build [--source local.ID] <running|success|failed|warning> [ttl-seconds]
+  build [--source local.ID] clear
   workspace <1..9> | width | toggle-effects
   launcher | overview | center | settings | shortcuts
   quit
@@ -31,7 +32,14 @@ fn execute(args: &[&str]) -> Result<(), String> {
             let s = control::snapshot().ok_or("Lattide 未运行")?;
             println!(
                 "{}",
-                json!({"workspace":s.current+1, "build":s.build.key(), "paused":s.paused, "warning":s.warning,
+                json!({"workspace":s.current+1, "build":s.build.status.key(),
+                "build_host": {
+                    "source":s.build_source.map(|s|s.name()),
+                    "protocol":(s.build.version != 0).then_some(s.build.version),
+                    "updated_unix":(s.build.updated != 0).then_some(s.build.updated),
+                    "retries":s.build.retries
+                },
+                "paused":s.paused, "warning":s.warning,
                 "effects":s.effects.map(|e|json!({"enabled":e.enabled, "active":e.active, "inactive":e.inactive}))})
             );
         }

@@ -1,6 +1,7 @@
 mod build;
 pub use build::run_host as run_build_host;
-use lattide_control::build::Status as BuildStatus;
+use lattide_config::BuildSource;
+use lattide_control::build::{Diagnostics, Status as BuildStatus};
 mod media_widget;
 mod slots;
 mod switcher;
@@ -41,7 +42,7 @@ struct Model {
     track: Option<Track>,
     slots: Vec<Slot>,
     workspace_names: [String; 9],
-    build: BuildStatus,
+    build: Diagnostics,
     cpu: String,
     memory: String,
     clock: String,
@@ -149,8 +150,11 @@ impl Bar {
     pub fn notify(&mut self, message: String) {
         self.echo = Some((Instant::now() + Duration::from_millis(1450), message));
     }
-    pub fn build_status(&self) -> BuildStatus {
-        MODEL.with_borrow(|m| m.build)
+    pub fn build_status(&self) -> (Option<BuildSource>, Diagnostics) {
+        (
+            self.build.as_ref().map(|b| b.source),
+            MODEL.with_borrow(|m| m.build),
+        )
     }
     pub fn update(&mut self, area: [i32; 4], config: &Config, layout: &lattide_control::Layout) {
         let current = layout.current;
@@ -198,17 +202,25 @@ impl Bar {
             config,
         }
         .slots();
-        let build = if slots.iter().any(|s| s.widget == Widget::Build) {
-            if self.build.is_none() {
-                self.build = build::Subscription::start().ok();
-            }
-            self.build
-                .as_ref()
-                .map_or(BuildStatus::Disconnected, build::Subscription::status)
-        } else {
+        let visible = slots.iter().any(|s| s.widget == Widget::Build);
+        let grant = config.build_source.filter(|_| visible);
+        if self.build.as_ref().map(|b| b.source) != grant {
             self.build = None;
-            BuildStatus::Off
-        };
+            self.build = grant.and_then(|source| build::Subscription::start(source).ok());
+        }
+        let build = self.build.as_ref().map_or_else(
+            || Diagnostics {
+                status: if !visible {
+                    BuildStatus::Off
+                } else if grant.is_none() {
+                    BuildStatus::Denied
+                } else {
+                    BuildStatus::Disconnected
+                },
+                ..Default::default()
+            },
+            build::Subscription::status,
+        );
         let m = Model {
             build,
             theme: config.appearance(),
@@ -478,7 +490,9 @@ fn paint(dc: HDC, m: &Model) {
                 Widget::Volume => label(&m.volume, l, r, gdi(colors.text)),
                 Widget::Clock => label(&m.clock, l, r, gdi(colors.text)),
                 Widget::Build => {
-                    let (text, color) = match m.build {
+                    let (text, color) = match m.build.status {
+                        BuildStatus::Denied => ("源未授权", colors.muted),
+                        BuildStatus::Incompatible => ("版本不符", colors.muted),
                         BuildStatus::Running => ("构建中", colors.accent),
                         BuildStatus::Success => ("构建通过", colors.accent),
                         BuildStatus::Failed => ("构建失败", colors.text),
