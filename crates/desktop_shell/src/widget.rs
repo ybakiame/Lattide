@@ -1,6 +1,8 @@
 //! Data bindings shared by the native bar, panel and simulated previews.
+pub(crate) mod builtin;
 pub mod tsx;
-use lattide_config::{CustomWidget, NodeKind, WidgetAction, WidgetNode};
+pub use builtin::{builtin_sample, volume_step};
+use lattide_config::{CustomWidget, NodeKind, WidgetAction, WidgetNode, WidgetValue, WidgetValues};
 use lattide_control::Command;
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +74,8 @@ pub fn command(action: WidgetAction, current: usize, count: usize) -> Option<Com
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Data {
+    #[serde(skip_serializing_if = "WidgetValues::is_empty")]
+    pub settings: WidgetValues,
     pub name: String,
     pub value: String,
     pub detail: String,
@@ -94,6 +98,12 @@ pub struct Data {
     pub button: u16,
 }
 impl Data {
+    pub fn sample_for(item: &CustomWidget) -> Self {
+        Self {
+            settings: item.resolved_settings(),
+            ..Self::sample(&item.name)
+        }
+    }
     pub fn sample(name: &str) -> Self {
         Self {
             name: name.into(),
@@ -146,6 +156,16 @@ impl Data {
                 "volume" => out.push_str(&self.volume),
                 "build" => out.push_str(&self.build),
                 "media" => out.push_str(&self.media),
+                _ if let Some(value) = key
+                    .strip_prefix("settings.")
+                    .and_then(|k| self.settings.get(k)) =>
+                {
+                    match value {
+                        WidgetValue::Text(s) => out.push_str(s),
+                        WidgetValue::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
+                        WidgetValue::Number(n) => out.push_str(&n.to_string()),
+                    }
+                }
                 _ => {
                     out.push('{');
                     out.push_str(key);
@@ -173,9 +193,14 @@ mod tests {
     #[test]
     fn external_text_cannot_interpolate_other_fields() {
         let data = Data {
+            settings: [("caption".into(), WidgetValue::Text("{title}".into()))].into(),
             value: "{title}".into(),
             ..Data::sample("test")
         };
+        assert_eq!(
+            data.format("{settings.caption} {settings.unknown}"),
+            "{title} {settings.unknown}"
+        );
         assert_eq!(
             data.format("{name}: {value} {percent}% {workspace} {typo}"),
             "test: {title} 68% 1 {typo}"

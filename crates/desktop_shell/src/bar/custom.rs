@@ -310,6 +310,7 @@ impl Bar {
             let sample = self.feeds.get(w.source);
             let data = Data {
                 name: w.name.clone(),
+                settings: w.resolved_settings(),
                 workspace: m.current + 1,
                 windows: m.counts[m.current],
                 value: sample.value,

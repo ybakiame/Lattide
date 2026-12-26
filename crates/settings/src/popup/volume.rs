@@ -11,6 +11,14 @@ fn units(delta: WheelDelta, lines: f32) -> i16 {
     (-p.y.0 * 120. / (16. * lines)).round() as i16
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct WheelStep(pub i16);
+impl Default for WheelStep {
+    fn default() -> Self {
+        Self(5)
+    }
+}
+
 pub(crate) fn controls(keys: bool) -> impl IntoElement {
     let audio = stored(Audio::connect());
     let output = signal(Output::Loading);
@@ -24,6 +32,7 @@ pub(crate) fn controls(keys: bool) -> impl IntoElement {
     body(
         keys,
         output,
+        || global::<WheelStep>().get_untracked().0,
         move |level| {
             audio.with(|a| a.level(level));
             refresh();
@@ -42,6 +51,7 @@ pub(crate) fn controls(keys: bool) -> impl IntoElement {
 fn body(
     keys: bool,
     output: Signal<Output>,
+    step: impl Fn() -> i16 + 'static,
     level: impl Fn(u8) + Copy + 'static,
     adjust: impl Fn(i16) + Copy + 'static,
     mute: impl Fn(bool) + Copy + 'static,
@@ -81,7 +91,7 @@ fn body(
             if event.modifiers.ctrl || event.modifiers.shift || !ready() {
                 return;
             }
-            let delta = wheel.with(|w| w.push(units(event.delta, wheel_lines())));
+            let delta = wheel.with(|w| w.push(units(event.delta, wheel_lines()), step()));
             if delta != 0 {
                 adjust(delta)
             }
@@ -147,7 +157,7 @@ fn body(
 }
 
 /// Interactive preview with local state only. Never opens an audio endpoint.
-pub(crate) fn sample(keys: bool) -> impl IntoElement {
+pub(crate) fn sample(keys: bool, step: impl Fn() -> i16 + 'static) -> impl IntoElement {
     let state = signal(Output::Ready {
         level: 50,
         muted: false,
@@ -156,6 +166,7 @@ pub(crate) fn sample(keys: bool) -> impl IntoElement {
     body(
         keys,
         state,
+        step,
         move |v| {
             state.update(|s| {
                 if let Output::Ready { level, .. } = s {
@@ -205,7 +216,7 @@ mod tests {
         nsh_core::element::desktop::window()
             .id("main")
             .content(|| {
-                let controls = sample(true);
+                let controls = sample(true, || 5);
                 scroll().flex_1().child(controls).child(view().h(px(500.)))
             })
             .into_element()

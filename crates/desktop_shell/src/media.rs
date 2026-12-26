@@ -25,6 +25,7 @@ pub enum Action {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Track {
     pub label: String,
+    pub title: String,
     pub playing: bool,
     pub previous: bool,
     pub toggle: bool,
@@ -55,7 +56,7 @@ impl Track {
         }
         let artist = props.Artist().unwrap_or_default().to_string();
         let label = if artist.trim().is_empty() {
-            title
+            title.clone()
         } else {
             format!("{title}  ·  {artist}")
         };
@@ -68,6 +69,11 @@ impl Track {
             .unwrap_or(false);
         Some(Self {
             source: s.SourceAppUserModelId().ok()?,
+            title: title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect(),
             label: label
                 .chars()
                 .filter(|c| !c.is_control())
@@ -168,6 +174,7 @@ mod tests {
     fn supported_controls_only() {
         let t = Track {
             label: "Demo".into(),
+            title: "Demo".into(),
             source: Default::default(),
             playing: true,
             previous: false,

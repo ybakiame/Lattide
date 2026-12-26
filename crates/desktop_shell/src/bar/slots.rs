@@ -1,7 +1,7 @@
 //! One geometry snapshot drives both rendering and pointer input.
 use crate::WidgetSkin;
 use crate::switcher::Panel;
-use crate::widget::Gesture;
+use crate::widget::{Gesture, builtin};
 use Widget::*;
 use lattide_config::{Config, Widget, WidgetId};
 use lattide_control::Command;
@@ -50,6 +50,8 @@ pub(super) struct Layout<'a> {
     pub width: i32,
     pub height: i32,
     pub names: &'a [String],
+    pub current: usize,
+    pub counts: &'a [usize; 9],
     pub zones: &'a [Vec<Widget>; 3],
     pub config: &'a Config,
 }
@@ -66,27 +68,49 @@ impl Layout<'_> {
             .map(|w| (w, 0))
             .collect();
         let mut gaps = sizes.clone();
+        let visible = |i: usize| {
+            i == self.current
+                || self.counts[i] > 0
+                || !builtin::flag(self.config, Workspaces, "hideEmpty")
+        };
         let mut names = vec![];
+        let count = (0..self.names.len()).filter(|i| visible(*i)).count() as i32;
         let mut unit = 0;
         // Compact workspaces before sacrificing actions. Never leave a clipped media button.
-        let units =
-            2 * i32::from(has(Launcher)) + self.names.len() as i32 * i32::from(has(Workspaces));
+        let units = 2 * i32::from(has(Launcher)) + count * i32::from(has(Workspaces));
         if units > 0 {
             unit = h.min((width * 2 / 3) / units).max(1);
             if has(Launcher) {
                 sizes.insert(Launcher, 2 * unit);
             }
             if has(Workspaces) {
-                names = vec![unit; self.names.len()];
-                sizes.insert(Workspaces, unit * names.len() as i32);
+                names = (0..self.names.len())
+                    .map(|i| if visible(i) { unit } else { 0 })
+                    .collect();
+                sizes.insert(Workspaces, unit * count);
             }
             spare = (width - units * unit).max(0);
         }
+        let clock_units = 2
+            + i32::from(builtin::flag(self.config, Clock, "showSeconds"))
+            + i32::from(builtin::text(self.config, Clock, "format") == "12h")
+            + match builtin::text(self.config, Clock, "date") {
+                "月-日" => 2,
+                "年-月-日" => 3,
+                _ => 0,
+            };
         for (w, n) in [
             (Title, 4),
-            (Clock, 2),
+            (Clock, clock_units),
             (Center, 3),
-            (Volume, 3),
+            (
+                Volume,
+                if builtin::flag(self.config, Volume, "showPercent") {
+                    3
+                } else {
+                    2
+                },
+            ),
             (Media, 3),
             (Cpu, 3),
             (Memory, 3),
@@ -115,11 +139,9 @@ impl Layout<'_> {
                 spare -= 2 * gap;
             }
         }
-        for (size, name) in names
-            .iter_mut()
-            .zip(self.names)
-            .filter(|(_, n)| !n.is_empty())
-        {
+        for (size, name) in names.iter_mut().zip(self.names).filter(|(size, n)| {
+            **size > 0 && !n.is_empty() && builtin::flag(self.config, Workspaces, "showNames")
+        }) {
             let chars: i32 = name.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
             let extra = ((chars + 2) * h / 4 - unit).clamp(h / 2, 3 * h);
             if spare >= extra {
@@ -128,8 +150,9 @@ impl Layout<'_> {
                 spare -= extra;
             }
         }
-        if sizes[&Media] > 0 && spare >= 4 * h {
-            let extra = (spare / 2).clamp(4 * h, 9 * h);
+        if sizes[&Media] > 0 {
+            let cap = (builtin::number(self.config, Media, "maxWidth") * h + 18) / 36;
+            let extra = (spare / 2).min((cap - sizes[&Media]).max(0));
             *sizes.entry(Media).or_default() += extra;
             spare -= extra;
         }
@@ -207,6 +230,8 @@ mod tests {
                         width,
                         height: h,
                         names: &names,
+                        current: 0,
+                        counts: &[0; 9],
                         zones: &zones,
                         config: &c,
                     }
@@ -234,6 +259,47 @@ mod tests {
         }
     }
     #[test]
+    fn compact_workspaces_keep_original_targets_and_media_respects_width() {
+        use lattide_config::WidgetValue::*;
+        let mut c = Config::parse(DEFAULT).unwrap();
+        c.set_widget_value(Workspaces, "hideEmpty".into(), Bool(true))
+            .unwrap();
+        c.set_widget_value(Media, "maxWidth".into(), Number(144))
+            .unwrap();
+        c.set_widget_value(Clock, "showSeconds".into(), Bool(true))
+            .unwrap();
+        let slots = Layout {
+            width: 2000,
+            height: 36,
+            names: &vec!["Dev".to_owned(); 9],
+            current: 2,
+            counts: &[0, 0, 0, 0, 1, 0, 0, 0, 0],
+            zones: &c.bar_zones(),
+            config: &c,
+        }
+        .slots();
+        let ids = slots
+            .iter()
+            .filter(|s| s.widget == Workspaces)
+            .map(|s| s.command().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                Dispatch(Command::Workspace(2)),
+                Dispatch(Command::Workspace(4))
+            ]
+        );
+        let width = |widget| {
+            slots
+                .iter()
+                .find(|s| s.widget == widget)
+                .map(|s| s.right - s.left)
+        };
+        assert_eq!(width(Media), Some(144));
+        assert_eq!(width(Clock), Some(108));
+    }
+    #[test]
     fn commands_follow_moved_widgets_and_ignore_gaps() {
         let mut c = Config::parse(DEFAULT).unwrap();
         c.place_widget(Workspaces, Some(Zone::Right), 99);
@@ -244,6 +310,8 @@ mod tests {
             width: 2000,
             height: 36,
             names: &names,
+            current: 0,
+            counts: &[0; 9],
             zones: &c.bar_zones(),
             config: &c,
         }

@@ -80,7 +80,11 @@ function buttons(list, out = []) {
     return out;
 }
 
-export function render(Widget, data, state, event, button, surface, interactive) {
+// Retain these before evaluating the user module. Settings contain only
+// primitive values, so a frozen, prototype-free object is a read-only snapshot.
+const freeze = Object.freeze;
+const setPrototypeOf = Object.setPrototypeOf;
+export function render(Widget, {data, settings}, state, event, button, surface, interactive) {
     let action;
     function request(key) {
         if (!interactive) return;
@@ -88,8 +92,9 @@ export function render(Widget, data, state, event, button, surface, interactive)
         if (action !== undefined) throw Error("一次手势只能请求一个动作");
         action = key;
     }
-    const snapshot = Object.freeze({...data, event, button});
-    const tree = children(Widget({data: snapshot, state, event, button, surface, request}));
+    const snapshot = freeze({...data, event, button});
+    freeze(setPrototypeOf(settings, null));
+    const tree = children(Widget(freeze({data: snapshot, settings, state, event, button, surface, request})));
     if (interactive && event === "button") {
         const node = buttons(tree)[button - 1];
         if (!node) throw Error("未找到指定按钮");

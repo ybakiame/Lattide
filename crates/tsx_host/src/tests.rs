@@ -221,3 +221,74 @@ fn no_commit_when_a_secondary_surface_fails() {
     let view: Value = serde_json::from_str(&good).unwrap();
     assert_eq!(view["bar"][0]["text"], "1");
 }
+
+#[test]
+fn settings_are_frozen_typed_and_optional() {
+    let code = r#"
+        export default ({ settings }: WidgetContext) => {
+            if (!Object.isFrozen(settings)) throw Error("mutable settings");
+            if ("target" in settings && typeof settings.target !== "number") throw Error("bad target");
+            return <Label>{settings.target ?? 1}</Label>
+        }
+    "#;
+    let mut update = request("render", "bar", 0);
+    update["settings"] = json!({"target":12});
+    let reply = run(&[json!({"bar":code}), request("init", "bar", 0), update]);
+    assert_eq!(reply[1]["bar"][0]["text"], "1");
+    assert_eq!(reply[2]["bar"][0]["text"], "12");
+    for assignment in ["ctx.settings.target = 9", "ctx.settings = {}"] {
+        let code = format!("export default function Widget(ctx){{ {assignment}; return <Row/> }}");
+        let reply = run(&[json!({"bar":code}), request("init", "bar", 0)]);
+        assert!(reply[1].get("error").is_some(), "{reply:?}");
+    }
+}
+
+#[test]
+fn pulse_uses_live_instance_settings_without_resetting_or_replaying_clicks() {
+    use lattide_config::{Config, DEFAULT, Widget, WidgetValue};
+    let mut c = Config::parse(DEFAULT).unwrap();
+    let id = c
+        .import_custom(include_str!("../../../docs/widgets/pulse.toml"))
+        .unwrap();
+    let widget = Widget::Custom(id);
+    let p = c.custom(id).unwrap().tsx.as_ref().unwrap();
+    let files = json!({"bar":p.bar, "popup":p.popup, "sidebar":p.sidebar});
+    let input = |c: &Config, event, surface, button| {
+        let mut req = request(event, surface, button);
+        req["settings"] = json!(c.setting_values(widget));
+        req
+    };
+    let init = input(&c, "init", "bar", 0);
+    let add = input(&c, "button", "popup", 1);
+    for (key, value) in [
+        ("accent", WidgetValue::Text("#112233".into())),
+        ("radius", WidgetValue::Number(0)),
+        ("target", WidgetValue::Number(4)),
+        ("showClock", WidgetValue::Bool(false)),
+        ("icon", WidgetValue::Text("star".into())),
+    ] {
+        c.set_widget_value(widget, key.into(), value).unwrap();
+    }
+    let update = input(&c, "render", "bar", 0);
+    let add_sidebar = input(&c, "button", "sidebar", 1);
+    let reply = run(&[files, init, add, update, add_sidebar]);
+    assert_eq!(reply.len(), 5, "{reply:?}");
+    let heading = |i: usize| &reply[i]["popup"][0]["children"][0]["text"];
+    assert_eq!(heading(1), "今日进度 · 0 / 8");
+    assert_eq!(heading(2), "今日进度 · 1 / 8");
+    assert_eq!(heading(3), "今日进度 · 1 / 4");
+    assert_eq!(heading(4), "今日进度 · 2 / 4");
+    assert_eq!(reply[1]["bar"][0]["children"][0]["text"], "09:41");
+    let bar = &reply[3]["bar"][0]["children"];
+    assert_eq!(bar.as_array().unwrap().len(), 1);
+    assert_eq!(bar[0]["text"], "1 / 4");
+    assert_eq!(bar[0]["style"]["background"], "#112233");
+    assert!(bar[0]["style"].get("radius").is_none() || bar[0]["style"]["radius"] == 0);
+    assert_eq!(
+        reply[3]["sidebar"][0]["children"][0]["children"][0]["text"],
+        "star"
+    );
+    assert_eq!(reply[3]["sidebar"][0]["children"][2]["text"], "25");
+    assert_eq!(reply[4]["sidebar"][0]["children"][3]["text"], "已完成 2 次");
+    assert!(reply.iter().all(|frame| frame.get("action").is_none()));
+}

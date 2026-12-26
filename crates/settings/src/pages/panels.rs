@@ -51,7 +51,9 @@ fn preview(draft: Signal<Config>) -> impl IntoElement {
                     .bg(move || palette().background)
                     .h(px(96.))
                     .pt_3()
-                    .child(popup::volume::sample(false))
+                    .child(popup::volume::sample(false, move || {
+                        draft.with_untracked(lattide_desktop_shell::widget::volume_step)
+                    }))
                     .child(popup::accent_line(move || style().accent_line)),
             ),
         )

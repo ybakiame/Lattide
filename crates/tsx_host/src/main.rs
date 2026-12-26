@@ -55,10 +55,12 @@ struct Sources {
     check: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     data: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    settings: lattide_config::WidgetValues,
     event: String,
     surface: Surface,
     button: u16,

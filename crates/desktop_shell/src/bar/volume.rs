@@ -26,10 +26,10 @@ pub(super) fn label(enabled: bool) -> String {
     })
 }
 
-pub(super) fn wheel(units: i16) {
+pub(super) fn wheel(units: i16, step: i16) {
     CONTROL.with_borrow_mut(|control| {
         if let Some((audio, wheel)) = control {
-            let delta = wheel.push(units);
+            let delta = wheel.push(units, step);
             if delta != 0 {
                 audio.adjust(delta);
             }
@@ -50,6 +50,7 @@ fn native_wheel_only_affects_the_volume_slot() {
     CONTROL.set(Some((audio, VolumeWheel::default())));
     MODEL.with_borrow_mut(|m| {
         m.height = 36;
+        m.volume_step = 5;
         m.slots = vec![Slot {
             left: 40,
             right: 148,
@@ -77,6 +78,9 @@ fn native_wheel_only_affects_the_volume_slot() {
     assert_eq!(label(true), "静音 51%");
     send(147, 6, -240, 0);
     assert_eq!(label(true), "静音 41%");
+    MODEL.with_borrow_mut(|m| m.volume_step = 3);
+    send(40, 6, 120, 0);
+    assert_eq!(label(true), "静音 44%");
     drop(bar);
     assert!(CONTROL.with_borrow(Option::is_none));
 }

@@ -260,7 +260,7 @@ impl Worker {
         button: u16,
         allow: bool,
     ) {
-        let msg = serde_json::json!({"data":filtered(p,d),"event":event,"surface":surface,"button":button});
+        let msg = serde_json::json!({"data":filtered(p,d),"settings":d.settings,"event":event,"surface":surface,"button":button});
         let _ = self.send.try_send((
             msg.to_string(),
             allow && p.permissions.contains(&Permission::Actions),
@@ -276,6 +276,7 @@ pub struct Runtime {
     pub frame: Option<Frame>,
     pub error: Option<Diagnostic>,
     tick: Option<Instant>,
+    settings: lattide_config::WidgetValues,
 }
 impl Runtime {
     pub fn pending(&self) -> bool {
@@ -303,6 +304,7 @@ impl Runtime {
         match Worker::new(p, check) {
             Ok(worker) => {
                 if !check {
+                    self.settings.clone_from(&data.settings);
                     worker.submit(p, data, "init", "bar", 0, false);
                 }
                 self.next = Some(worker);
@@ -345,7 +347,11 @@ impl Runtime {
                 Ok(None) => break,
             }
         }
-        if self.live.is_some()
+        if self.live.is_some() && !self.pending() && self.settings != data.settings {
+            // Render with new parameters without advancing user timers or replacing the VM.
+            self.event(data, "render", "bar", 0, false);
+            self.settings.clone_from(&data.settings);
+        } else if self.live.is_some()
             && self
                 .tick
                 .is_none_or(|v| v.elapsed() >= Duration::from_millis(500))

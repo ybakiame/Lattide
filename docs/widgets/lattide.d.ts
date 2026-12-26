@@ -48,8 +48,15 @@ interface WidgetData {
  *     Clicks: {state.count}
  *   </Button>
  */
-interface WidgetContext<State extends object = Record<string, unknown>> {
+interface WidgetContext<
+    State extends object = Record<string, unknown>,
+    Settings extends object = Record<string, string | number | boolean | undefined>
+> {
     readonly data: Readonly<WidgetData>;
+    /** Resolved per-instance settings from [[widget.settings]]. The second
+     * generic parameter describes their keys, e.g. WidgetContext<{}, {target: number}>.
+     * Changes refresh the views without replacing the shared state. */
+    readonly settings: Readonly<Settings>;
     /** Shared JSON object, initially empty, up to 4096 UTF-8 bytes per widget.
      * Only the event source commits changes. Keep render passes pure. */
     readonly state: State;

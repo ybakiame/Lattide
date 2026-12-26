@@ -9,24 +9,38 @@ gap = 4
 [widget]
 id = "focus"
 name = "专注进度"
-label = "专注 {script}"
+label = "{settings.caption} {script}"
 width = 136
 on_click = "popup"
 on_right = "sidebar"
 on_middle = "toggle"
 script = '''
 state.count ??= 0;
-if (event === "scroll_up" || (event === "button" && data.button === 1))
-    state.count = Math.min(4, state.count + 1);
+const target = Number(data.settings.target);
+if (state.count < target && (event === "scroll_up" || (event === "button" && data.button === 1)))
+    state.count++;
 if (event === "scroll_down" || (event === "button" && data.button === 2))
     state.count = Math.max(0, state.count - 1);
 return {
-    text: state.count + " / 4",
-    percent: state.count * 25,
-    detail: state.count === 4 ? "已达成今天的目标" : "剩余 " + (4 - state.count) + " 次",
-    background: state.count === 4 ? "#14604F" : "#203741"
+    text: state.count + " / " + target,
+    percent: Math.min(100, Math.round(state.count * 100 / target)),
+    detail: state.count >= target ? "已达成今天的目标" : "剩余 " + (target - state.count) + " 次",
+    background: state.count >= target ? "#14604F" : "#203741"
 };
 '''
+
+[[widget.settings]]
+key = "caption"
+label = "顶栏前缀"
+type = "text"
+default = "专注"
+
+[[widget.settings]]
+key = "target"
+label = "目标次数"
+type = "enum"
+options = ["4", "6", "8", "10"]
+default = "4"
 
 [[widget.panel]]
 kind = "row"

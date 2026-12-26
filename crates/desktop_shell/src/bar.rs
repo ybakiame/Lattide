@@ -1,7 +1,7 @@
 mod custom;
 mod feeds;
 mod spans;
-use crate::widget::Gesture;
+use crate::widget::{Gesture, builtin};
 use feeds::reader as build;
 pub use feeds::{run_build_host, run_feed_host};
 use lattide_config::BuildSource;
@@ -44,6 +44,11 @@ const CLASS: *const u16 = w!("Lattide.Bar");
 struct Model {
     theme: lattide_config::Appearance,
     title: String,
+    launcher: String,
+    center: String,
+    underline: bool,
+    hide_controls: bool,
+    volume_step: i16,
     compiled: BTreeMap<lattide_config::WidgetId, spans::BarView>,
     custom: BTreeMap<lattide_config::WidgetId, String>,
     echo: Option<String>,
@@ -77,7 +82,7 @@ impl Model {
         } else if slot.widget == Widget::Media
             && let Some(track) = &self.track
         {
-            MediaSlot::new(slot, self.height).click(track, x, self.height);
+            MediaSlot::new(slot, self.height, self.hide_controls).click(track, x, self.height);
         }
     }
 }
@@ -265,6 +270,8 @@ impl Bar {
             Layout {
                 width,
                 height,
+                current,
+                counts: &counts,
                 names: &config.workspace_names[..config.workspace_count(current, &counts)],
                 zones,
                 config,
@@ -307,6 +314,11 @@ impl Bar {
             build::Subscription::status,
         );
         let mut m = Model {
+            launcher: builtin::caption(config, Widget::Launcher, ""),
+            center: builtin::caption(config, Widget::Center, ""),
+            underline: builtin::text(config, Widget::Workspaces, "indicator") == "下划线",
+            hide_controls: !builtin::flag(config, Widget::Media, "showControls"),
+            volume_step: builtin::volume_step(config),
             compiled: BTreeMap::new(),
             custom: BTreeMap::new(),
             build,
@@ -331,7 +343,29 @@ impl Bar {
                 0
             },
         };
+        if m.build.status == BuildStatus::Success
+            && builtin::flag(config, Widget::Build, "hideSuccess")
+        {
+            for zone in &mut zones {
+                zone.retain(|w| *w != Widget::Build);
+            }
+            m.slots = arrange(&zones);
+        }
+        // Custom widget bindings always receive unformatted source data.
         self.update_custom(config, &mut m, t, &hidden);
+        m.clock = builtin::clock(
+            config,
+            [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond],
+        );
+        m.title = builtin::caption(config, Widget::Title, &m.title);
+        m.volume = builtin::caption(config, Widget::Volume, &m.volume);
+        m.cpu = builtin::caption(config, Widget::Cpu, &m.cpu);
+        m.memory = builtin::caption(config, Widget::Memory, &m.memory);
+        if !builtin::flag(config, Widget::Media, "showArtist")
+            && let Some(track) = &mut m.track
+        {
+            track.label.clone_from(&track.title);
+        }
         if m.slots.iter().any(|s| !self.shown(&s.widget)) {
             // A new visibility change will reclaim its space on the next tick.
             m.slots.retain(|s| self.shown(&s.widget));
@@ -411,7 +445,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let delta = (wp >> 16) as i16;
                 match target {
                     Some(Widget::Volume) => {
-                        volume::wheel(delta);
+                        volume::wheel(delta, MODEL.with_borrow(|m| m.volume_step));
                         return 0;
                     }
                     Some(Widget::Custom(id)) => {
@@ -576,13 +610,23 @@ fn paint(dc: HDC, m: &Model) {
                         label(s, l, r, gdi(colors.text));
                     }
                 }
-                Widget::Launcher => label("LT", l, r, gdi(colors.accent)),
+                Widget::Launcher => label(&m.launcher, l, r, gdi(colors.accent)),
                 Widget::Workspaces => {
                     let Some((index, named)) = slot.workspace else {
                         continue;
                     };
                     let selected = m.current == index;
-                    if selected {
+                    if selected && m.underline {
+                        fill(
+                            RECT {
+                                left: l + 2,
+                                right: r - 2,
+                                top: h - 4,
+                                bottom: h - 2,
+                            },
+                            gdi(colors.accent),
+                        );
+                    } else if selected {
                         panel(
                             l + 2,
                             r - 2,
@@ -600,7 +644,9 @@ fn paint(dc: HDC, m: &Model) {
                         &name,
                         l + 2,
                         r - 2,
-                        if selected {
+                        if selected && m.underline {
+                            gdi(colors.accent)
+                        } else if selected {
                             gdi(colors.base)
                         } else if m.counts[index] > 0 {
                             gdi(colors.text)
@@ -628,7 +674,7 @@ fn paint(dc: HDC, m: &Model) {
                     }
                 }
                 Widget::Center => label(
-                    if m.warning { "! TOML" } else { "控制中心" },
+                    if m.warning { "! TOML" } else { &m.center },
                     l,
                     r,
                     if m.warning {
@@ -662,7 +708,7 @@ fn paint(dc: HDC, m: &Model) {
                 Widget::Memory => label(&m.memory, l, r, gdi(colors.text)),
                 Widget::Media => {
                     if let Some(track) = &m.track {
-                        MediaSlot::new(slot, h).draw(track, dc, h, colors, label);
+                        MediaSlot::new(slot, h, m.hide_controls).draw(track, dc, h, colors, label);
                     }
                 }
             }

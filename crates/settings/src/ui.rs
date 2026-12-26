@@ -71,6 +71,11 @@ pub fn watch_config(loaded: impl Fn(&lattide_config::Config) + 'static) {
             && let Ok(c) = lattide_config::Config::parse(&src)
         {
             loaded(&c);
+            let step = global::<crate::popup::volume::WheelStep>();
+            let next = lattide_desktop_shell::widget::volume_step(&c);
+            if step.get_untracked().0 != next {
+                step.set(crate::popup::volume::WheelStep(next));
+            }
             set_theme(c.appearance());
             let panels = global::<lattide_config::PanelSettings>();
             if panels.get_untracked() != c.panels {
@@ -258,6 +263,37 @@ pub fn color_labels() -> ::ui::picker::ColorLabels {
     }
 }
 
+pub fn widget_icon_item(name: &str) -> nsh_base::SelectItem {
+    use lattide_config::WIDGET_ICONS;
+    const LABELS: [&str; WIDGET_ICONS.len()] = [
+        "时钟",
+        "日历",
+        "处理器",
+        "内存",
+        "音量",
+        "音乐",
+        "图层",
+        "窗口",
+        "活动",
+        "电池",
+        "云",
+        "星标",
+        "终端",
+        "设置",
+        "对勾",
+        "固定",
+    ];
+    let title = WIDGET_ICONS
+        .iter()
+        .position(|&key| key == name)
+        .map(|i| LABELS[i]);
+    nsh_base::SelectItem::new(name.to_owned(), title.unwrap_or(name).to_owned())
+}
+
+pub fn widget_icon_preview(name: &str) -> AnyElement {
+    icon::symbol(crate::popup::custom::symbol(name), 18.)
+}
+
 /// A controlled Windows dropdown, using NSH for focus, typeahead and dismissal.
 pub fn choice(
     id: &'static str,
@@ -266,77 +302,10 @@ pub fn choice(
     current: impl Fn() -> String + Copy + 'static,
     change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
-    let items = computed(items);
-    let title = move || {
-        let key = current();
-        items.with(|list| {
-            list.iter()
-                .find(|item| item.value.as_ref() == key)
-                .map(|item| item.title.clone())
-                .unwrap_or_else(|| "请选择".into())
-        })
-    };
-    nsh_base::select()
-        .accessibility_label(label)
-        .items(move || items.get())
-        .value(move || Some(SharedString::from(current())))
-        .on_change(move |v: &Option<SharedString>| {
-            if let Some(v) = v {
-                change(v);
-            }
-        })
-        .offset(px(4.))
-        .popup_style(|s| {
-            s.p_1()
-                .rounded_lg()
-                .border_1()
-                .border_color(move || palette().border)
-                .bg(move || palette().panel)
-                .shadow_md()
-        })
-        .item_class("rounded-md focus:bg-accent selected:font-semibold disabled:opacity-50")
-        .render_item(move |entry: &nsh_base::SelectEntry| {
-            view()
-                .px_3()
-                .py_2()
-                .test_id(&format!("{id}-{}", entry.value))
-                .child(
-                    text(entry.title.clone())
-                        .truncate()
-                        .text_size(scaled_text(14.))
-                        .text_color(move || palette().text),
-                )
-        })
-        .trigger(
-            view()
-                .test_id(id)
-                .h(px(38.))
-                .w(px(228.))
-                .px_3()
-                .gap_2()
-                .flex_row()
-                .items_center()
-                .rounded_lg()
-                .border_1()
-                .border_color(move || palette().border)
-                .bg(move || palette().inset)
-                .hover(move |s| s.bg(move || palette().hover(palette().inset)))
-                .active(move |s| s.bg(move || palette().press(palette().inset)))
-                .focus_visible(move |s| s.ring(px(2.)).ring_color(move || palette().primary))
-                .child(
-                    view().flex_1().min_w_0().child(
-                        text(title)
-                            .truncate()
-                            .text_size(scaled_text(14.))
-                            .text_color(move || palette().text),
-                    ),
-                )
-                .child(
-                    view()
-                        .text_color(move || palette().muted)
-                        .child(icon::glyph(icon::icons::CHEVRON_DOWN, 16.)),
-                ),
-        )
+    ::ui::form::Choice::new(id, label)
+        .placeholder("请选择")
+        .stable_keys()
+        .render(palette, items, current, change)
 }
 
 fn script_completions() -> Vec<::ui::code_editor::CodeCompletion> {
@@ -375,6 +344,7 @@ fn script_completions() -> Vec<::ui::code_editor::CodeCompletion> {
             ("value", "数据源值"),
             ("detail", "数据详情"),
             ("percent", "进度值或 null"),
+            ("settings", "实例参数，按声明的键读取"),
             ("status", "数据状态"),
             ("state", "是否处于切换状态"),
             ("workspace", "当前工作区编号"),

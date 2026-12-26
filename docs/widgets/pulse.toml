@@ -12,42 +12,86 @@ width = 154
 on_click = "popup"
 on_right = "sidebar"
 
+[[widget.settings]]
+key = "accent"
+label = "强调色"
+type = "color"
+default = "#185C55"
+
+[[widget.settings]]
+key = "radius"
+label = "圆角"
+type = "number"
+min = 0
+max = 18
+default = 8
+
+[[widget.settings]]
+key = "target"
+label = "每日目标"
+type = "number"
+min = 1
+max = 100
+default = 8
+
+[[widget.settings]]
+key = "showClock"
+label = "显示时钟"
+type = "boolean"
+default = true
+
+[[widget.settings]]
+key = "icon"
+label = "侧栏图标"
+type = "icon"
+options = ["check", "star", "clock", "activity", "pin"]
+default = "check"
+
 [widget.tsx]
 api = 1
 version = "1.0.0"
 permissions = []
 bar = '''
-export default function Widget({ data, state }: WidgetContext) {
-  const n = Number(state.n ?? 0)
+type Options = { accent: `#${string}`; radius: number; target: number; showClock: boolean }
+
+export default function Widget({ data, state, settings }: WidgetContext<{ n?: number }, Options>) {
+  const { accent, radius, target, showClock } = settings
+  const n = Math.min(target, state.n ?? 0)
   return <Row gap={4}>
-    <Label>{data.clock}</Label>
-    <Label background="#185C55" foreground="#E0FFF5" radius={8}>{n} / 8</Label>
+    {showClock && <Label>{data.clock}</Label>}
+    <Label background={accent} foreground="#E0FFF5" radius={radius}>{n} / {target}</Label>
   </Row>
 }
 '''
 popup = '''
-export default function Widget({ state }: WidgetContext) {
-  const n = Number(state.n ?? 0)
+type Options = { radius: number; target: number }
+
+export default function Widget({ state, settings }: WidgetContext<{ n?: number }, Options>) {
+  const { radius, target } = settings
+  const n = Math.min(target, state.n ?? 0)
   return <Column gap={12}>
-    <Heading>今日进度 · {n} / 8</Heading>
-    <Progress value={Math.round(n * 12.5)} />
+    <Heading>今日进度 · {n} / {target}</Heading>
+    <Progress value={Math.round(n * 100 / target)} />
     <Row gap={8}>
-      <Button radius={8} onPress={() => state.n = Math.min(8, n + 1)}>完成一次</Button>
-      <Button radius={8} onPress={() => state.n = Math.max(0, n - 1)}>撤回一次</Button>
+      <Button radius={radius} onPress={() => state.n = Math.min(target, n + 1)}>完成一次</Button>
+      <Button radius={radius} onPress={() => state.n = Math.max(0, n - 1)}>撤回一次</Button>
     </Row>
   </Column>
 }
 '''
 sidebar = '''
-export default function Widget({ data, state }: WidgetContext) {
-  const n = Number(state.n ?? 0)
+type Options = { radius: number; target: number; showClock: boolean; icon: WidgetIcon }
+
+export default function Widget({ data, state, settings }: WidgetContext<{ n?: number }, Options>) {
+  const { radius, target, showClock } = settings
+  const n = Math.min(target, state.n ?? 0)
   return <Column gap={12}>
-    <Heading>潮汐计数</Heading>
-    <Label>{data.date} · {data.clock}</Label>
-    <Progress value={Math.round(n * 12.5)} />
+    <Row gap={8}><Icon name={settings.icon} /><Heading>潮汐计数</Heading></Row>
+    <Label>{data.date}{showClock ? " · " + data.clock : ""}</Label>
+    <Progress value={Math.round(n * 100 / target)} />
     <Label>已完成 {n} 次</Label>
-    <Button radius={8} onPress={() => state.n = Math.min(8, n + 1)}>完成一次</Button>
-    <Button radius={8} onPress={() => state.n = 0}>重置</Button>
+    <Button radius={radius} onPress={() => state.n = Math.min(target, n + 1)}>完成一次</Button>
+    <Button radius={radius} onPress={() => state.n = 0}>重置</Button>
   </Column>
 }
 '''

@@ -39,7 +39,7 @@ impl Engine {
             "init" | "tick" | "render" if req.button == 0 => false,
             _ => return Err(source.error("未知事件或无效的按钮编号")),
         };
-        let data = serde_json::to_string(&req.data).map_err(|_| source.error("无效的事件数据"))?;
+        let payload = serde_json::to_string(&req).map_err(|_| source.error("无效的事件数据"))?;
         let deadline = Instant::now() + Duration::from_millis(100);
         // Only the originating view handles this event. Secondary renders get
         // a separate realm, so globals and pending jobs cannot cross surfaces.
@@ -70,7 +70,7 @@ impl Engine {
                         .result::<()>()
                         .ok_or(rquickjs::Error::WouldBlock)??;
                     let widget: Function = widget.get("default")?;
-                    let input = ctx.json_parse(data.as_str())?;
+                    let input = ctx.json_parse(payload.as_str())?;
                     let state = ctx.json_parse(state)?;
                     let surface = file.filename().trim_end_matches(".tsx");
                     let view = render.call::<_, Value>((

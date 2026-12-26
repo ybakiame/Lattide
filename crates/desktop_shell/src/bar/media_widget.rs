@@ -26,10 +26,14 @@ pub(super) struct MediaSlot {
     right: i32,
 }
 impl MediaSlot {
-    pub(super) fn new(slot: Slot, h: i32) -> Self {
+    pub(super) fn new(slot: Slot, h: i32, hidden: bool) -> Self {
         Self {
             left: slot.left,
-            controls: slot.right - 3 * h,
+            controls: if hidden {
+                slot.right
+            } else {
+                slot.right - 3 * h
+            },
             right: slot.right,
         }
     }
@@ -54,9 +58,6 @@ impl MediaSlot {
         colors: crate::BarPalette,
         label: impl Fn(&str, i32, i32, u32),
     ) {
-        if self.controls >= self.right {
-            return;
-        }
         unsafe {
             if self.left < self.controls {
                 label(
@@ -69,6 +70,9 @@ impl MediaSlot {
                         gdi(colors.text)
                     },
                 );
+            }
+            if self.controls >= self.right {
+                return;
             }
             let icons = CreateFontW(
                 -h * 4 / 9,
@@ -129,7 +133,11 @@ fn media_controls_follow_layout() {
         workspace: None,
         skin: Default::default(),
     };
-    let buttons = MediaSlot::new(slot, h);
+    assert_eq!(
+        MediaSlot::new(slot, h, true).button(slot.right - 1, h),
+        None
+    );
+    let buttons = MediaSlot::new(slot, h, false);
     assert_eq!(buttons.button(slot.left, h), None);
     for i in 0..3 {
         assert_eq!(buttons.button(slot.right - (3 - i) * h, h), Some(i));
