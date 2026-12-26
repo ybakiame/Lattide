@@ -40,7 +40,7 @@ impl Strip {
     fn tab_position(&self, id: Id) -> Option<(usize, usize)> {
         let (i, j) = self.find(id)?;
         let column = &self.cols[i];
-        (column.tabbed && column.rows.len() > 1).then_some((i, j))
+        (column.uses_tabs() && column.rows.len() > 1).then_some((i, j))
     }
 
     /// Both keyboard and pointer detachment preserve the source column's

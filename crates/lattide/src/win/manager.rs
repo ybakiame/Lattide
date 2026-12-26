@@ -327,6 +327,11 @@ impl Manager {
         let area = self.area();
         let mut busy = false;
         if refresh {
+            self.desk.fit_stacks(area, self.config.gap, |id| {
+                self.clients
+                    .get_mut(&id)
+                    .map_or(1, |c| c.stack_minimum(now))
+            });
             for (&id, a) in &mut self.life.away {
                 if self.drag.as_ref().is_some_and(|d| d.id == id)
                     || !eligible(id as HWND)
@@ -761,7 +766,6 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                     .resolve(&m.config, &m.clients[&id].name)
                     .effects
             });
-            server.publish_layout(m.shell_layout());
             server.publish(
                 m.desk.current,
                 m.paused,
@@ -773,6 +777,10 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         }
         if busy || refresh {
             busy = m.render(now, refresh);
+        }
+        if refresh {
+            // Publish the effective row/tab presentation after native sizing.
+            server.publish_layout(m.shell_layout());
         }
         unsafe {
             MsgWaitForMultipleObjects(

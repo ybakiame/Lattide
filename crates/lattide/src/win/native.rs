@@ -25,6 +25,27 @@ pub fn rect(h: HWND) -> Option<Rect> {
         ])
     }
 }
+/// Ask the application for the *outer* tracking size, in the same units as
+/// GetWindowRect. Never wait indefinitely for another process's UI thread.
+pub fn minimum_height(h: HWND) -> Option<i32> {
+    unsafe {
+        let mut info = MINMAXINFO::default();
+        info.ptMinTrackSize.x = GetSystemMetrics(SM_CXMINTRACK);
+        info.ptMinTrackSize.y = GetSystemMetrics(SM_CYMINTRACK);
+        info.ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK);
+        info.ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
+        let ok = SendMessageTimeoutW(
+            h,
+            WM_GETMINMAXINFO,
+            0,
+            (&mut info as *mut MINMAXINFO) as LPARAM,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
+            16,
+            null_mut(),
+        );
+        (ok != 0).then_some(info.ptMinTrackSize.y.max(1))
+    }
+}
 pub const MOVE: u32 = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER;
 pub fn position(h: HWND, [x, y, w, height]: Rect) -> bool {
     unsafe { SetWindowPos(h, null_mut(), x, y, w, height, MOVE | SWP_ASYNCWINDOWPOS) != 0 }

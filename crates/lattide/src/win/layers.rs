@@ -336,6 +336,7 @@ pub struct Client {
     resumed_at: Option<Instant>,
     hidden: bool,
     settling: Option<Instant>,
+    stack_limit: Option<(Instant, i32)>,
 }
 impl Client {
     pub fn new(o: Original, name: String) -> Self {
@@ -366,7 +367,25 @@ impl Client {
             resumed_at: None,
             hidden: false,
             settling: None,
+            stack_limit: None,
         }
+    }
+    // Cache per managed window, never per executable or reused HWND.
+    pub fn stack_minimum(&mut self, now: Instant) -> i32 {
+        if let Some((until, height)) = self.stack_limit
+            && now < until
+        {
+            return height;
+        }
+        let (height, ttl) = match minimum_height(self.original.id as HWND) {
+            Some(height) => (height, Duration::from_secs(5)),
+            None => (
+                self.stack_limit.map_or(1, |(_, h)| h),
+                Duration::from_millis(500),
+            ),
+        };
+        self.stack_limit = Some((now + ttl, height));
+        height
     }
     pub fn tick(&mut self, now: Instant, plan: Plan, hidden: bool, refresh: bool) -> bool {
         self.render(now, plan, hidden, refresh, false)
@@ -570,6 +589,7 @@ impl Client {
 
     // A fullscreen or maximized app owns its geometry. Only undo our composition.
     pub fn suspend(&mut self) {
+        self.stack_limit = None;
         self.resumed_at = None;
         self.layers = Layers::default();
         let h = self.original.id as HWND;

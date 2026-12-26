@@ -108,7 +108,7 @@ impl Desktop {
                         column,
                         row,
                         rows: c.rows.len(),
-                        tabbed: c.tabbed,
+                        tabbed: c.uses_tabs(),
                         selected: id == c.selected,
                         focused: s.focus == Some(id),
                         expanded: s.expanded == Some(id),

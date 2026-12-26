@@ -60,8 +60,8 @@ impl Desktop {
         };
         if i == k
             || s.expanded.is_some()
-            || (s.cols[i].tabbed && s.cols[i].selected != source)
-            || (s.cols[k].tabbed && s.cols[k].selected != target)
+            || (s.cols[i].uses_tabs() && s.cols[i].selected != source)
+            || (s.cols[k].uses_tabs() && s.cols[k].selected != target)
         {
             return false;
         }
@@ -118,6 +118,7 @@ impl Desktop {
             rows: rows.to_vec(),
             selected,
             tabbed,
+            overflow: false,
             width: col.width,
             pixels: col.pixels,
         };

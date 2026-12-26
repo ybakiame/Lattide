@@ -19,6 +19,8 @@ struct Column {
     rows: Vec<Id>,
     selected: Id,
     tabbed: bool,
+    // Temporary presentation when native minimum heights cannot fit.
+    overflow: bool,
     width: u8,
     pixels: Option<i32>,
 }
@@ -28,6 +30,7 @@ impl Column {
             rows: vec![id],
             selected: id,
             tabbed,
+            overflow: false,
             width,
             pixels: None,
         }
@@ -37,8 +40,11 @@ impl Column {
             self.selected = self.rows[row.min(self.rows.len() - 1)];
         }
     }
+    fn uses_tabs(&self) -> bool {
+        self.tabbed || (self.overflow && self.rows.len() > 1)
+    }
     fn target_row(&self, row: usize) -> usize {
-        if self.tabbed {
+        if self.uses_tabs() {
             self.rows
                 .iter()
                 .position(|&id| id == self.selected)
@@ -59,6 +65,7 @@ struct Strip {
     right: Option<bool>,
     expanded: Option<Id>,
     heights: std::collections::HashMap<Id, i32>,
+    minimums: std::collections::HashMap<Id, i32>,
 }
 #[derive(Default, Debug)]
 pub struct Desktop {
@@ -132,6 +139,7 @@ impl Strip {
             self.expanded = None;
         }
         self.heights.remove(&id);
+        self.minimums.remove(&id);
         if let Some(state) = &mut self.adaptive {
             state.heights.remove(&id);
         }
@@ -317,7 +325,7 @@ impl Desktop {
                 };
                 let count = c.rows.len() as i32;
                 let gy = g.min((h / (count + 1) - 1).max(0));
-                let heights = (!c.tabbed).then(|| s.partition(c, h, gy));
+                let heights = (!c.uses_tabs()).then(|| s.partition(c, h, gy));
                 let mut top = y + gy;
                 for (row, &id) in c.rows.iter().enumerate() {
                     let rect = if let Some(heights) = &heights {
@@ -328,7 +336,7 @@ impl Desktop {
                         [pos, y + g, cw, (h - 2 * g).max(1)]
                     };
                     let expanded = s.expanded == Some(id);
-                    let visible = (!c.tabbed || id == c.selected)
+                    let visible = (!c.uses_tabs() || id == c.selected)
                         && (s.expanded.is_none() || expanded)
                         && page
                             .as_ref()

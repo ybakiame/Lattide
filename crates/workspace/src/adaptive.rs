@@ -114,11 +114,14 @@ impl Strip {
         }
         if count == 3 && start[3] != end[3] {
             let c = &self.cols[i];
-            if i == first + 1 && (c.tabbed || j + 1 == c.rows.len()) && start[1] == end[1] {
+            if i == first + 1 && (c.uses_tabs() || j + 1 == c.rows.len()) && start[1] == end[1] {
                 p.upper = Some(end[1] + end[3] - area[1] - g);
                 return 0;
             }
-            if i == first + 2 && (c.tabbed || j == 0) && (start[1] != end[1] || c.rows.len() == 1) {
+            if i == first + 2
+                && (c.uses_tabs() || j == 0)
+                && (start[1] != end[1] || c.rows.len() == 1)
+            {
                 p.upper = Some(if start[1] == end[1] {
                     area[3] - 3 * g - end[3]
                 } else {
