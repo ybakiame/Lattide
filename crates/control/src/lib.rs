@@ -152,6 +152,10 @@ pub fn layout() -> Option<Layout> {
     None
 }
 #[cfg(not(windows))]
+pub fn window_executable(_: usize) -> Option<String> {
+    None
+}
+#[cfg(not(windows))]
 pub fn window_label(_: usize) -> String {
     String::new()
 }

@@ -53,6 +53,10 @@ pub fn set_theme(theme: DesktopAppearance) {
 }
 
 pub fn load_theme() {
+    watch_config(|_| {});
+}
+
+pub fn watch_config(loaded: impl Fn(&lattide_config::Config) + 'static) {
     // Independent panels may stay open across saves. Only reparse changed files,
     // and leave the editor itself on its unsaved preview.
     let path = lattide_config::path();
@@ -66,6 +70,7 @@ pub fn load_theme() {
         if let Ok(src) = std::fs::read_to_string(&path)
             && let Ok(c) = lattide_config::Config::parse(&src)
         {
+            loaded(&c);
             set_theme(c.appearance());
             let panels = global::<lattide_config::PanelSettings>();
             if panels.get_untracked() != c.panels {

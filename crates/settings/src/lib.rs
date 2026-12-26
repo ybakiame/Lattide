@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 use std::path::PathBuf;
 use ui::*;
 
-// The shortcuts window is independent. Merge only its changes into an
+// Merge only changes owned by the shortcuts and overview windows into an
 // unsaved settings draft and continue to reject other concurrent edits.
 fn save_preferences(
     path: &std::path::Path,
@@ -37,10 +37,12 @@ fn save_preferences(
         let mut old = Config::parse(&source.get())?;
         let fresh = Config::parse(&disk)?;
         old.shortcuts = fresh.shortcuts.clone();
+        old.window_groups = fresh.window_groups.clone();
         if old != fresh || old.edit(&source.get())? != disk {
             return Err("文件已更改，请重新加载".into());
         }
         next.shortcuts = fresh.shortcuts;
+        next.window_groups = fresh.window_groups;
     }
     let s = save(path, &disk, &next)?;
     draft.set(next);

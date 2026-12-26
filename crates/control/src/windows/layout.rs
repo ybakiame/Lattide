@@ -166,13 +166,17 @@ fn read_layout(h: HWND) -> Option<(usize, Layout)> {
     None
 }
 
+pub fn window_executable(id: usize) -> Option<String> {
+    executable(owner(id as HWND))
+}
+
 pub fn window_label(id: usize) -> String {
     let mut buf = [0; 256];
     let n = unsafe { GetWindowTextW(id as HWND, buf.as_mut_ptr(), 256) };
     if n > 0 {
         return String::from_utf16_lossy(&buf[..n as usize]);
     }
-    executable(owner(id as HWND)).unwrap_or_else(|| "无标题窗口".into())
+    window_executable(id).unwrap_or_else(|| "无标题窗口".into())
 }
 
 pub(super) fn owner(h: HWND) -> u32 {

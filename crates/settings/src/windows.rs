@@ -1,5 +1,7 @@
 //! Search across Lattide workspaces on the current Windows desktop.
 mod dock;
+mod editor;
+mod order;
 use crate::popup::Dock;
 use crate::ui::*;
 use ::ui::{input::input as ui_input, scaled_text, search};
@@ -12,6 +14,8 @@ struct Item {
     entry: Entry,
     title: String,
     workspace: String,
+    exe: String,
+    section: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +40,9 @@ impl Item {
     }
 
     fn heading(&self) -> String {
+        if let Some(section) = &self.section {
+            return section.clone();
+        }
         let r = &self.entry;
         let name = match self.group().1 {
             Group::Minimized => "已最小化".into(),
@@ -50,6 +57,9 @@ impl Item {
     fn details(&self) -> String {
         let r = &self.entry;
         let mut parts = Vec::new();
+        if self.section.is_some() {
+            parts.push(self.workspace.clone());
+        }
         if r.active {
             parts.push("布局焦点".into());
         }
@@ -73,6 +83,7 @@ impl Item {
 fn matches(item: &Item, query: &str, workspace: Option<usize>) -> bool {
     workspace.is_none_or(|i| item.entry.workspace == i)
         && (query.is_empty()
+            || item.exe.to_lowercase().contains(query)
             || item.title.to_lowercase().contains(query)
             || item.workspace.to_lowercase().contains(query))
 }
@@ -87,8 +98,14 @@ const ROWS: [(&str, &str); 6] = [
     ("window-sixth", "group-sixth"),
 ];
 fn starts_group(rows: &[Item], index: usize, size: usize) -> bool {
-    rows.get(index)
-        .is_some_and(|row| index.is_multiple_of(size) || row.group() != rows[index - 1].group())
+    rows.get(index).is_some_and(|row| {
+        index.is_multiple_of(size)
+            || if row.section.is_some() {
+                row.section != rows[index - 1].section
+            } else {
+                row.group() != rows[index - 1].group()
+            }
+    })
 }
 
 fn window_list(
@@ -203,7 +220,14 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
             ROWS.len()
         }
     };
-    load_theme();
+    let groups = signal(Vec::new());
+    watch_config(move |c| {
+        if groups.with_untracked(|old| *old != c.window_groups) {
+            groups.set(c.window_groups.clone());
+        }
+    });
+    let order = signal(order::Order::Layout);
+    let editing = signal(false);
     let win = nsh_core::element::desktop::current_window();
     let dismiss = win.clone();
     on_key_with(
@@ -212,7 +236,13 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
             when: nsh_core::keymap::When::Always,
             ..Default::default()
         },
-        move |_| dismiss.close(),
+        move |_| {
+            if editing.get() {
+                editing.set(false);
+            } else {
+                dismiss.close();
+            }
+        },
     );
     let config = lattide_config::open(&lattide_config::path())
         .ok()
@@ -231,7 +261,13 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         d.follow(
             pinned,
             move || pending.with(|p| p.is_none()),
-            move || 206. + items.with(|v| v.len().clamp(1, 3)) as f32 * 92.,
+            move || {
+                if editing.get() {
+                    484.
+                } else {
+                    264. + items.with(|v| v.len().clamp(1, 3)) as f32 * 92.
+                }
+            },
         );
     }
     let retry = stored(Instant::now());
@@ -309,6 +345,19 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
                 };
                 Item {
                     title: window_label(entry.id),
+                    exe: items
+                        .with_untracked(|old| {
+                            old.iter()
+                                .find(|r| {
+                                    r.entry.instance == entry.instance
+                                        && r.entry.id == entry.id
+                                        && !r.exe.is_empty()
+                                })
+                                .map(|r| r.exe.clone())
+                        })
+                        .or_else(|| lattide_control::window_executable(entry.id))
+                        .unwrap_or_default(),
+                    section: None,
                     entry,
                     workspace,
                 }
@@ -336,12 +385,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
     effect(move || {
         let q = query.get().trim().to_lowercase();
         let ws = filter.get();
-        let rows: Vec<_> = items.with(|all| {
-            all.iter()
-                .filter(|row| matches(row, &q, ws))
-                .cloned()
-                .collect()
-        });
+        let rows = items.with(|all| groups.with(|g| order.get().arrange(all, g, &q, ws)));
         // Keep the keyboard target attached to its HWND while columns change.
         let index = selected.get_untracked();
         let next = hits.with_untracked(|old| cursor_after_refresh(old, index, &rows, compact));
@@ -350,7 +394,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
     });
     let count = move || hits.with(Vec::len);
     let open = move |i: usize| {
-        if pending.with(|p| p.is_some()) {
+        if editing.get() || pending.with(|p| p.is_some()) {
             return;
         }
         if let Some((id, instance)) =
@@ -377,9 +421,9 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         .test_id("overview-query")
         .auto_focus(true)
         .placeholder(if compact {
-            "搜索当前工作区的窗口"
+            "搜索标题、程序或编组"
         } else {
-            "搜索窗口标题或工作区名称"
+            "搜索标题、程序、编组或工作区"
         })
         .large()
         .on_change(move |s: &str| {
@@ -452,21 +496,41 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         } else {
             title_bar("窗口概览").into_element()
         })
-        .child(search::body(input, tabs, results))
-        .child(search::footer(
-            palette,
-            move || {
-                if !connected.get() {
-                    "连接后会自动刷新".into()
-                } else if compact && error.get().is_empty() {
-                    format!("{} 个窗口  ·  Enter 切换", count())
-                } else if error.get().is_empty() {
-                    format!("{} 个窗口  ·  ↑ ↓ 选择  ·  Enter 切换", count())
-                } else {
-                    error.get()
-                }
-            },
-            pages,
+        .child(
+            view()
+                .flex_1()
+                .min_h_0()
+                .style_when(move || editing.get(), |s| s.hidden())
+                .child(search::body(
+                    input,
+                    Some(
+                        view()
+                            .gap_2()
+                            .children(tabs)
+                            .child(order::controls(order, editing))
+                            .into_element(),
+                    ),
+                    results,
+                ))
+                .child(search::footer(
+                    palette,
+                    move || {
+                        if !connected.get() {
+                            "连接后会自动刷新".into()
+                        } else if compact && error.get().is_empty() {
+                            format!("{} 个窗口  ·  Enter 切换", count())
+                        } else if error.get().is_empty() {
+                            format!("{} 个窗口  ·  ↑ ↓ 选择  ·  Enter 切换", count())
+                        } else {
+                            error.get()
+                        }
+                    },
+                    pages,
+                )),
+        )
+        .child(when(
+            move || editing.get(),
+            move || editor::panel(items, groups, editing, order),
         ))
         .child(crate::popup::accent_line(move || {
             compact && crate::popup::show_line()
@@ -486,6 +550,8 @@ fn overview_filters_by_workspace_and_title() {
         },
         title: "Terminal - Cargo".into(),
         workspace: "3 编译".into(),
+        exe: "wt.exe".into(),
+        section: None,
     };
     assert!(matches(&item, "terminal", Some(2)));
     assert!(!matches(&item, "cargo", Some(1)));
@@ -510,7 +576,40 @@ mod tests {
             },
             title: format!("Window {id}"),
             workspace: "Code".into(),
+            exe: format!("app{id}.exe"),
+            section: None,
         }
+    }
+
+    #[test]
+    fn orders_filter_and_group_across_workspaces_without_changing_the_target() {
+        use order::Order;
+        let mut rows = vec![tab(3, 0), tab(1, 0), tab(2, 0), tab(4, 0)];
+        rows[3].exe = "APP2.exe".into();
+        rows[3].entry.workspace = 1;
+        let groups = vec![lattide_config::WindowGroup {
+            name: "Dev".into(),
+            apps: vec!["app2.exe".into(), "App1.exe".into()],
+            tabbed: true,
+        }];
+        let ids = |rows: &[Item]| rows.iter().map(|r| r.entry.id).collect::<Vec<_>>();
+        let sorted = Order::Group.arrange(&rows, &groups, "", None);
+        assert_eq!(ids(&sorted), [2, 1, 4, 3]);
+        assert_eq!(sorted[0].heading(), "Dev");
+        assert_eq!(sorted[3].heading(), "未编组");
+        assert_eq!(cursor_after_refresh(&rows, 0, &sorted, true), 3);
+        assert_eq!(
+            ids(&Order::Layout.arrange(&rows, &groups, "dev", Some(0))),
+            [1, 2]
+        );
+        assert_eq!(
+            ids(&Order::Title.arrange(&rows, &groups, "", None)),
+            [1, 2, 3, 4]
+        );
+        let programs = Order::Program.arrange(&rows, &groups, "app2", None);
+        assert_eq!(ids(&programs), [2, 4]);
+        assert!(!starts_group(&programs, 1, 3));
+        assert!(starts_group(&programs, 1, 1));
     }
 
     #[test]
