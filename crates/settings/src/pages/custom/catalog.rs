@@ -34,7 +34,12 @@ pub(in crate::pages) fn summary(config: &Config, w: Widget) -> String {
         Clock => "显示时间，点击打开日历",
         Cpu => "显示处理器使用率",
         Memory => "显示内存使用率",
-        Volume => "点击调节音量，滚轮每次调整 5%",
+        Volume => {
+            return format!(
+                "点击调节音量，滚轮每次调整 {}%",
+                lattide_desktop_shell::widget::volume_step(config)
+            );
+        }
         Build => match config.build_source {
             None => "已关闭构建来源",
             Some(_) if !config.external_enabled => "已暂停外部数据与脚本",

@@ -351,36 +351,15 @@ fn fields(tree: Tree) -> impl IntoElement {
                 setting_row(
                     palette,
                     "图标",
-                    choice(
-                        "node-icon",
-                        "图标",
-                        || {
-                            WIDGET_ICONS
-                                .into_iter()
-                                .zip([
-                                    "时钟",
-                                    "日历",
-                                    "处理器",
-                                    "内存",
-                                    "音量",
-                                    "音乐",
-                                    "图层",
-                                    "窗口",
-                                    "活动",
-                                    "电池",
-                                    "云",
-                                    "星标",
-                                    "终端",
-                                    "设置",
-                                    "对勾",
-                                    "固定",
-                                ])
-                                .map(|(key, label)| SelectItem::new(key, label))
-                                .collect()
-                        },
-                        move || tree.read(|n| n.text.clone()),
-                        move |v| tree.edit(|n| n.text = v.into()),
-                    ),
+                    ::ui::form::Choice::new("node-icon", "图标")
+                        .stable_keys()
+                        .icons(widget_icon_preview)
+                        .render(
+                            palette,
+                            || WIDGET_ICONS.into_iter().map(widget_icon_item).collect(),
+                            move || tree.read(|n| n.text.clone()),
+                            move |v| tree.edit(|n| n.text = v.into()),
+                        ),
                 )
                 .divided(true)
             },

@@ -3,8 +3,9 @@ use crate::studio::{Preview, requested};
 
 pub(super) fn inspector(item: Instance) -> impl IntoElement {
     let project = move || item.read(|w| w.tsx.clone().unwrap_or_default());
-    let snapshot = computed(project);
-    let preview = Preview::new(move || snapshot.get(), item.read(|w| w.name.clone()));
+    let preview = Preview::new(project, item.read(|w| w.name.clone()), move || {
+        item.read(CustomWidget::resolved_settings)
+    });
     let message = item.editor.message;
     let id = item.id;
     let launch = move || {

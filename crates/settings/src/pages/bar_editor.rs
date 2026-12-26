@@ -1,3 +1,4 @@
+mod parameters;
 use super::*;
 use Widget::*;
 use lattide_config::{Widget, WidgetStyle, Zone};
@@ -51,6 +52,9 @@ pub(super) fn sample(
     widget: impl Fn() -> Widget + Copy + 'static,
     preview: impl Fn() -> Option<(bool, u32)> + Copy + 'static,
 ) -> impl IntoElement {
+    let underline = move || {
+        draft.with(|c|matches!(c.builtin_value(Workspaces,"indicator"),Some(lattide_config::WidgetValue::Text(mode)) if mode=="下划线"))
+    };
     let skin = move || draft.with(|c| WidgetSkin::new(c, widget(), 36));
     let colors = move || draft.with(|c| bar_palette(c.appearance()));
     let rgb = |v| AdaptiveColor::rgb(v, v);
@@ -93,48 +97,57 @@ pub(super) fn sample(
             move || widget() == Workspaces,
             move || {
                 view()
-                    .w(px(22.))
+                    .min_w(px(22.))
+                    .px_1()
                     .flex_shrink_0()
                     .h(px(26.))
                     .justify_center()
                     .items_center()
                     .rounded(move || px(skin().radius as f32))
-                    .bg(move || rgb(colors().accent))
+                    .style_when(
+                        move || !underline(),
+                        move |s| s.bg(move || rgb(colors().accent)),
+                    )
+                    .style_when(underline, move |s| {
+                        s.border_b_1().border_color(move || rgb(colors().accent))
+                    })
                     .child(
-                        text("1")
-                            .text_size(scaled_text(13.))
-                            .text_color(move || rgb(colors().base)),
+                        text(move || {
+                            draft.with(|c| {
+                                if matches!(
+                                    c.builtin_value(Workspaces, "showNames"),
+                                    Some(lattide_config::WidgetValue::Bool(true))
+                                ) && !c.workspace_names[0].is_empty()
+                                {
+                                    c.workspace_names[0].clone()
+                                } else {
+                                    "1".to_owned()
+                                }
+                            })
+                        })
+                        .text_size(scaled_text(13.))
+                        .text_color(move || {
+                            rgb(if underline() {
+                                colors().accent
+                            } else {
+                                colors().base
+                            })
+                        }),
                     )
             },
         ))
         .child(
-            text(move || -> SharedString {
-                match widget() {
-                    Launcher => "LT",
-                    Workspaces => "  2  3",
-                    Title if draft.with(|c| c.key_echo) => "Ctrl+Alt+L · 聚焦右列",
-                    Title => "桌面设置",
-                    Media => "♪ 媒体",
-                    Center => "控制中心",
-                    Volume => "音量 50%",
-                    Clock => "09:41",
-                    Cpu => "CPU 12%",
-                    Memory => "内存 36%",
-                    Build => "构建通过",
-                    Custom(id) => {
-                        return draft
-                            .with(|c| {
-                                c.custom(id)
-                                    .map(|item| {
-                                        lattide_desktop_shell::widget::Data::sample(&item.name)
-                                            .format(&item.label)
-                                    })
-                                    .unwrap_or_default()
-                            })
-                            .into();
-                    }
-                }
-                .into()
+            text(move || {
+                draft.with(|c| match widget() {
+                    Custom(id) => c
+                        .custom(id)
+                        .map(|item| {
+                            lattide_desktop_shell::widget::Data::sample_for(item)
+                                .format(&item.label)
+                        })
+                        .unwrap_or_default(),
+                    w => lattide_desktop_shell::widget::builtin_sample(c, w),
+                })
             })
             .min_w_0()
             .flex_shrink(1.)
@@ -357,6 +370,18 @@ pub(super) fn editor(
                 })
                 .child(preview(draft)),
         );
+    let custom = move || matches!(selected.get(), Custom(_));
+    let gap = move || {
+        ::ui::setting::numeric_row_named(
+            palette,
+            "widget-gap",
+            "两侧间距",
+            (0., 16., 1.),
+            " px",
+            move || style().gap as f64,
+            move |v| update(&|s| s.gap = v as u8),
+        )
+    };
     let selected_info = section_card(palette, move || {
         let widget = selected.get();
         let name = describe(draft, widget).0;
@@ -410,79 +435,80 @@ pub(super) fn editor(
             })
             .divided(true),
     )
+    .child(when(custom, gap))
     .child(when(
         move || selected.get() == Title,
         move || title_actions(draft),
     ));
-    let preview = view()
-        .max_w(px(244.))
-        .overflow_hidden()
-        .h(px(42.))
-        .min_w_0()
-        .flex_row()
-        .items_center()
-        .px_3()
-        .rounded_lg()
-        .bg(move || {
-            let v = draft.with(|c| bar_palette(c.appearance())).base;
-            AdaptiveColor::rgb(v, v)
-        })
-        .child(sample(
-            draft,
-            move || selected.get(),
-            move || preview_color.get(),
-        ));
-    let appearance = section("组件样式")
-        .description(move || {
-            format!(
-                "{} · 设置背景色后可见圆角",
-                describe(draft, selected.get()).0
-            )
-        })
-        .trailing(preview)
-        .child(::ui::setting::numeric_row_named(
-            palette,
-            "widget-gap",
-            "两侧间距",
-            (0., 16., 1.),
-            " px",
-            move || style().gap as f64,
-            move |v| update(&|s| s.gap = v as u8),
-        ))
-        .child(::ui::setting::numeric_row_named(
-            palette,
-            "widget-radius",
-            "背景圆角",
-            (0., 18., 1.),
-            " px",
-            move || style().radius as f64,
-            move |v| update(&|s| s.radius = v as u8),
-        ))
-        .child(picker(true, "widget-foreground", "文字颜色"))
-        .child(picker(false, "widget-background", "背景颜色"))
-        .child(
-            setting_row(
-                palette,
-                "默认样式",
-                labelled_button(
-                    "恢复默认",
-                    "widget-reset",
-                    "恢复当前组件默认样式",
-                    || false,
-                    move || {
-                        draft.update(|c| {
-                            c.widget_styles.remove(&selected.get());
-                        })
-                    },
-                ),
-            )
-            .help("清除当前组件的颜色、间距和圆角")
-            .divided(true),
-        );
+    let appearance = when(
+        move || !custom(),
+        move || {
+            let preview = view()
+                .max_w(px(244.))
+                .overflow_hidden()
+                .h(px(42.))
+                .min_w_0()
+                .flex_row()
+                .items_center()
+                .px_3()
+                .rounded_lg()
+                .bg(move || {
+                    let v = draft.with(|c| bar_palette(c.appearance())).base;
+                    AdaptiveColor::rgb(v, v)
+                })
+                .child(sample(
+                    draft,
+                    move || selected.get(),
+                    move || preview_color.get(),
+                ));
+            section("组件样式")
+                .description(move || {
+                    format!(
+                        "{} · 设置背景色后可见圆角",
+                        describe(draft, selected.get()).0
+                    )
+                })
+                .trailing(preview)
+                .child(gap())
+                .child(::ui::setting::numeric_row_named(
+                    palette,
+                    "widget-radius",
+                    "背景圆角",
+                    (0., 18., 1.),
+                    " px",
+                    move || style().radius as f64,
+                    move |v| update(&|s| s.radius = v as u8),
+                ))
+                .child(picker(true, "widget-foreground", "文字颜色"))
+                .child(picker(false, "widget-background", "背景颜色"))
+                .child(
+                    setting_row(
+                        palette,
+                        "默认样式",
+                        labelled_button(
+                            "恢复默认",
+                            "widget-reset",
+                            "恢复当前组件默认样式",
+                            || false,
+                            move || {
+                                draft.update(|c| {
+                                    c.widget_styles.remove(&selected.get());
+                                })
+                            },
+                        ),
+                    )
+                    .help("清除当前组件的颜色、间距和圆角")
+                    .divided(true),
+                )
+        },
+    );
+    let preview = super::widget_preview::card(draft, selected);
     view()
         .gap_4()
         .child(arrange)
         .child(selected_info)
+        .child(parameters::card(draft, selected))
+        .child(preview)
         .child(appearance)
 }
 
@@ -529,8 +555,8 @@ mod tests {
             .content(|| {
                 let draft = signal(Config::parse(lattide_config::DEFAULT).unwrap());
                 view()
-                    .child(editor(draft, signal(Clock), signal(BarTab::Layout)))
                     .child(text(move || draft.with(|c| format!("{:?}", c.bar_zones()))))
+                    .child(editor(draft, signal(Clock), signal(BarTab::Layout)))
             })
             .into_element()
     }

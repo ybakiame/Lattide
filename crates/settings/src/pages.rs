@@ -2,6 +2,7 @@ mod bar_editor;
 mod custom;
 mod panels;
 pub mod themes;
+mod widget_preview;
 use crate::ui::*;
 use ::ui::{icon, nav::nav_group_header, scaled_text};
 use lattide_config::Config;
@@ -479,6 +480,7 @@ mod widget_tests {
         app.press("id:bar-media").unwrap();
         app.press("id:widget-hide").unwrap();
         app.press("id:widget-middle").unwrap();
-        app.wait_for_within("♪ 媒体", wait).unwrap();
+        app.wait_for_within("潮汐 · 午后电台  ‹  Ⅱ  ›", wait)
+            .unwrap();
     }
 }

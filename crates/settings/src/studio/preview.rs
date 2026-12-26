@@ -1,5 +1,6 @@
 //! A disposable instance with sample data only. Editing never dispatches actions.
 use super::*;
+use lattide_config::WidgetValues;
 use lattide_desktop_shell::widget::{
     Data,
     tsx::{Diagnostic, Frame, Runtime, filtered},
@@ -19,7 +20,14 @@ pub(crate) struct Preview {
     sample: Stored<Data>,
 }
 impl Preview {
-    pub fn new(project: impl Fn() -> WidgetProject + 'static, name: String) -> Self {
+    pub fn new(
+        project: impl Fn() -> WidgetProject + 'static,
+        name: String,
+        settings: impl Fn() -> WidgetValues + 'static,
+    ) -> Self {
+        // A draft can change without changing the source. Keep the live VM and
+        // its state while the runtime refreshes views with new sample settings.
+        let project = computed(project);
         let this = Self {
             runtime: stored(Runtime::default()),
             sample: stored(Data::sample(&name)),
@@ -31,9 +39,13 @@ impl Preview {
             surface: signal(0),
             restart: signal(0),
         };
+        effect(move || {
+            let values = settings();
+            this.sample.with(|data| data.settings = values);
+        });
         let pending = stored(None);
         effect(move || {
-            let p = project();
+            let p = project.get();
             let run = this.running.get();
             this.restart.get();
             if !run {

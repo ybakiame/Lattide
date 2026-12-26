@@ -6,7 +6,7 @@ use ::ui::{
     code_editor::{self, CodeCompletion, CodeDiagnostic, CodeEditor, CodeLabels, CodeLanguage},
     scaled_text,
 };
-use lattide_config::{Config, WidgetId, WidgetPermission, WidgetProject};
+use lattide_config::{Config, Widget, WidgetId, WidgetPermission, WidgetProject, WidgetSetting};
 use nsh_core::prelude::*;
 pub(crate) use preview::Preview;
 
@@ -51,12 +51,12 @@ fn heading(value: &'static str) -> impl IntoElement {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(move || palette().text)
 }
-fn completions() -> Vec<CodeCompletion> {
+fn completions(settings: &[WidgetSetting]) -> Vec<CodeCompletion> {
     use CodeCompletion as C;
     let mut items = vec![
         C::snippet(
             "Widget",
-            "export default function Widget({ data, state }: WidgetContext) {\n  return <Label>{${1:data.clock}}</Label>\n}",
+            "export default function Widget({ data, state, settings }: WidgetContext) {\n  return <Label>{${1:data.clock}}</Label>\n}",
             "组件入口",
         ),
         C::snippet("Row", "<Row gap={8}>${1:}</Row>$0", "横排容器"),
@@ -97,6 +97,7 @@ fn completions() -> Vec<CodeCompletion> {
         ("onPress", "同步按钮回调"),
         ("action", "预定义桌面动作 · actions"),
         ("state", "实例共享 JSON 对象"),
+        ("settings", "当前实例的只读参数"),
         ("event", "当前手势或更新事件"),
         ("request", "动作请求 · actions"),
         ("background", "背景色 #RRGGBB"),
@@ -105,6 +106,12 @@ fn completions() -> Vec<CodeCompletion> {
         ("gap", "间距 0–16"),
     ] {
         items.push(C::new(label, desc));
+    }
+    for setting in settings {
+        items.push(C::new(
+            format!("settings.{}", setting.key),
+            setting.label.clone(),
+        ));
     }
     for name in lattide_config::WIDGET_ICONS {
         items.push(C::new(name, "图标名称"))
@@ -133,17 +140,24 @@ impl Document {
         };
         let w = c.custom(id).ok_or("未找到组件，请重新加载设置")?;
         let project = signal(w.tsx.clone().ok_or("请选择 TSX 组件")?);
-        let preview = Preview::new(move || project.get(), w.name.clone());
+        let name = signal(w.name.clone());
+        let enabled = signal(w.script_enabled);
+        let config = signal(c);
+        let preview = Preview::new(
+            move || project.get(),
+            name.get_untracked(),
+            move || config.with(|c| c.setting_values(Widget::Custom(id))),
+        );
         Ok(Self {
             source: signal(src),
             id,
             project,
-            name: signal(w.name.clone()),
-            enabled: signal(w.script_enabled),
+            name,
+            enabled,
             message: signal(String::new()),
             file: preview.surface,
             preview,
-            config: signal(c),
+            config,
         })
     }
     fn write(self) -> Result<String, String> {
@@ -263,7 +277,9 @@ impl Document {
                     CodeEditor::new("studio-source", FILES[i].1, CodeLanguage::Tsx, palette)
                         .height(416.)
                         .labels(CodeLabels::ZH_CN)
-                        .completions(completions())
+                        .completions(self.config.with_untracked(|c| {
+                            completions(&c.widget_settings(Widget::Custom(self.id)))
+                        }))
                         .diagnostics(move || {
                             preview.error.with(|e| {
                                 e.as_ref()
@@ -305,7 +321,7 @@ impl Document {
         view().p_4().gap_3().child(heading("实时预览")).child(preview.views(move||self.project.get()))
            .child(preview.toggle())
            .child(heading("组件 API · v1"))
-           .child(hint("用 data 读取数据，state 保存实例状态。各入口共享状态，切换文件可查看对应预览。"))
+           .child(hint("用 data 读取数据，state 保存共享状态。输入 settings. 查看当前实例的只读参数。"))
            .child(hint("布局  Row  Column  List\n内容  Label  Heading  Icon\n交互  Button  Progress  Divider"))
            .child(hint("点击隔离预览后，输入暂停 300 毫秒将重新编译。桌面动作在预览中无效。"))
            .child(tool("studio-reload","重新构建",move||preview.restart.update(|n|*n+=1)))
@@ -442,5 +458,12 @@ mod tests {
         assert!(text(&app).contains("重置"));
         app.press("id:studio-bar").unwrap();
         assert_eq!(text(&app), edited);
+
+        app.type_text("id:studio-source", "").unwrap();
+        app.press_key("ctrl+a").unwrap();
+        app.type_text("id:studio-source", "settings.tar").unwrap();
+        app.wait_for("每日目标").unwrap();
+        app.press_key("tab").unwrap();
+        assert_eq!(text(&app), "settings.target");
     }
 }

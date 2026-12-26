@@ -24,12 +24,8 @@ pub(crate) fn project(
 }
 
 pub(crate) fn preview(widget: CustomWidget) -> impl IntoElement {
-    body(
-        widget.panel,
-        signal(Data::sample(&widget.name)),
-        None,
-        false,
-    )
+    let sample = Data::sample_for(&widget);
+    body(widget.panel, signal(sample), None, false)
 }
 
 pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
@@ -324,7 +320,7 @@ fn render(
     root.into_element()
 }
 
-fn symbol(name: &str) -> icon::Icon {
+pub(crate) fn symbol(name: &str) -> icon::Icon {
     match name {
         "clock" => Lucide::Clock,
         "calendar" => Lucide::CalendarDays,
