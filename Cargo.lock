@@ -1173,6 +1173,9 @@ name = "lattide-control"
 version = "0.1.0"
 dependencies = [
  "lattide-config",
+ "serde",
+ "serde_json",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

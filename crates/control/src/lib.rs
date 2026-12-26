@@ -1,4 +1,5 @@
 //! Manager discovery and shortcut status, independent of the visible bar.
+pub mod build;
 use lattide_config::shortcuts::Chord;
 use std::collections::BTreeMap;
 pub type Active = BTreeMap<usize, Chord>;

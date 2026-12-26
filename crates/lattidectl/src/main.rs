@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "lattidectl <command>
   status | watch [--once]
+  build <running|success|failed|warning> [ttl-seconds] | build clear
   workspace <1..9> | width | toggle-effects
   launcher | overview | center | settings | shortcuts
   quit
@@ -24,6 +25,7 @@ fn execute(args: &[&str]) -> Result<(), String> {
     match args {
         [] | ["--help" | "-h"] => println!("{USAGE}"),
         ["--version" | "-V"] => println!("lattidectl {}", env!("CARGO_PKG_VERSION")),
+        ["build", args @ ..] => return control::build::publish(args),
         ["quit"] => return control::quit(),
         ["status"] => {
             let s = control::snapshot().ok_or("Lattide 未运行")?;
