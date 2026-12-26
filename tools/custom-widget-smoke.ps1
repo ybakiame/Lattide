@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop'
 $Bin=(Resolve-Path $Bin).Path
 . "$PSScriptRoot/test-windows.ps1"
 . "$PSScriptRoot/test-ui.ps1"
+. "$PSScriptRoot/test-widget.ps1"
 if(Get-Process -Name lattide,lattide-settings -ErrorAction SilentlyContinue){throw 'Exit Lattide first'}
 $exe="$Bin\lattide.exe"
 $ctl="$Bin\lattidectl.exe"
@@ -52,13 +53,6 @@ panel=[
     [IO.File]::WriteAllText($env:LATTIDE_CONFIG,($config,$first,$second -join "`n"))
 }
 
-function Test-DemoOwner {
-    if(!$manager -or $manager.HasExited -or $bar -eq [IntPtr]::Zero){return $false}
-    $owner=[uint32]0
-    [void][Demo]::GetWindowThreadProcessId($bar,[ref]$owner)
-    return $owner -eq $manager.Id -and [Demo]::FindWindow('Lattide.Bar','Lattide') -eq $bar
-}
-
 function Wait-Workers([int]$count) {
     Wait-Condition {
         if(!(Test-DemoOwner)){throw 'Lost demo bar'}
@@ -67,55 +61,6 @@ function Wait-Workers([int]$count) {
             $_.ExecutablePath -eq $exe -and $_.CommandLine -match '\s--widget-host\s*$'
         }).Count -eq $count
     } "$count widget workers"
-}
-
-function Open-Counter([string]$instance,[string]$mode) {
-    if(!(Test-DemoOwner)){throw 'Unexpected manager'}
-    $rect=Get-Rect $bar
-    $x=if($instance -eq 'first'){12}else{$rect.x2-$rect.x-12}
-    # WM_LBUTTONUP / WM_RBUTTONUP, with coordinates in the bar client area.
-    $message=if($mode -eq 'popup'){0x202}else{0x205}
-    [void][Shot]::SendMessage($bar,$message,[IntPtr]::Zero,[IntPtr]$x)
-    $found=@{}
-    Wait-Condition {
-        $children=Get-CimInstance Win32_Process -Filter "Name='lattide-settings.exe' AND ParentProcessId=$($manager.Id)"
-        $child=$children | Where-Object {
-            $_.ExecutablePath -eq "$Bin\lattide-settings.exe" -and
-            $_.CommandLine -match "\s--widget\s+$instance\s+$mode\s"
-        } | Select-Object -First 1
-        if(!$child){return $false}
-        $found.ui=Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
-        $found.ui.MainWindowHandle -ne [IntPtr]::Zero -and $found.ui.MainWindowTitle -eq 'Lattide · 小组件'
-    } "$instance $mode window"
-    return $found.ui
-}
-
-function Assert-Counter($panel,[string]$expected,[string]$modeButton) {
-    Wait-Condition {
-        if($panel.HasExited){throw "Panel closed while waiting for $expected"}
-        try {
-            $root=[Windows.Automation.AutomationElement]::FromHandle($panel.MainWindowHandle)
-            $label=Find-StaticControl Text 'widget-text'
-            if($label.Current.Name -ne $expected){return $false}
-            Find-StaticControl Button $modeButton | Out-Null
-            return $true
-        } catch {
-            # A live update can replace elements between discovery and reading.
-            if($_.Exception.Message -like 'Missing *' -or $_.Exception.GetBaseException() -is [Windows.Automation.ElementNotAvailableException]){return $false}
-            throw
-        }
-    } "$expected and $modeButton"
-}
-
-function Invoke-WidgetButton($panel,[string]$label) {
-    $root=[Windows.Automation.AutomationElement]::FromHandle($panel.MainWindowHandle)
-    if($label -in @('widget-close','widget-pin','widget-unpin')){
-        $button=Find-StaticControl Button $label
-    }else{
-        $button=Find-Control Button $label
-        if($button.Current.AutomationId -ne 'widget-action'){throw "Wrong action control for $label"}
-    }
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
 try {

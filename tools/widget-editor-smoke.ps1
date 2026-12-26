@@ -5,6 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $Bin = (Resolve-Path -LiteralPath $Bin).Path
 . "$PSScriptRoot/test-ui.ps1"
+. "$PSScriptRoot/test-widget.ps1"
 if ($Screenshots) {
     [void][IO.Directory]::CreateDirectory($Screenshots)
     $Screenshots = (Resolve-Path -LiteralPath $Screenshots).ProviderPath
@@ -12,40 +13,6 @@ if ($Screenshots) {
 
 # Every operation is scoped to this test window or its own native file dialog.
 # Do not send keystrokes to the foreground, use the clipboard or control the WM.
-function Find-WidgetControl($owner, [string]$id) {
-    $condition = New-Object Windows.Automation.PropertyCondition(
-        [Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-    $owner.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-}
-
-function Set-EditorScroll([double]$percent) {
-    $paneCondition = New-Object Windows.Automation.PropertyCondition(
-        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Pane)
-    foreach ($pane in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $paneCondition)) {
-        $scroll = $null
-        if ($pane.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
-            $scroll.SetScrollPercent(-1, $percent)
-            Start-Sleep -Milliseconds 350
-            return
-        }
-    }
-}
-
-function Get-WidgetControl([string]$id) {
-    foreach ($percent in -1, 0, 50, 100) {
-        if ($percent -ge 0) { Set-EditorScroll $percent }
-        $control = Find-WidgetControl $root $id
-        if ($control) { return $control }
-    }
-    throw "Missing setting $id"
-}
-
-function Invoke-WidgetControl([string]$id) {
-    $control = Get-WidgetControl $id
-    $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Start-Sleep -Milliseconds 300
-}
-
 Add-Type @'
 using System;
 using System.Text;
@@ -90,12 +57,19 @@ public static class TestDialog {
 function Set-WidgetFile([string]$path) {
     # IFileDialog can expose the native Edit and Button only as UIA panes.
     # Use their fixed Win32 IDs and classes within the test process.
+    $saving = !(Test-Path -LiteralPath $path)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 250
         $handle=[TestDialog]::Locate($p.Id)
         if ($handle -ne [IntPtr]::Zero -and [TestDialog]::SelectFile($handle,$path)) {
-            Start-Sleep -Milliseconds 600
+            do {
+                Start-Sleep -Milliseconds 150
+                if ($timer.Elapsed.TotalSeconds -gt 12) {
+                    throw "File dialog incomplete, files in private folder: $((Get-ChildItem $temp).Name)"
+                }
+            } while ([TestDialog]::Locate($p.Id) -ne [IntPtr]::Zero -or ($saving -and !(Test-Path -LiteralPath $path)))
+            Start-Sleep -Milliseconds 300
             return
         }
     } while ($timer.Elapsed.TotalSeconds -lt 10)
@@ -170,6 +144,33 @@ try {
             Invoke-WidgetControl 'custom-remove'
             Invoke-WidgetControl 'custom-confirm'
             Test-WidgetCount 2 1
+            $pulse = Join-Path $temp 'pulse.toml'
+            Copy-Item -LiteralPath "$PSScriptRoot/../docs/widgets/pulse.toml" -Destination $pulse
+            Invoke-WidgetControl 'custom-import'
+            Set-WidgetFile $pulse
+            $grant = (Get-WidgetControl 'tsx-enable').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if ($grant.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'Imported TSX already enabled' }
+            $before = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+            Invoke-WidgetControl 'tsx-run'
+            Invoke-WidgetControl 'tsx-show-popup'
+            $timer.Restart()
+            while (!(Get-WidgetControl 'tsx-enable').Current.IsEnabled) {
+                if ($timer.Elapsed.TotalSeconds -gt 8) { throw 'TSX preview not ready' }
+                Start-Sleep -Milliseconds 150
+            }
+            Save-Window "editor-tsx-$theme"
+            if ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before) { throw 'Preview modified disk' }
+            (Get-WidgetControl 'tsx-enable').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Start-Sleep -Milliseconds 300
+            Invoke-WidgetControl 'settings-save'
+            $saved = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+            if ($saved -notmatch '(?m)^\[custom_widgets\.tsx\]' -or [regex]::Matches($saved,'(?m)^script_enabled\s*=\s*true').Count -ne 2) { throw 'TSX grant missing' }
+            $shared = Join-Path $temp 'shared.toml'
+            Invoke-WidgetControl 'custom-export'
+            Set-WidgetFile $shared
+            $package = [IO.File]::ReadAllText($shared)
+            if ($package -match 'script_enabled\s*=\s*true' -or $package -notmatch '今日进度' -or $package -notmatch '(?m)^version = 2') { throw 'TSX share incorrect' }
+            Write-Output "PASS $theme TSX import, explicit preview, grant and safe export"
             Write-Output "PASS $theme widget creation, panel editing, explicit script grant, export, duplicate, import, placement and removal"
         } finally {
             if ($p -and !$p.HasExited) {
