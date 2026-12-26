@@ -265,10 +265,16 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
         move |w, p| place(w, p.lane, p.index),
     );
     let arrange = section("组件编排")
-        .description(move || if selected.get()==Build {
-            "移入顶栏并保存后读取本地构建状态。用 lattidectl build running 发布进度，移回隐藏区即可停用。"
-        } else {
-            "拖动组件或选中后调整位置。每列从上到下，对应预览中从左到右。"
+        .description(move || {
+            if selected.get() != Build {
+                return "拖动组件或选中后调整位置。每列从上到下，对应预览中从左到右。".to_owned();
+            }
+            match draft.with(|c| c.build_source) {
+                None => "配置已关闭构建来源。预览使用示例，保存后也不会启动读取进程。".to_owned(),
+                Some(lattide_config::BuildSource::DEFAULT) =>
+                    "移入顶栏并保存后读取本地构建状态。用 lattidectl build running 发布进度，移回隐藏区即可停用。".to_owned(),
+                Some(source) => format!("移入顶栏并保存后，用 lattidectl build --source {} running 发布进度。",source.name()),
+            }
         })
         .child(view().px_4().child(board))
         .child(
