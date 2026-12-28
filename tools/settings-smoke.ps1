@@ -1,7 +1,96 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Bin,[string]$Screenshots)
 $ErrorActionPreference="Stop"
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot/test-ui.ps1"
+. "$PSScriptRoot/test-widget.ps1"
+if (!$Screenshots) {
+    $Screenshots = Join-Path $PSScriptRoot '../.tmp/artifacts/screenshots/settings'
+}
+[void][IO.Directory]::CreateDirectory($Screenshots)
+$Screenshots = (Resolve-Path -LiteralPath $Screenshots).ProviderPath
+
+function Save-SettingView([string]$name) {
+    # Always capture the top first and leave the next action at the top.
+    $index = 0
+    foreach ($position in Get-EditorPositions) {
+        Set-EditorScroll $position
+        $index++
+        $suffix = if ($index -eq 1) { '' } else { "-$index" }
+        Save-Window "$name$suffix-$theme"
+    }
+    if ($index -gt 1) { Set-EditorScroll 0 }
+}
+function Show-SettingView([string]$id) {
+    Invoke-WidgetControl $id
+    Save-SettingView $id
+}
+
+function Save-ShortcutView {
+    # Only attach to the window created by this settings process.
+    Invoke-WidgetControl 'nav-shortcuts'
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $keys=$null
+    try {
+        do {
+            if($timer.Elapsed.TotalSeconds -gt 12){throw 'No shortcuts window'}
+            Start-Sleep -Milliseconds 200
+            if(!$keys){
+                $child=Get-CimInstance Win32_Process -Filter "Name='lattide-settings.exe' AND ParentProcessId=$($p.Id)" |
+                    Where-Object { $_.ExecutablePath -eq $p.Path -and $_.CommandLine -match '\s--shortcuts(\s|$)' } |
+                    Select-Object -First 1
+                if($child){$keys=Get-Process -Id $child.ProcessId}
+            }
+            if($keys){$keys.Refresh()}
+        } until ($keys -and $keys.MainWindowHandle -ne [IntPtr]::Zero)
+        # Local bindings scope the shared capture and scrolling helpers to the child.
+        $h=$keys.MainWindowHandle
+        $root=[Windows.Automation.AutomationElement]::FromHandle($h)
+        Start-Sleep -Milliseconds 750
+        Find-StaticControl Button 'shortcut-save' | Out-Null
+        Save-SettingView 'shortcuts'
+    } finally {
+        if($keys -and !$keys.HasExited){
+            [void]$keys.CloseMainWindow()
+            if(!$keys.WaitForExit(3000)){throw 'Shortcuts window did not close'}
+        }
+    }
+}
+
+function Save-CompactViews {
+    $bounds=New-Object Drawing.Rectangle
+    if(![Shot]::GetWindowRect($h,[ref]$bounds)){throw 'Cannot measure settings window'}
+    $width=[int](550 * [Shot]::GetDpiForWindow($h) / 96.0)
+    $height=$bounds.Height-$bounds.Y
+    # Resize only this test instance. Preserve position, z-order and activation.
+    if(![Shot]::SetWindowPos($h,[IntPtr]::Zero,0,0,$width,$height,0x16)){throw 'Cannot resize settings window'}
+    Start-Sleep -Milliseconds 450
+    foreach($page in 'nav-layout','nav-windows','nav-rules','nav-bar','nav-desktop'){
+        Invoke-WidgetControl $page
+        Get-WidgetControl 'nav-shortcuts' | Out-Null
+        Get-WidgetControl 'settings-save' | Out-Null
+        Save-Window "compact-$page-$theme"
+        if ($page -eq 'nav-rules') {
+            Invoke-WidgetControl 'rule-edit-1'
+            Save-SettingView 'compact-rule-dialog'
+            Invoke-WidgetControl 'rule-cancel'
+        }
+        if ($page -eq 'nav-bar') {
+            Invoke-WidgetControl 'bar-clock'
+            Save-SettingView 'compact-widget-dialog'
+            Invoke-WidgetControl 'widget-done'
+            Invoke-WidgetControl 'bar-library'
+            Invoke-WidgetControl 'library-templates'
+            Invoke-WidgetControl 'custom-counter'
+            Invoke-WidgetControl 'custom-panel'
+            Save-SettingView 'compact-editor-panel'
+            Invoke-WidgetControl 'custom-manage'
+            Save-Window "compact-editor-manage-$theme"
+            Invoke-WidgetControl 'settings-reload'
+        }
+    }
+    if(![Shot]::SetWindowPos($h,[IntPtr]::Zero,0,0,($bounds.Width-$bounds.X),$height,0x16)){throw 'Cannot restore settings width'}
+    Start-Sleep -Milliseconds 450
+}
 function Check-Hit([int]$x,[int]$y,[int]$expected){
     $point=[IntPtr](($y -shl 16) -bor ($x -band 65535))
     $actual=[Shot]::SendMessage($h,0x84,[IntPtr]::Zero,$point).ToInt32()
@@ -22,23 +111,18 @@ function Check-Chrome {
     [Shot]::SendMessage($h,0xa3,[IntPtr]2,$drag)|Out-Null
     Start-Sleep -Milliseconds 450
     if(![Shot]::IsZoomed($h)){throw 'double click'}
-    Press-Button '还原'
+    Invoke-ControlId 'window.maximize'
     if([Shot]::IsZoomed($h)){throw 'restore'}
-    Press-Button '最大化'
+    Invoke-ControlId 'window.maximize'
     if(![Shot]::IsZoomed($h)){throw 'maximize'}
-    Press-Button '还原'
-    Press-Button '最小化'
+    Invoke-ControlId 'window.maximize'
+    Invoke-ControlId 'window.minimize'
     if(![Shot]::IsIconic($h)){throw 'minimize'}
     [Shot]::ShowWindowAsync($h,9)|Out-Null
     Start-Sleep -Milliseconds 450
-    Press-Button '关闭窗口'
+    Invoke-ControlId 'window.close'
     if(!$p.WaitForExit(3000)){throw 'close'}
     Write-Output "PASS hit zones, double click, restore, maximize, minimize, close"
-}
-function Invoke-ControlId([string]$id){
-    $control=Find-StaticControl Button $id
-    $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Start-Sleep -Milliseconds 250
 }
 $oldConfig=$env:LATTIDE_CONFIG
 $oldTheme=$env:LATTIDE_APPEARANCE
@@ -57,120 +141,137 @@ try{
         }until($h -ne [IntPtr]::Zero)
         Start-Sleep -Milliseconds 850
         $root=[Windows.Automation.AutomationElement]::FromHandle($h)
-        Find-Control Slider '聚焦不透明度'|Out-Null
-        Find-StaticControl Button 'border-inactive'|Out-Null
-        Find-StaticControl Button 'border-active'|Out-Null
-        Save-Window "global-$theme"
-        # Off-screen sections only join the accessibility tree near the viewport.
-        $condition=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Pane)
-        $pane=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
-        $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
-        $scroll.SetScrollPercent(-1,55)
-        Start-Sleep -Milliseconds 400
-        foreach($id in 'tabs-stacked','tabs-preview-one','tabs-preview-many','tabs-indicator','tabs-hidden','tabs-stacked','tabs-mica'){
-            $tab=Find-StaticControl Button $id
-            $tab.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-            Start-Sleep -Milliseconds 220
-        }
-        Save-Window "column-tabs-$theme"
-        $scroll.SetScrollPercent(-1,28)
-        Start-Sleep -Milliseconds 400
         $before=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
-        $original=(Find-StaticControl Button 'border-inactive').Current.Name
-        Invoke-ControlId 'border-inactive'
-        Invoke-ControlId 'color-picker-swatch-3'
+        Invoke-WidgetControl 'nav-layout'
+        foreach($id in 'layout-tiling','layout-widths','layout-workspaces','layout-tabs'){
+            Show-SettingView $id
+        }
+        foreach($id in 'tabs-stacked','tabs-preview-one','tabs-preview-many','tabs-indicator','tabs-hidden','tabs-stacked','tabs-mica'){
+            Invoke-WidgetControl $id
+        }
+        Save-SettingView 'column-tabs-stacked'
+        Invoke-WidgetControl 'nav-windows'
+        Get-WidgetControl 'opacity-active' Group | Out-Null
+        Save-SettingView 'window-material'
+        Show-SettingView 'window-animation'
+        Show-SettingView 'window-frame'
+        $original=(Get-WidgetControl 'border-inactive').Current.Name
+        Invoke-WidgetControl 'border-inactive'
+        Invoke-WidgetControl 'color-picker-swatch-3'
         Start-Sleep -Milliseconds 650
         Find-StaticControl Button 'color-picker-confirm' | Out-Null
         if((Find-StaticControl Text 'color-picker-value').Current.Name -ne '#FB7185'){throw 'preset preview'}
-        Invoke-ControlId 'color-picker-cancel'
+        Invoke-WidgetControl 'color-picker-cancel'
         if((Find-StaticControl Button 'border-inactive').Current.Name -ne $original){throw 'cancel changed draft'}
-        Invoke-ControlId 'border-active'
-        Invoke-ControlId 'color-picker-swatch-2'
-        Invoke-ControlId 'color-picker-confirm'
+        Invoke-WidgetControl 'border-active'
+        Invoke-WidgetControl 'color-picker-swatch-2'
+        Invoke-WidgetControl 'color-picker-confirm'
         if((Find-StaticControl Button 'border-active').Current.Name -notmatch '#A78BFA'){throw 'confirm did not update draft'}
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'picker wrote before save'}
         Write-Output "PASS $theme border color preview, cancel and confirm"
-        $pane=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
-        $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
-        $scroll.SetScrollPercent(-1,0)
-        Start-Sleep -Milliseconds 400
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'mode = "stacked"'){throw 'Preview wrote tabs before save'}
-        Invoke-ControlId 'nav-theme'
+        Invoke-WidgetControl 'nav-desktop'
+        Show-SettingView 'desktop-theme'
         foreach($id in 'theme-yunagi','theme-minamo','theme-yunagi'){
             $choice=Find-StaticControl Button $id
             $choice.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             Start-Sleep -Milliseconds 200
         }
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'theme = "yunagi"'){throw 'Preview wrote theme before save'}
-        Save-Window "themes-$theme"
-        Invoke-ControlId 'theme-background'
-        Invoke-ControlId 'color-picker-swatch-1'
-        Invoke-ControlId 'color-picker-cancel'
+        if ((Find-StaticControl Text 'theme-changes').Current.Name -notmatch 'Minamo.*Yunagi') { throw 'Missing preset change' }
+        Save-SettingView 'theme-yunagi'
+        Invoke-WidgetControl 'theme-background'
+        Invoke-WidgetControl 'color-picker-swatch-1'
+        Invoke-WidgetControl 'color-picker-cancel'
         if((Find-StaticControl Button 'theme-background').Current.Name -notmatch '#101117'){throw 'theme cancel'}
-        Invoke-ControlId 'theme-restore'
+        Invoke-WidgetControl 'theme-restore'
         if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#76DACC'){throw 'restore saved theme'}
-        Invoke-ControlId 'theme-undo'
+        Invoke-WidgetControl 'theme-undo'
         if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#B7B9DF'){throw 'undo theme'}
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'theme wrote before save'}
         Write-Output "PASS $theme preview, cancel, restore and undo"
-        Invoke-ControlId 'nav-bar'
-        Invoke-ControlId 'bar-panels'
-        Invoke-ControlId 'panel-compact'
+        Invoke-WidgetControl 'desktop-panels'
+        Invoke-WidgetControl 'panel-compact'
         if((Find-StaticControl Text 'panel-sizes').Current.Name -notmatch '328 px'){throw 'compact volume width'}
-        Invoke-ControlId 'volume-mute'
+        Invoke-WidgetControl 'volume-mute'
         Find-StaticControl Button 'volume-unmute' | Out-Null
-        Invoke-ControlId 'volume-unmute'
-        Invoke-ControlId 'panel-reset'
+        Invoke-WidgetControl 'volume-unmute'
+        Invoke-WidgetControl 'panel-reset'
         if((Find-StaticControl Text 'panel-sizes').Current.Name -notmatch '360 px'){throw 'default volume width'}
-        Invoke-ControlId 'panel-wide'
+        Invoke-WidgetControl 'panel-wide'
         Set-SettingSlider 'panel-gap' 12
-        (Find-StaticControl Button 'panel-line').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        (Get-WidgetControl 'panel-line').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
         Start-Sleep -Milliseconds 350
-        Save-Window "panels-$theme"
+        Save-SettingView 'desktop-panels'
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'panel preview wrote before save'}
         Write-Output "PASS $theme panel widths, preview, reset and local mute"
-        Invoke-ControlId 'bar-layout'
-        Invoke-ControlId 'bar-title'
-        Invoke-ControlId 'title-sidebar'
-        Invoke-ControlId 'bar-appearance'
-        Press-Button '悬浮圆角'
-        Find-Control Slider '外边距' |Out-Null
-        Find-Control Slider '状态栏圆角' |Out-Null
-        Save-Window "bar-$theme"
-        Invoke-ControlId 'bar-layout'
-        $pane=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
-        $scroll=$pane.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
-        $scroll.SetScrollPercent(-1,100)
-        Start-Sleep -Milliseconds 450
-        Invoke-ControlId 'bar-build'
-        Invoke-ControlId 'widget-right'
-        Save-Window "build-$theme"
+        Invoke-WidgetControl 'desktop-launcher'
+        Invoke-WidgetControl 'sample-calculator'
+        (Get-WidgetControl 'launcher-icons').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Start-Sleep -Milliseconds 500
+        Save-SettingView 'desktop-launcher'
+        Invoke-WidgetControl 'nav-bar'
+        Save-SettingView 'bar-layout'
+        if(Find-WidgetControl $root 'widget-gap'){throw 'Unexpected inline editor'}
+        # The selected clock exposes the same ContextMenu through UIA and Shift+F10.
+        Invoke-WidgetControl 'widget-menu'
+        Get-WidgetControl 'widget-menu-panels' MenuItem | Out-Null
+        if((Get-WidgetControl 'widget-menu-right' MenuItem).Current.IsEnabled){throw 'Current lane should be disabled'}
+        Save-Window "bar-context-menu-$theme"
+        Invoke-WidgetControl 'widget-menu-settings' MenuItem
+        Get-WidgetControl 'widget-panels' | Out-Null
+        Invoke-WidgetControl 'widget-done'
+        Show-SettingView 'bar-permissions'
+        Invoke-WidgetControl 'bar-layout'
+        Invoke-WidgetControl 'bar-title'
+        Invoke-WidgetControl 'title-sidebar'
+        Save-SettingView 'bar-title'
+        Invoke-WidgetControl 'widget-done'
+        Invoke-WidgetControl 'bar-appearance'
+        Invoke-WidgetControl 'bar-floating'
+        Get-WidgetControl 'bar-margin' Group | Out-Null
+        Get-WidgetControl 'bar-radius' Group | Out-Null
+        Save-SettingView 'bar-appearance'
+        Invoke-WidgetControl 'bar-layout'
+        Invoke-WidgetControl 'bar-build'
+        Invoke-WidgetControl 'widget-right'
+        Save-SettingView 'bar-build'
+        Invoke-WidgetControl 'widget-done'
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match '"build"'){throw 'Build preview wrote configuration'}
-        Invoke-ControlId 'bar-volume'
-        Invoke-ControlId 'widget-right'
-        Invoke-ControlId 'bar-clock'
-        Invoke-ControlId 'widget-middle'
-        Invoke-ControlId 'widget-earlier'
+        Invoke-WidgetControl 'bar-volume'
+        Invoke-WidgetControl 'widget-done'
+        Invoke-WidgetControl 'widget-menu'
+        Invoke-WidgetControl 'widget-menu-right' MenuItem
+        Invoke-WidgetControl 'bar-clock'
+        Invoke-WidgetControl 'widget-middle'
+        Invoke-WidgetControl 'widget-earlier'
+        Get-WidgetControl 'widget-gap' Group | Out-Null
         Set-SettingSlider 'widget-gap' 8
+        Get-WidgetControl 'widget-radius' Group | Out-Null
         Set-SettingSlider 'widget-radius' 8
-        Invoke-ControlId 'widget-background'
-        Invoke-ControlId 'color-picker-swatch-7'
+        $original=(Get-WidgetControl 'widget-background').Current.Name
+        Invoke-WidgetControl 'widget-background'
+        Invoke-WidgetControl 'color-picker-swatch-3'
+        Invoke-WidgetControl 'color-picker-cancel'
+        Get-WidgetControl 'widget-done' | Out-Null
+        if((Get-WidgetControl 'widget-background').Current.Name -ne $original){throw 'Cancelled widget color changed draft'}
+        Invoke-WidgetControl 'widget-background'
+        Invoke-WidgetControl 'color-picker-swatch-7'
         Start-Sleep -Milliseconds 600
-        Invoke-ControlId 'color-picker-confirm'
+        if((Find-StaticControl Text 'color-picker-value').Current.Name -ne '#414855'){throw 'Widget color preview'}
+        Save-Window "bar-clock-color-$theme"
+        Invoke-WidgetControl 'color-picker-confirm'
         if((Find-StaticControl Button 'widget-background').Current.Name -notmatch '#414855'){throw 'Widget color'}
-        Save-Window "widgets-$theme"
+        Save-SettingView 'bar-clock'
+        Invoke-WidgetControl 'widget-done'
+        Invoke-WidgetControl 'bar-clock'
+        if((Get-WidgetControl 'widget-background').Current.Name -notmatch '#414855'){throw 'Color lost after dismissing dialog'}
+        Invoke-WidgetControl 'widget-done'
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'widget_styles'){throw 'Preview wrote widget styles before save'}
         Write-Output "PASS $theme move, reorder and style clock"
-        Press-Button '启动器'
-        $sample=Find-StaticControl Button 'sample-calculator'
-        $sample.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        Start-Sleep -Milliseconds 220
-        $toggle=Find-StaticControl Button 'launcher-icons'
-        $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-        Start-Sleep -Milliseconds 350
-        Save-Window "launcher-settings-$theme"
-        Press-Button '窗口'
-        Invoke-ControlId 'settings-save'
+        Invoke-WidgetControl 'nav-windows'
+        Invoke-WidgetControl 'window-frame'
+        Invoke-WidgetControl 'settings-save'
         $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
         if($shell -notmatch 'active_border = "#A78BFA"' -or $shell -match '#FB7185'){throw 'saved colors'}
         if($shell -notmatch 'title_action = "sidebar"'){throw 'Missing title click behavior'}
@@ -183,32 +284,64 @@ try{
 
         if($shell -notmatch '(?s)\[tabs\].*mode = "stacked"' -or $shell -notmatch 'backdrop = "mica"'){throw 'Missing column style'}
         Write-Output "PASS $theme tab preview and saved layout"
-        # A change can invalidate the UIA element before the next single step.
-        for($i=0;$i -lt 15;$i++){
-            $radius=Find-Control Slider '窗口圆角'
-            $range=$radius.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
-            if($range.Current.Value -eq 19){break}
-            $range.SetValue(19)
-            Start-Sleep -Milliseconds 120
-        }
-        Start-Sleep -Milliseconds 300
-        if($range.Current.Value -ne 19){throw 'radius slider'}
-        Find-Control Text '圆角 19 px · 材质示意' | Out-Null
-        if((Test-Path $env:LATTIDE_CONFIG) -and ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'corner_radius = 19')){throw 'preview wrote config'}
-        Save-Window "radius-$theme"
-        Press-Button '重新加载'
-        Press-Button '应用分组'
-        Find-Control Edit '程序列表'|Out-Null
-        Save-Window "groups-$theme"
-        Press-Button '失焦云母'
-        Press-Button '应用规则'
-        Find-Control Edit '程序文件名'|Out-Null
-        Save-Window "rules-$theme"
-        Press-Button '下一条'
-        Press-Button '聚焦云母'
-        Invoke-ControlId 'settings-save'
-        if(!([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match '(?s)inactive_backdrop = "mica".*WindowsTerminal.exe.*active_backdrop = "mica"')){throw "save"}
+        Set-SettingSlider 'corner-radius' 19
+        if((Find-StaticControl Text 'window-preview-status').Current.Name -notmatch '19 px'){throw 'radius preview'}
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'corner_radius = 19'){throw 'preview wrote config'}
+        Save-SettingView 'window-radius'
+        Invoke-WidgetControl 'settings-reload'
+        Invoke-WidgetControl 'nav-rules'
+        Show-SettingView 'rules-groups'
+        Invoke-WidgetControl 'group-edit-0'
+        Get-WidgetControl 'apps' Edit | Out-Null
+        Save-SettingView 'group-match'
+        Invoke-WidgetControl 'rule-effects'
+        Invoke-WidgetControl 'material-inactive-mica'
+        Save-SettingView 'group-effects'
+        Invoke-WidgetControl 'rule-confirm'
+        Invoke-WidgetControl 'rules-apps'
+        Save-SettingView 'rules-apps'
+        Invoke-WidgetControl 'rule-add'
+        Invoke-WidgetControl 'rule-cancel'
+        if(Find-WidgetControl $root 'rule-edit-2'){throw 'Cancelled rule was inserted'}
+        Invoke-WidgetControl 'rule-edit-1'
+        Get-WidgetControl 'exe' Edit | Out-Null
+        Save-SettingView 'rule-opening'
+        Invoke-WidgetControl 'rule-effects'
+        Invoke-WidgetControl 'material-active-mica'
+        Save-SettingView 'rule-effects'
+        Invoke-WidgetControl 'rule-confirm'
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $shell){throw 'Dialog confirmation wrote configuration'}
+        Invoke-WidgetControl 'settings-save'
+        $saved=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+        if($saved -notmatch '(?s)inactive_backdrop = "mica".*WindowsTerminal.exe.*active_backdrop = "mica"'){throw "save"}
         Write-Output "PASS $theme settings and per-app save"
+
+        # Exercise editors on unsaved templates. Never start or authorize code.
+        Invoke-WidgetControl 'nav-bar'
+        foreach($id in 'bar-library','library-builtins','library-templates','custom-counter','custom-manage','custom-panel','node-style','custom-actions','custom-data','custom-script-tab'){
+            Show-SettingView $id
+        }
+        Show-SettingView 'custom-script-help'
+        foreach($id in 'bar-layout','bar-library','custom-export'){
+            if(Find-WidgetControl $root $id){throw "Unexpected detail control: $id"}
+        }
+        Invoke-WidgetControl 'custom-place'
+        Invoke-WidgetControl 'bar-library'
+        Show-SettingView 'library-mine'
+        Invoke-WidgetControl 'library-templates'
+        Invoke-WidgetControl 'custom-tsx'
+        Save-SettingView 'tsx-properties'
+        Show-SettingView 'tsx-show-popup'
+        Show-SettingView 'tsx-show-sidebar'
+        Invoke-WidgetControl 'tsx-show-bar'
+        Invoke-WidgetControl 'custom-actions'
+        Save-SettingView 'tsx-actions'
+        Invoke-WidgetControl 'custom-data'
+        Save-SettingView 'tsx-data'
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $saved){throw 'Template previews wrote configuration'}
+        Invoke-WidgetControl 'settings-reload'
+        Save-ShortcutView
+        Save-CompactViews
         Check-Chrome
     }finally{
         if(!$p.HasExited){$p.CloseMainWindow()|Out-Null; if(!$p.WaitForExit(2500)){$p.Kill()}}

@@ -1,6 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Bin)
 $ErrorActionPreference="Stop"
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot/test-windows.ps1"
 if([Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero){throw "Exit the running Lattide instance first."}
 $previous=$env:LATTIDE_CONFIG

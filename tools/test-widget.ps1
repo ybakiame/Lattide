@@ -5,30 +5,58 @@ function Find-WidgetControl($owner, [string]$id) {
     $owner.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
-function Set-EditorScroll([double]$percent) {
+function Get-EditorScroll {
     $paneCondition = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Pane)
-    foreach ($pane in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $paneCondition)) {
+    # A long rule list can also scroll underneath the modal.
+    $owner = Find-WidgetControl $root 'rule-dialog'
+    if (!$owner) { $owner = Find-WidgetControl $root 'widget-dialog' }
+    if (!$owner) { $owner = $root }
+    foreach ($pane in $owner.FindAll([Windows.Automation.TreeScope]::Descendants, $paneCondition)) {
         $scroll = $null
         if ($pane.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
-            $scroll.SetScrollPercent(-1, $percent)
-            Start-Sleep -Milliseconds 350
-            return
+            return $scroll
         }
     }
 }
 
-function Get-WidgetControl([string]$id) {
-    foreach ($percent in -1, 0, 50, 100) {
-        if ($percent -ge 0) { Set-EditorScroll $percent }
-        $control = Find-WidgetControl $root $id
-        if ($control) { return $control }
+function Set-EditorScroll([double]$percent) {
+    $scroll = Get-EditorScroll
+    if ($scroll) {
+        $scroll.SetScrollPercent(-1, $percent)
+        Start-Sleep -Milliseconds 350
     }
-    throw "Missing setting $id"
 }
 
-function Invoke-WidgetControl([string]$id) {
-    $control = Get-WidgetControl $id
+# Cover the content with overlapping viewports. The scroll range excludes the
+# visible area, while VerticalViewSize is relative to the whole document.
+function Get-EditorPositions {
+    0
+    $scroll = Get-EditorScroll
+    if (!$scroll) { return }
+    $size = $scroll.Current.VerticalViewSize
+    if ($size -le 0 -or $size -ge 100) { return }
+    $steps = [Math]::Ceiling((100 - $size) / ($size * 0.85))
+    for ($i = 1; $i -le $steps; $i++) { 100.0 * $i / $steps }
+}
+
+function Get-WidgetControl([string]$id, [string]$type = 'Button') {
+    $control = Find-WidgetControl $root $id
+    if (!$control -or $control.Current.IsOffscreen) {
+        foreach ($percent in Get-EditorPositions) {
+            Set-EditorScroll $percent
+            $control = Find-WidgetControl $root $id
+            if ($control -and !$control.Current.IsOffscreen) { break }
+        }
+    }
+    if (!$control -or $control.Current.ControlType.ProgrammaticName -ne "ControlType.$type") {
+        throw "Missing $type $id"
+    }
+    return $control
+}
+
+function Invoke-WidgetControl([string]$id, [string]$type = 'Button') {
+    $control = Get-WidgetControl $id $type
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 300
 }

@@ -1,7 +1,7 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Bin,[string]$Screenshots)
 # Exercise a private demo only. Never send input or quit to an existing manager.
 $ErrorActionPreference='Stop'
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot/test-windows.ps1"
 . "$PSScriptRoot/test-ui.ps1"
 . "$PSScriptRoot/test-widget.ps1"

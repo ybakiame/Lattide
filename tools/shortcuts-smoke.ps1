@@ -1,6 +1,6 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Bin,[string]$Screenshots,[string]$LegacyConfig,[ValidateSet("light","dark")][string]$Theme="dark")
 $ErrorActionPreference="Stop"
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 foreach($exe in "lattide.exe","lattide-settings.exe"){
     $pe=[IO.File]::ReadAllBytes((Join-Path $Bin $exe))
     $offset=[BitConverter]::ToInt32($pe,60)
@@ -29,10 +29,10 @@ function Open-UI([string]$title){
  Start-Sleep -Milliseconds 400
 }
 function Edit-Key([string]$key){
- $box=Find-Control Edit '组合键'
+ $box=Find-StaticControl Edit 'shortcut'
  $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($key)
  Start-Sleep -Milliseconds 150
- Press-Button '保存快捷键'
+ Invoke-ControlId 'shortcut-save'
 }
 if((Manager-Window) -ne [IntPtr]::Zero -or (Get-Process lattide-settings -ErrorAction SilentlyContinue)){throw 'Close Lattide first'}
 $oldConfig=$env:LATTIDE_CONFIG
@@ -62,22 +62,23 @@ try{
  Send-Command 67
  Open-UI 'Lattide · 控制中心'
  Save-Window "center-$Theme"
- Press-Button '暂停效果'
+ Invoke-ControlId 'center-pause'
  Wait-Condition { ([ControlWindow]::GetProp($ctrl,"lattide.state.v1").ToInt32() -band 16) -ne 0 } "pause"
  Start-Sleep -Milliseconds 550
- Press-Button '恢复效果'
- Press-Button '2'
+ Invoke-ControlId 'center-resume'
+ Invoke-ControlId 'center-ws-two'
  Wait-Condition { [ControlWindow]::GetProp($ctrl,"lattide.state.v1").ToInt32() -eq 2 } "workspace IPC"
  Send-Command 49
  Send-Command 13
  Open-UI 'Lattide · 应用启动器'
  Save-Window "launcher-$Theme"
- $search=Find-Control Edit '搜索应用'
+ $search=Find-StaticControl Edit 'launcher-query'
  $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("Lattide Test")
  Start-Sleep -Milliseconds 450
- Press-Button 'Lattide Test Settings'
+ if((Find-StaticControl Button 'app-first').Current.Name -ne 'Lattide Test Settings'){throw 'Unexpected launcher result'}
+ Invoke-ControlId 'app-first'
  Open-UI 'Lattide · 桌面设置'
- Press-Button '关闭窗口'
+ Invoke-ControlId 'window.close'
  Write-Output "PASS center IPC, pause/resume, workspace switch, launcher search and start"
  Send-Command 47
  Open-UI 'Lattide · 快捷键总览'
@@ -89,24 +90,28 @@ try{
  if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match '(?m)^focus_left'){throw 'duplicate saved'}
  Edit-Key 'Ctrl+Shift+F9'
  Wait-Condition { [ControlWindow]::GetProp($ctrl,"lattide.key.72").ToInt32() -eq (6*65536+120) } "live rebind"
- Press-Button '恢复默认'
+ Invoke-ControlId 'shortcut-reset'
  Wait-Condition { [ControlWindow]::GetProp($ctrl,"lattide.key.72").ToInt32() -eq (3*65536+72) } "reset"
- Press-Button '关闭窗口'
+ Invoke-ControlId 'window.close'
  Send-Command 80
  Open-UI 'Lattide · 桌面设置'
  if($LegacyConfig -and [IO.File]::ReadAllText($env:LATTIDE_CONFIG) -notmatch '\[\[groups\]\]'){
-    Press-Button '应用分组'
-    Press-Button '载入四组预设'
-    Press-Button '保存'
+    Invoke-ControlId 'nav-rules'
+    Invoke-ControlId 'rules-groups'
+    Invoke-ControlId 'group-presets'
+    Invoke-ControlId 'group-edit-0'
+    Find-StaticControl Edit 'apps' | Out-Null
+    Invoke-ControlId 'rule-cancel'
+    Invoke-ControlId 'settings-save'
     if(([regex]::Matches([IO.File]::ReadAllText($env:LATTIDE_CONFIG),'\[\[groups\]\]')).Count -ne 4){throw 'presets'}
-    Press-Button '全局'
  }
- Press-Button '状态栏'
- (Find-Control Button '顶部状态栏').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+ Invoke-ControlId 'nav-bar'
+ Invoke-ControlId 'bar-appearance'
+ (Find-StaticControl Button 'bar').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
  Start-Sleep -Milliseconds 300
- Press-Button '保存'
+ Invoke-ControlId 'settings-save'
  Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -eq [IntPtr]::Zero } "bar off"
- Press-Button '退出 Lattide'
+ Invoke-ControlId 'settings-quit'
  if(!$p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw "exit"}
  Write-Output "PASS global overview, 43 actions, duplicate check, live remap, reset, exit without bar"
 }finally{

@@ -1,6 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Bin)
 $ErrorActionPreference="Stop"
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot\test-windows.ps1"
 Add-Type @'
 using System;

@@ -3,13 +3,14 @@
     [string]$Screenshots
 )
 $ErrorActionPreference = 'Stop'
-$Bin = (Resolve-Path -LiteralPath $Bin).Path
+$Bin = (Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot/test-ui.ps1"
 . "$PSScriptRoot/test-widget.ps1"
-if ($Screenshots) {
-    [void][IO.Directory]::CreateDirectory($Screenshots)
-    $Screenshots = (Resolve-Path -LiteralPath $Screenshots).ProviderPath
+if (!$Screenshots) {
+    $Screenshots = Join-Path $PSScriptRoot '../.tmp/artifacts/screenshots/widget-editor'
 }
+[void][IO.Directory]::CreateDirectory($Screenshots)
+$Screenshots = (Resolve-Path -LiteralPath $Screenshots).ProviderPath
 
 # Every operation is scoped to this test window or its own native file dialog.
 # Do not send keystrokes to the foreground, use the clipboard or control the WM.
@@ -129,12 +130,14 @@ try {
             Save-Window "editor-script-$theme"
             if ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before) { throw 'Preview modified disk' }
             Test-WidgetCount 1 1
+            Invoke-WidgetControl 'custom-manage'
             Invoke-WidgetControl 'custom-export'
             Set-WidgetFile $share
             $package = [IO.File]::ReadAllText($share)
             if ($package -match 'script_enabled\s*=\s*true|widget_sources' -or $package -notmatch 'state\.n' -or $package -notmatch '新条目') { throw 'Incorrect widget export' }
             Invoke-WidgetControl 'custom-duplicate'
             Test-WidgetCount 2 1
+            Invoke-WidgetControl 'custom-place'
             Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'custom-import'
             Set-WidgetFile $share
@@ -143,15 +146,27 @@ try {
             Save-Window "editor-actions-$theme"
             Invoke-WidgetControl 'custom-basic'
             Invoke-WidgetControl 'custom-place'
-            Invoke-WidgetControl 'bar-custom-widget_3'
+            Invoke-WidgetControl 'bar-custom-2'
             Invoke-WidgetControl 'widget-left'
+            Save-Window "editor-placement-$theme"
+            Invoke-WidgetControl 'widget-done'
             Save-Window "editor-board-$theme"
             Test-WidgetCount 3 1
             if ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -notmatch '(?m)^widgets_left\s*=\s*\[[^\]]*"custom\.widget_3"') { throw 'Missing placement' }
+            Invoke-WidgetControl 'widget-menu'
+            Get-WidgetControl 'widget-menu-edit' MenuItem | Out-Null
+            Save-Window "editor-custom-menu-$theme"
+            Invoke-WidgetControl 'widget-menu-edit' MenuItem
+            Get-WidgetControl 'custom-panel' | Out-Null
+            Invoke-WidgetControl 'custom-place'
             Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'library-mine'
             Save-Window "mine-$theme"
-            Invoke-WidgetControl 'library-edit-widget_3'
+            Invoke-WidgetControl 'library-edit-2'
+            Invoke-WidgetControl 'custom-manage'
+            Invoke-WidgetControl 'custom-remove'
+            Save-Window "editor-confirm-$theme"
+            Invoke-WidgetControl 'custom-cancel'
             Invoke-WidgetControl 'custom-remove'
             Invoke-WidgetControl 'custom-confirm'
             Test-WidgetCount 2 1
@@ -171,6 +186,13 @@ try {
                 Start-Sleep -Milliseconds 150
             }
             Save-Window "editor-tsx-$theme"
+            Invoke-WidgetControl 'custom-actions'
+            if (Find-WidgetControl $root 'tsx-stop') { throw 'Preview leaked into actions' }
+            Save-Window "editor-tsx-actions-$theme"
+            Invoke-WidgetControl 'custom-data'
+            Save-Window "editor-tsx-data-$theme"
+            Invoke-WidgetControl 'tsx-properties'
+            Get-WidgetControl 'tsx-stop' | Out-Null
             if ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before) { throw 'Preview modified disk' }
             (Get-WidgetControl 'tsx-enable').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
             Start-Sleep -Milliseconds 300
@@ -178,6 +200,7 @@ try {
             $saved = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
             if ($saved -notmatch '(?m)^\[custom_widgets\.tsx\]' -or [regex]::Matches($saved,'(?m)^script_enabled\s*=\s*true').Count -ne 2) { throw 'TSX grant missing' }
             $shared = Join-Path $temp 'shared.toml'
+            Invoke-WidgetControl 'custom-manage'
             Invoke-WidgetControl 'custom-export'
             Set-WidgetFile $shared
             $package = [IO.File]::ReadAllText($shared)

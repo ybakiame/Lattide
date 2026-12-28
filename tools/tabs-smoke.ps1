@@ -1,7 +1,7 @@
 # Run from a foreground Windows PowerShell. No physical mouse or keyboard input.
 param([Parameter(Mandatory=$true)][string]$Bin)
 $ErrorActionPreference="Stop"
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot/test-windows.ps1"
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type @'

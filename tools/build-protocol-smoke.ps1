@@ -1,7 +1,7 @@
 # Exercise a real reader with isolated input, without starting the manager.
 param([Parameter(Mandatory=$true)][string]$Bin)
 $ErrorActionPreference='Stop'
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 $old=$env:LATTIDE_CONFIG
 $env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
 $feed=$env:LATTIDE_CONFIG+'.build.json'

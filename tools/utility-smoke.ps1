@@ -1,7 +1,7 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Bin,[string]$Screenshots,[ValidateSet('light','dark')][string]$Theme='dark')
 # Inspect the real audio endpoint without changing volume or mute state.
 $ErrorActionPreference='Stop'
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot/test-windows.ps1"
 . "$PSScriptRoot/test-ui.ps1"
 if(Get-Process -Name lattide,lattide-settings -ErrorAction SilentlyContinue){throw 'Exit Lattide first'}

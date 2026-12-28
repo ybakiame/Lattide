@@ -10,6 +10,7 @@ public class Shot {
  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int command);
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out System.Drawing.Rectangle r);
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
@@ -37,6 +38,11 @@ function Find-Control([string]$type,[string]$label){
 function Press-Button([string]$label){
     $button=Find-Control Button $label
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 350
+}
+function Invoke-ControlId([string]$id){
+    $control=Find-StaticControl Button $id
+    $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 350
 }
 function Find-StaticControl([string]$type,[string]$id){

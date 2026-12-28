@@ -1,7 +1,7 @@
 # Launch an isolated demo. Only a child of this script's own manager may be killed.
 param([Parameter(Mandatory=$true)][string]$Bin)
 $ErrorActionPreference='Stop'
-$Bin=(Resolve-Path $Bin).Path
+$Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath
 . "$PSScriptRoot/test-windows.ps1"
 $ctl="$Bin\lattidectl.exe"
 $exe="$Bin\lattide.exe"
