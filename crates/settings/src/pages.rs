@@ -1,122 +1,163 @@
 mod bar_editor;
 mod custom;
 mod panels;
-pub mod themes;
+mod themes;
 mod widget_preview;
 use crate::ui::*;
-use ::ui::{icon, nav::nav_group_header, scaled_text};
+use ::ui::{icon, scaled_text};
 use lattide_config::Config;
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
+    Layout,
     Windows,
-    Theme,
+    Rules,
     Bar,
-    Launcher,
+    Desktop,
 }
+
+use icon::icons;
+const DESTINATIONS: [(Page, &str, &str, &str); 5] = [
+    (Page::Layout, "nav-layout", "布局", icons::COLUMNS),
+    (Page::Windows, "nav-windows", "窗口", icons::LAYERS),
+    (Page::Rules, "nav-rules", "规则", icons::LIST),
+    (Page::Bar, "nav-bar", "状态栏", icons::SLIDERS),
+    (Page::Desktop, "nav-desktop", "桌面", icons::PALETTE),
+];
 
 pub fn sidebar(
     page: Signal<Page>,
-    keys: impl Fn() + Copy + 'static,
+    keys: impl Fn() + 'static,
     footer: impl IntoElement,
 ) -> impl IntoElement {
-    let dest = move |label, glyph, target| {
-        nav_button(
-            label,
-            glyph,
-            move || page.get() == target,
-            move || page.set(target),
-        )
-    };
+    use ::ui::button::nav_button_named;
     view()
-        .w(px(212.))
+        .w(px(188.))
         .flex_shrink_0()
         .bg(move || palette().sidebar)
         .border_r_1()
         .border_color(move || palette().hairline)
         .px_3()
         .py_4()
-        .gap_4()
+        .gap_3()
         .child(
             view()
-                .flex_1()
-                .min_h_0()
-                .gap_4()
-                .child(
-                    view()
-                        .gap_1()
-                        .child(nav_group_header(palette, "桌面设置"))
-                        .child(dest("窗口", icon::icons::COLUMNS, Page::Windows))
-                        .child(::ui::button::nav_button_named(
-                            palette,
-                            "nav-theme",
-                            "主题",
-                            icon::icons::PALETTE,
-                            move || page.get() == Page::Theme,
-                            move || page.set(Page::Theme),
-                        ))
-                        .child(::ui::button::nav_button_named(
-                            palette,
-                            "nav-bar",
-                            "状态栏",
-                            icon::icons::SLIDERS,
-                            move || page.get() == Page::Bar,
-                            move || page.set(Page::Bar),
-                        ))
-                        .child(dest("启动器", icon::icons::SEARCH, Page::Launcher)),
-                )
-                .child(
-                    view()
-                        .gap_1()
-                        .child(nav_group_header(palette, "快捷入口"))
-                        .child(nav_button("快捷键", icon::icons::COMMAND, || false, keys)),
-                ),
+                .gap_1()
+                .children(DESTINATIONS.map(|(target, id, label, glyph)| {
+                    nav_button_named(
+                        palette,
+                        id,
+                        label,
+                        glyph,
+                        move || page.get() == target,
+                        move || page.set(target),
+                    )
+                })),
         )
+        .child(::ui::chrome::hairline_h(palette))
+        .child(nav_button_named(
+            palette,
+            "nav-shortcuts",
+            "快捷键",
+            icons::COMMAND,
+            || false,
+            keys,
+        ))
+        .child(view().flex_1())
         .child(footer)
 }
 
 pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoElement {
-    let tab = move |label, target| {
-        button(
-            label,
-            move || page.get() == target,
-            move || page.set(target),
-        )
-    };
     view()
         .flex_row()
         .items_center()
-        .px_5()
-        .py_2p5()
+        .px_4()
+        .py_2()
         .gap_2()
         .flex_shrink_0()
         .border_b_1()
         .border_color(move || palette().hairline)
         .bg(move || palette().sidebar)
-        .child(tab("窗口", Page::Windows))
-        .child(labelled_button(
-            "主题",
-            "nav-theme",
-            "主题",
-            move || page.get() == Page::Theme,
-            move || page.set(Page::Theme),
-        ))
-        .child(labelled_button(
-            "状态栏",
-            "nav-bar",
-            "状态栏",
-            move || page.get() == Page::Bar,
-            move || page.set(Page::Bar),
-        ))
-        .child(tab("启动器", Page::Launcher))
+        .child(
+            option_group(palette).children(DESTINATIONS.map(|(target, id, label, _)| {
+                option_button(
+                    palette,
+                    id,
+                    label,
+                    move || page.get() == target,
+                    move || page.set(target),
+                )
+            })),
+        )
         .child(view().flex_1())
-        .child(button("快捷键", || false, keys))
+        .child(named_button("快捷键", "nav-shortcuts", || false, keys))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum DesktopTab {
+    Theme,
+    Panels,
+    Launcher,
+}
+
+pub fn desktop(
+    draft: Signal<Config>,
+    saved: Signal<Config>,
+    undo: Signal<Option<lattide_config::Appearance>>,
+    active: Signal<DesktopTab>,
+) -> impl IntoElement {
+    use DesktopTab::*;
+    settings_page(
+        "桌面",
+        active,
+        [
+            (Theme, "desktop-theme", "主题"),
+            (Panels, "desktop-panels", "面板"),
+            (Launcher, "desktop-launcher", "启动器"),
+        ],
+        move |tab| match tab {
+            Theme => themes::page(draft, saved, undo).into_element(),
+            Panels => panels::editor(draft).into_element(),
+            Launcher => launcher(draft).into_element(),
+        },
+    )
+}
+
+fn bar_sample(draft: Signal<Config>) -> impl IntoElement {
+    let enabled = move || draft.with(|c| c.bar);
+    let floating = move || draft.with(|c| c.bar_floating);
+    let colors = move || draft.with(|c| lattide_desktop_shell::bar_palette(c.appearance()));
+    let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
+    when(enabled, move || {
+        let inset = move || {
+            px(if floating() {
+                draft.with(|c| c.bar_margin as f32)
+            } else {
+                0.
+            })
+        };
+        view()
+            .mt(inset)
+            .mx(inset)
+            .h(px(38.))
+            .bg(move || color(colors().base))
+            .rounded(move || {
+                px(if floating() {
+                    draft.with(|c| c.bar_radius as f32)
+                } else {
+                    0.
+                })
+            })
+            .flex_row()
+            .items_center()
+            .px_2()
+            .overflow_hidden()
+            .child(bar_editor::preview(draft))
+    })
 }
 
 fn desktop_preview(draft: Signal<Config>) -> impl IntoElement {
-    let enabled = move || draft.with(|c| c.bar);
-    let floating = move || draft.with(|c| c.bar_floating);
     let colors = move || draft.with(|c| lattide_desktop_shell::bar_palette(c.appearance()));
     let color = |rgb| AdaptiveColor::rgb(rgb, rgb);
     let tile = move |focused: bool| {
@@ -160,48 +201,15 @@ fn desktop_preview(draft: Signal<Config>) -> impl IntoElement {
                     }),
             )
     };
-    view()
-        .rounded_xl()
-        .border_1()
-        .border_color(move || palette().hairline)
-        .bg(move || palette().primary.opacity(0.18))
-        .overflow_hidden()
-        .h(px(148.))
-        .child(when(enabled, move || {
-            let inset = move || {
-                px(if floating() {
-                    draft.with(|c| c.bar_margin as f32)
-                } else {
-                    0.
-                })
-            };
-            view()
-                .mt(inset)
-                .mx(inset)
-                .h(px(38.))
-                .bg(move || color(colors().base))
-                .rounded(move || {
-                    px(if floating() {
-                        draft.with(|c| c.bar_radius as f32)
-                    } else {
-                        0.
-                    })
-                })
-                .flex_row()
-                .items_center()
-                .px_2()
-                .overflow_hidden()
-                .child(bar_editor::preview(draft))
-        }))
-        .child(
-            view()
-                .flex_row()
-                .flex_1()
-                .gap_3()
-                .p_3()
-                .child(tile(true))
-                .child(tile(false)),
-        )
+    preview_frame().h(px(148.)).child(bar_sample(draft)).child(
+        view()
+            .flex_row()
+            .flex_1()
+            .gap_3()
+            .p_3()
+            .child(tile(true))
+            .child(tile(false)),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -210,10 +218,10 @@ enum BarTab {
     Library,
     Details,
     Appearance,
-    Panels,
+    Permissions,
 }
 
-pub fn bar(draft: Signal<Config>) -> impl IntoElement {
+pub fn bar(draft: Signal<Config>, open_panels: impl Fn() + Copy + 'static) -> impl IntoElement {
     use BarTab::*;
     use lattide_config::Widget;
     let active = signal(Layout);
@@ -230,73 +238,46 @@ pub fn bar(draft: Signal<Config>) -> impl IntoElement {
             }
         }
     });
-    let tab = move |id, label, target| {
-        option_button(
-            palette,
-            id,
-            label,
-            move || active.get() == target || (target == Layout && active.get() == Details),
-            move || active.set(target),
-        )
-    };
-    view()
-        .flex_1()
-        .min_h_0()
-        .max_w(px(760.))
-        .child(
-            view()
-                .px_7()
-                .pt_5()
-                .pb_3()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(view().flex_1().min_w_0().child(::ui::chrome::page_header(
-                    palette,
+    settings_frame()
+        .child(when(
+            move || active.get() != Details,
+            move || {
+                settings_header(
                     "状态栏",
-                    move || -> SharedString {
-                        match active.get() {
-                            Layout => "排列与样式",
-                            Library => "添加与导入",
-                            Details => "编辑组件",
-                            Appearance => "显示与间距",
-                            Panels => "弹窗与侧栏",
-                        }
-                        .into()
-                    },
-                )))
-                .child(
-                    option_group(palette)
-                        .child(tab("bar-layout", "编排", Layout))
-                        .child(tab("bar-library", "组件库", Library))
-                        .child(tab("bar-appearance", "外观", Appearance))
-                        .child(tab("bar-panels", "面板", Panels)),
-                ),
-        )
+                    active,
+                    [
+                        (Layout, "bar-layout", "编排"),
+                        (Library, "bar-library", "组件库"),
+                        (Appearance, "bar-appearance", "外观"),
+                        (Permissions, "bar-permissions", "权限"),
+                    ],
+                )
+            },
+        ))
         .child(dynamic(move || {
             let tab = active.get();
             untracked(|| {
                 let body = match tab {
-                    Layout => bar_editor::editor(draft, selected, active).into_element(),
+                    Details => return library.details().into_element(),
+                    Layout => {
+                        bar_editor::editor(draft, selected, active, open_panels).into_element()
+                    }
                     Library => library.catalog().into_element(),
-                    Details => library.details().into_element(),
                     Appearance => bar_appearance(draft).into_element(),
-                    Panels => panels::editor(draft).into_element(),
+                    Permissions => custom::permissions(draft).into_element(),
                 };
-                scroll()
-                    .flex_1()
-                    .min_h_0()
-                    .child(view().px_7().pt_3().pb_6().child(body))
+                settings_scroll(body).into_element()
             })
         }))
 }
+
 fn bar_appearance(draft: Signal<Config>) -> impl IntoElement {
     let enabled = move || draft.with(|c| c.bar);
     let floating = move || draft.with(|c| c.bar_floating);
-    let mode = move |label, f| {
+    let mode = move |id, label, f| {
         option_button(
             palette,
-            label,
+            id,
             label,
             move || floating() == f,
             move || draft.update(|c| c.bar_floating = f),
@@ -310,8 +291,10 @@ fn bar_appearance(draft: Signal<Config>) -> impl IntoElement {
         move |v| draft.update(|c| c.bar = v),
     )
     .test_id("bar");
-    let preview = desktop_preview(draft);
-    view().gap_6().child(preview).child(
+    let preview = when(enabled, move || {
+        preview_frame().pb_5().child(bar_sample(draft))
+    });
+    view().gap_4().child(preview).child(
         section("显示与布局")
             .child(
                 setting_row(palette, "顶部状态栏", toggle)
@@ -325,8 +308,8 @@ fn bar_appearance(draft: Signal<Config>) -> impl IntoElement {
                             palette,
                             "显示模式",
                             option_group(palette)
-                                .child(mode("贴边", false))
-                                .child(mode("悬浮圆角", true)),
+                                .child(mode("bar-flush", "贴边", false))
+                                .child(mode("bar-floating", "悬浮圆角", true)),
                         )
                         .divided(true),
                     )
@@ -348,16 +331,18 @@ fn bar_appearance(draft: Signal<Config>) -> impl IntoElement {
                     )
                     .child(when(floating, move || {
                         view()
-                            .child(numeric_row(
+                            .child(numeric_row_named(
                                 palette,
+                                "bar-margin",
                                 "外边距",
                                 (2., 32., 1.),
                                 " px",
                                 move || draft.with(|c| c.bar_margin as f64),
                                 move |v| draft.update(|c| c.bar_margin = v as _),
                             ))
-                            .child(numeric_row(
+                            .child(numeric_row_named(
                                 palette,
+                                "bar-radius",
                                 "状态栏圆角",
                                 (2., 18., 1.),
                                 " px",
@@ -369,7 +354,7 @@ fn bar_appearance(draft: Signal<Config>) -> impl IntoElement {
     )
 }
 
-pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
+fn launcher(draft: Signal<Config>) -> impl IntoElement {
     let icons = move || draft.with(|c| c.launcher_icons);
     let toggle = switch(
         palette,
@@ -392,13 +377,7 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
             });
         }
     });
-    let mut preview = view()
-        .gap_2()
-        .p_4()
-        .rounded_xl()
-        .border_1()
-        .border_color(move || palette().hairline)
-        .bg(move || palette().tinted(palette().primary));
+    let mut preview = preview_frame().gap_2().p_4();
     let cursor = signal(0);
     for (i, (id, name)) in [
         ("sample-notes", "记事本"),
@@ -427,26 +406,21 @@ pub fn launcher(draft: Signal<Config>) -> impl IntoElement {
             .on_press(move || cursor.set(i)),
         );
     }
-    scroll().flex_1().min_h_0().child(
-        view()
-            .px_7()
-            .py_6()
-            .gap_6()
-            .max_w(px(760.))
-            .child(::ui::chrome::page_header(
-                palette,
-                "应用启动器",
-                "点击示例预览选中效果，不会启动应用",
-            ))
-            .child(preview)
-            .child(
-                section("搜索结果").child(
-                    setting_row(palette, "显示应用图标", toggle)
-                        .help("保存后，下次打开启动器时生效")
-                        .divided(true),
-                ),
+    view()
+        .gap_4()
+        .child(preview)
+        .child(
+            text("点击示例只预览选中效果。")
+                .text_size(scaled_text(13.5))
+                .text_color(move || palette().muted),
+        )
+        .child(
+            section("应用启动器").child(
+                setting_row(palette, "显示应用图标", toggle)
+                    .help("保存后，下次打开启动器时生效")
+                    .divided(true),
             ),
-    )
+        )
 }
 
 #[cfg(test)]
@@ -459,7 +433,7 @@ mod widget_tests {
             .id("bar-harness")
             .content(|| {
                 let draft = signal(Config::parse(lattide_config::DEFAULT).unwrap());
-                bar(draft)
+                bar(draft, || {})
             })
             .into_element()
     }
@@ -477,6 +451,7 @@ mod widget_tests {
         app.press("id:widget-right").unwrap();
         app.wait_for_within("CPU 12%", wait).unwrap();
         app.press("id:widget-earlier").unwrap();
+        app.press("id:widget-done").unwrap();
         app.press("id:bar-media").unwrap();
         app.press("id:widget-hide").unwrap();
         app.press("id:widget-middle").unwrap();

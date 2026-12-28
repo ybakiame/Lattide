@@ -1,6 +1,5 @@
 //! Controls shared between global layout and per-window placement.
 use crate::{rules::Scope, ui::*};
-use ::ui::{motion, scaled_text};
 use lattide_config::{Center, Config, Placement, Style, WorkspaceLayout};
 use nsh_core::prelude::*;
 
@@ -21,38 +20,15 @@ pub(super) fn slider(
     get: impl Fn() -> u16 + Copy + 'static,
     set: impl Fn(u16) + Copy + 'static,
 ) -> impl IntoElement {
-    let change = move |n: f64| set(n as u16);
-    let track = ::ui::slider(
-        range,
-        move || f64::from(get()),
-        || false,
-        move || label.into(),
-        change,
-        change,
-        ::ui::SliderStyle {
-            colors: move || ::ui::slider_colors(palette()),
-            thickness: 6.,
-            duration: || motion::duration(motion::FAST_MS, reduce_motion()),
-        },
-    )
-    .test_id(id);
-    let value = text(move || format!("{}{unit}", get()))
-        .tabular_nums()
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(scaled_text(15.))
-        .text_color(move || palette().text);
-    setting_row(
+    numeric_row_named(
         palette,
+        id,
         label,
-        view()
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .w(px(300.))
-            .child(view().flex_1().min_w_0().child(track))
-            .child(view().w(px(68.)).items_end().child(value)),
+        range,
+        unit,
+        move || f64::from(get()),
+        move |n| set(n as u16),
     )
-    .divided(true)
 }
 
 pub(super) fn centering(draft: Signal<Config>) -> impl IntoElement {
@@ -324,7 +300,13 @@ pub(super) fn timing(draft: Signal<Config>) -> impl IntoElement {
             }))
     };
     section("独立动画时长")
-        .description("未单独设置时沿用窗口效果的过渡时长")
+        .description(move || {
+            if draft.with(|c| c.theme == lattide_config::Theme::Yunagi) {
+                "夕凪主题关闭窗口过渡，设置的时长仍会保留"
+            } else {
+                "未单独设置时沿用上方的过渡时长"
+            }
+        })
         .child(row(
             "scroll-timing",
             "单独设置滚动",
@@ -351,11 +333,11 @@ pub(super) fn timing(draft: Signal<Config>) -> impl IntoElement {
         ))
 }
 
-pub(super) fn opening(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement {
-    let read = move || draft.with(|c| scope.get().style_ref(c).cloned().unwrap_or_default());
+pub(crate) fn opening(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
+    let read = move || draft.with(|c| scope.style_ref(c).cloned().unwrap_or_default());
     let write = move |update: &dyn Fn(&mut Style)| {
         draft.update(|c| {
-            if let Some(style) = scope.get().style(c) {
+            if let Some(style) = scope.style(c) {
                 update(style)
             }
         })

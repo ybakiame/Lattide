@@ -39,19 +39,25 @@ fn visual_editor_roundtrip() {
             "library-templates",
             "custom-counter",
             "custom-script-tab",
+            "custom-script-help",
             "custom-script-enabled",
             "settings-save",
         ],
     );
     app.wait_for_within("已保存", WAIT).unwrap();
     assert!(disk().custom_widgets[0].script_enabled);
+    app.wait_for_within("示例  return { text: data.clock, visible: true };", WAIT)
+        .unwrap();
+    app.press("id:custom-script-help").unwrap();
+    app.wait_for_gone("示例  return { text: data.clock, visible: true };", WAIT)
+        .unwrap();
     app.type_text("id:custom-script", " ").unwrap();
     press(&mut app, &["settings-save"]);
     assert!(!disk().custom_widgets[0].script_enabled);
     press(&mut app, &["custom-script-enabled", "settings-save"]);
     let share = tmp.path().join("sample.toml");
     app.on_save_dialog(Some(share.clone())).unwrap();
-    press(&mut app, &["custom-export"]);
+    press(&mut app, &["custom-manage", "custom-export"]);
     app.wait_for_within("组件已导出，副本中的脚本已停用。", WAIT)
         .unwrap();
     assert!(share.exists());
@@ -79,8 +85,12 @@ fn visual_editor_roundtrip() {
     press(
         &mut app,
         &[
+            "custom-permissions",
             "custom-external",
-            "custom-revoke-local.ci",
+            "custom-revoke-0",
+            "bar-layout",
+            "bar-custom-1",
+            "widget-edit",
             "custom-panel",
             "node-add",
             "node-type",
@@ -112,6 +122,7 @@ fn visual_editor_roundtrip() {
             "node-reset",
             "custom-basic",
             "custom-place",
+            "bar-custom-1",
             "widget-left",
             "widget-hide",
             "widget-edit",
@@ -128,6 +139,7 @@ fn visual_editor_roundtrip() {
     press(
         &mut app,
         &[
+            "custom-manage",
             "custom-remove",
             "custom-cancel",
             "custom-remove",
@@ -146,22 +158,24 @@ fn visual_editor_roundtrip() {
         ],
     );
     app.wait_for_within("系统概况", WAIT).unwrap();
+    press(&mut app, &["custom-place"]);
     press(
         &mut app,
         &[
             "bar-library",
             "library-templates",
             "custom-add",
-            "bar-layout",
-            "重新加载",
+            "custom-place",
+            "settings-reload",
         ],
     );
     app.wait_for_within("已加载", WAIT).unwrap();
     press(
         &mut app,
         &[
-            "bar-custom-widget",
+            "bar-custom-0",
             "widget-edit",
+            "custom-manage",
             "custom-remove",
             "custom-confirm",
             "settings-save",
@@ -180,7 +194,7 @@ fn visual_editor_roundtrip() {
     );
     assert!(!disk().custom_widgets[0].script_enabled);
     std::fs::write(share, "version = 'not a valid package'").unwrap();
-    press(&mut app, &["bar-library", "custom-import"]);
+    press(&mut app, &["custom-place", "bar-library", "custom-import"]);
     app.wait_for_within("组件分享包格式错误，请检查字段和动作", WAIT)
         .unwrap();
     press(&mut app, &["settings-save"]);
@@ -202,7 +216,18 @@ fn visual_editor_roundtrip() {
     assert!(pulse.tsx.is_some());
     assert!(!pulse.script_enabled);
     app.wait_for_within("id:tsx-run", WAIT).unwrap();
-    press(&mut app, &["custom-duplicate", "settings-save"]);
+    press(&mut app, &["custom-actions"]);
+    app.wait_for_gone("id:tsx-run", WAIT).unwrap();
+    press(
+        &mut app,
+        &[
+            "custom-data",
+            "tsx-properties",
+            "custom-manage",
+            "custom-duplicate",
+            "settings-save",
+        ],
+    );
     let copied = disk();
     assert_eq!(copied.custom_widgets.len(), 3);
     assert_eq!(copied.custom_widgets[2].tsx, pulse.tsx);
@@ -216,7 +241,7 @@ fn Compact() -> impl IntoElement {
         .content(|| {
             let mut c = Config::parse(lattide_config::DEFAULT).unwrap();
             templates::create(&mut c, templates::Template::Monitor).unwrap();
-            super::super::bar(signal(c))
+            super::super::bar(signal(c), || {})
         })
         .into_element()
 }
@@ -226,12 +251,24 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Compact>());
     cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
     cfg.environment.os = nsh_core::platform::Os::Windows;
-    // A 700 pt settings window uses 212 pt for navigation.
     cfg.viewport = Size::new(px(488.), px(1400.));
     let mut app = Headless::start(cfg).unwrap();
-    press(&mut app, &["bar-library", "library-edit-widget"]);
+    press(&mut app, &["bar-library", "library-edit-0"]);
+    for hidden in [
+        "bar-permissions",
+        "bar-layout",
+        "bar-library",
+        "bar-appearance",
+        "custom-export",
+        "custom-confirm",
+    ] {
+        app.wait_for_gone(&format!("id:{hidden}"), WAIT).unwrap();
+    }
+    press(&mut app, &["custom-manage"]);
     for id in [
-        "bar-panels",
+        "custom-manage",
+        "custom-place",
+        "custom-select",
         "custom-script-tab",
         "custom-name",
         "custom-bind",
@@ -265,11 +302,12 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     press(
         &mut app,
         &[
+            "custom-place",
             "bar-library",
             "library-templates",
             "custom-add",
             "custom-select",
-            "custom-select-widget",
+            "custom-select-option-0",
             "custom-panel",
             "node-select",
             "node-select-2.1",
@@ -306,10 +344,12 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     press(
         &mut app,
         &[
+            "custom-place",
             "bar-library",
             "library-templates",
             "custom-counter",
             "custom-script-tab",
+            "custom-manage",
         ],
     );
     for id in [

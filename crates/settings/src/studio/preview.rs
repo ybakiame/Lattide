@@ -85,7 +85,7 @@ impl Preview {
                     if run {
                         "正在构建预览…"
                     } else {
-                        "正在检查语法… "
+                        "正在检查语法…"
                     }
                     .into(),
                 );
@@ -174,6 +174,12 @@ impl Preview {
         })
     }
     pub fn views(self, p: impl Fn() -> WidgetProject + Copy + 'static) -> impl IntoElement {
+        view()
+            .gap_3()
+            .child(view().items_start().child(self.surfaces()))
+            .child(self.canvas(p))
+    }
+    pub(super) fn surfaces(self) -> impl IntoElement {
         let tab = move |id, label, n| {
             option_button(
                 palette,
@@ -183,16 +189,14 @@ impl Preview {
                 move || self.surface.set(n),
             )
         };
+        option_group(palette)
+            .child(tab("tsx-show-bar", "顶栏", 0))
+            .child(tab("tsx-show-popup", "弹窗", 1))
+            .child(tab("tsx-show-sidebar", "侧栏", 2))
+    }
+    pub(super) fn canvas(self, p: impl Fn() -> WidgetProject + Copy + 'static) -> impl IntoElement {
         view()
             .gap_3()
-            .child(
-                view().items_start().child(
-                    option_group(palette)
-                        .child(tab("tsx-show-bar", "顶栏", 0))
-                        .child(tab("tsx-show-popup", "弹窗", 1))
-                        .child(tab("tsx-show-sidebar", "侧栏", 2)),
-                ),
-            )
             .child(
                 view()
                     .p_3()
@@ -234,25 +238,31 @@ impl Preview {
             .child(when(
                 move || self.running.get(),
                 move || {
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap_1()
-                        .child(tool("tsx-click", "单击", move || {
-                            self.event("click", 0, 0)
-                        }))
-                        .child(tool("tsx-right", "右键", move || {
-                            self.event("right", 0, 0)
-                        }))
-                        .child(tool("tsx-middle", "中键", move || {
-                            self.event("middle", 0, 0)
-                        }))
-                        .child(tool("tsx-scroll-up", "上滚", move || {
-                            self.event("scroll_up", 0, 0)
-                        }))
-                        .child(tool("tsx-scroll-down", "下滚", move || {
-                            self.event("scroll_down", 0, 0)
-                        }))
+                    view().flex_row().gap_1().children(
+                        [
+                            ("tsx-click", "单击", "click"),
+                            ("tsx-right", "右键", "right"),
+                            ("tsx-middle", "中键", "middle"),
+                            ("tsx-scroll-up", "上滚", "scroll_up"),
+                            ("tsx-scroll-down", "下滚", "scroll_down"),
+                        ]
+                        .map(|(id, label, event)| {
+                            ::ui::button::surface_button(palette)
+                                .test_id(id)
+                                .spoken(move || format!("模拟{label}").into())
+                                .flex_1()
+                                .height(34.)
+                                .padding(0., 0.)
+                                .child(
+                                    view().flex_1().items_center().child(
+                                        text(label)
+                                            .text_size(scaled_text(13.))
+                                            .text_color(move || palette().text),
+                                    ),
+                                )
+                                .on_press(move || self.event(event, 0, 0))
+                        }),
+                    )
                 },
             ))
     }

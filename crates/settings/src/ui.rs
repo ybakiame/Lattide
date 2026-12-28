@@ -1,13 +1,14 @@
 use ::ui::{
     SurfacePalette,
-    button::{ButtonVariant, button as ui_button, nav_button as ui_nav_button},
+    button::{ButtonVariant, button as ui_button},
     icon,
     input::input as ui_input,
     operator_palette, operator_palette_pair, scaled_text,
 };
 pub use ::ui::{
     setting::{
-        numeric_row, option_button, option_button_named, option_group, section_card, setting_row,
+        numeric_row_named, option_button, option_button_named, option_group, section_card,
+        setting_row,
     },
     switch::switch,
 };
@@ -91,21 +92,13 @@ pub fn palette() -> SurfacePalette {
     global::<ActiveTheme>().get().1
 }
 
-pub fn button(
-    label: &'static str,
-    selected: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> impl IntoElement {
-    named_button(label, label, selected, press)
-}
-
 pub fn named_button(
     label: &'static str,
     id: &'static str,
     selected: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    labelled_button(label, id, id, selected, press)
+    labelled_button(label, id, label, selected, press)
 }
 
 pub fn labelled_button(
@@ -122,24 +115,185 @@ pub fn labelled_button(
         .on_press(press)
 }
 
-pub fn danger_button(label: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
+pub fn danger_button(
+    id: &'static str,
+    label: &'static str,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
     ui_button(palette, label)
         .variant(ButtonVariant::Danger)
-        .test_id(label)
+        .test_id(id)
         .on_press(press)
 }
 
-pub fn nav_button(
-    label: &'static str,
-    glyph_path: &'static str,
-    selected: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
+pub fn preview_frame() -> nsh_core::element::View {
+    view()
+        .rounded_xl()
+        .border_1()
+        .border_color(move || palette().hairline)
+        .bg(move || palette().tinted(palette().primary))
+        .overflow_hidden()
+}
+
+pub fn settings_page<T: Copy + PartialEq + 'static, const N: usize>(
+    title: &'static str,
+    active: Signal<T>,
+    tabs: [(T, &'static str, &'static str); N],
+    content: impl Fn(T) -> AnyElement + 'static,
 ) -> impl IntoElement {
-    ui_nav_button(palette, label, glyph_path, selected, press)
+    settings_frame()
+        .child(settings_header(title, active, tabs))
+        .child(dynamic(move || {
+            let tab = active.get();
+            settings_scroll(untracked(|| content(tab)))
+        }))
+}
+
+pub fn settings_frame() -> nsh_core::element::View {
+    view()
+        .flex_1()
+        .min_h_0()
+        .max_w(px(800.))
+        .self_center()
+        .w_full()
+}
+
+pub fn settings_scroll(body: impl IntoElement) -> impl IntoElement {
+    scroll()
+        .flex_1()
+        .min_h_0()
+        .child(view().px_5().pt_1().pb_5().child(body))
+}
+
+pub fn settings_title(title: &'static str) -> impl IntoElement {
+    view().flex_1().min_w_0().child(
+        text(title)
+            .role(AccessibilityRole::Header)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(scaled_text(22.))
+            .text_color(move || palette().text),
+    )
+}
+
+pub fn settings_header<T: Copy + PartialEq + 'static, const N: usize>(
+    title: &'static str,
+    active: Signal<T>,
+    tabs: [(T, &'static str, &'static str); N],
+) -> impl IntoElement {
+    let strip = option_group(palette).children(tabs.map(|(target, id, label)| {
+        option_button(
+            palette,
+            id,
+            label,
+            move || active.get() == target,
+            move || active.set(target),
+        )
+    }));
+    view()
+        .flex_shrink_0()
+        .px_5()
+        .pt_4()
+        .pb_3()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(settings_title(title))
+        .child(strip)
+}
+
+#[derive(Clone, Copy)]
+pub struct EditorOpen(pub Signal<bool>);
+
+/// Keep the heading and actions outside the editor's scroll viewport.
+pub fn editor_dialog(
+    id: &'static str,
+    title: String,
+    trailing: impl IntoElement,
+    body: impl IntoElement,
+    actions: impl IntoElement,
+    close: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    if let Some(EditorOpen(active)) = use_context::<EditorOpen>() {
+        active.set(true);
+        cleanup(move || active.set(false));
+    }
+    let mut panel = view();
+    *panel.style() = ::ui::chrome::dialog_surface(Default::default(), palette, || px(16.).into());
+    let heading = view()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .gap_3()
+        .px_5()
+        .py_4()
+        .child(
+            view().flex_1().min_w_0().child(
+                text(title.clone())
+                    .truncate()
+                    .role(AccessibilityRole::Header)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(scaled_text(19.))
+                    .text_color(move || palette().text),
+            ),
+        )
+        .child(trailing);
+    nsh_base::dialog()
+        .test_id(id)
+        .label(title)
+        .auto_focus(true)
+        .animation(|| {
+            if reduce_motion() {
+                nsh_core::ModalAnimation::None
+            } else {
+                nsh_core::ModalAnimation::Fade
+            }
+        })
+        .on_cancel(close)
+        .child(
+            view()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .bg(move || preview_shade().opacity(0.42))
+                .child(view().absolute().inset_0().on_press(close))
+                .child(
+                    panel
+                        .w(move || px((window().width.0 - 32.).min(680.)))
+                        .h(move || px((window().height.0 - 40.).min(780.)))
+                        .child(heading)
+                        .child(body)
+                        .child(
+                            view()
+                                .flex_shrink_0()
+                                .border_t_1()
+                                .border_color(move || palette().hairline)
+                                .px_5()
+                                .py_3()
+                                .child(actions),
+                        ),
+                ),
+        )
 }
 
 pub fn section(label: &'static str) -> ::ui::setting::SectionCard<fn() -> SurfacePalette> {
     section_card(palette, label)
+}
+
+pub fn section_note(
+    id: &'static str,
+    caption: impl IntoReactive<SharedString>,
+) -> impl IntoElement {
+    view()
+        .test_id(id)
+        .border_t_1()
+        .border_color(move || palette().hairline)
+        .px_5()
+        .py_3p5()
+        .child(
+            text(caption)
+                .text_size(scaled_text(13.5))
+                .text_color(move || palette().muted),
+        )
 }
 
 pub fn field(

@@ -1,11 +1,15 @@
 use super::*;
 use crate::studio::{Preview, requested};
 
-pub(super) fn inspector(item: Instance) -> impl IntoElement {
+pub(super) fn preview(item: Instance) -> Preview {
     let project = move || item.read(|w| w.tsx.clone().unwrap_or_default());
-    let preview = Preview::new(project, item.read(|w| w.name.clone()), move || {
+    Preview::new(project, item.read(|w| w.name.clone()), move || {
         item.read(CustomWidget::resolved_settings)
-    });
+    })
+}
+
+pub(super) fn properties(item: Instance, preview: Preview) -> impl IntoElement {
+    let project = move || item.read(|w| w.tsx.clone().unwrap_or_default());
     let message = item.editor.message;
     let id = item.id;
     let launch = move || {
@@ -27,38 +31,20 @@ pub(super) fn inspector(item: Instance) -> impl IntoElement {
         })();
         message.set(result.err().unwrap_or_default());
     };
-    let tab = signal(0);
-    let option = move |id, label, n| {
-        option_button(
-            palette,
-            id,
-            label,
-            move || tab.get() == n,
-            move || tab.set(n),
-        )
-    };
     view()
         .gap_4()
         .child(
-            section("TSX 组件")
+            section("项目与授权")
                 .description(move || {
+                    let project = project();
                     format!(
-                        "版本 {}   ·   API {}   ·   {}",
-                        project().version,
-                        project().api,
-                        requested(&project())
+                        "版本 {} · API {} · {}",
+                        project.version,
+                        project.api,
+                        requested(&project)
                     )
                 })
                 .trailing(tool("custom-studio", "打开工作台", launch))
-                .child(
-                    view()
-                        .gap_3()
-                        .px_5()
-                        .pb_4()
-                        .child(view().items_start().child(preview.toggle()))
-                        .child(preview.views(project))
-                        .child(preview.status()),
-                )
                 .child(
                     setting_row(
                         palette,
@@ -68,13 +54,18 @@ pub(super) fn inspector(item: Instance) -> impl IntoElement {
                             || "授权此版本在桌面运行".into(),
                             move || item.read(|w| w.script_enabled),
                             move || !item.read(|w| w.script_enabled) && !preview.ready(),
-                            move |enabled| item.edit(|w| w.script_enabled = enabled),
+                            move |enabled| {
+                                item.edit(|w| w.script_enabled = enabled);
+                                message.set(String::new());
+                            },
                         )
                         .test_id("tsx-enable"),
                     )
                     .help(move || {
                         if !item.editor.draft.with(|c| c.external_enabled) {
-                            "全局已暂停，请在数据页检查总开关。"
+                            "全局已暂停，请在「状态栏 → 权限」检查总开关。"
+                        } else if item.read(|w| w.script_enabled) {
+                            "此版本已获授权，修改代码或权限后需重新授权。"
                         } else if preview.ready() {
                             "请确认信任来源，保存后生效。"
                         } else {
@@ -85,17 +76,17 @@ pub(super) fn inspector(item: Instance) -> impl IntoElement {
                 ),
         )
         .child(
-            view().items_start().child(
-                option_group(palette)
-                    .child(option("tsx-properties", "属性", 0))
-                    .child(option("custom-actions", "动作", 1))
-                    .child(option("custom-data", "数据", 2)),
+            section("视图预览").trailing(preview.toggle()).child(
+                view()
+                    .px_5()
+                    .pb_4()
+                    .gap_3()
+                    .child(preview.views(project))
+                    .child(preview.status()),
             ),
         )
-        .child(dynamic(move || match tab.get() {
-            1 => actions(item).into_element(),
-            2 => sources::editor(item).into_element(),
-            _ => section("显示设置")
+        .child(
+            section("显示设置")
                 .child(setting_row(
                     palette,
                     "名称",
@@ -114,7 +105,6 @@ pub(super) fn inspector(item: Instance) -> impl IntoElement {
                     " px",
                     move || item.read(|w| w.width) as f64,
                     move |v| item.edit(|w| w.width = v as u16),
-                ))
-                .into_element(),
-        }))
+                )),
+        )
 }

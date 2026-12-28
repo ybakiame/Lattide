@@ -149,7 +149,7 @@ default = 'star'
                 let mut other = CustomWidget::new(WidgetId::parse("basic").unwrap());
                 other.name = "无参数".into();
                 c.custom_widgets.push(other);
-                editor(signal(c), signal(Custom(id)), signal(BarTab::Layout))
+                editor(signal(c), signal(Custom(id)), signal(BarTab::Layout), || {})
             })
             .into_element()
     }
@@ -162,6 +162,7 @@ default = 'star'
         cfg.viewport = Size::new(px(530.), px(1650.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         app.wait_for("早 · star").unwrap();
+        app.press("id:bar-custom-0").unwrap();
         app.wait_for("id:widget-setting-1 >> text:星标").unwrap();
         app.wait_for("我的文字").unwrap();
         app.wait_for("标记样式").unwrap();
@@ -176,21 +177,27 @@ default = 'star'
         }
         app.type_text("id:widget-setting-0", "上").unwrap();
         app.press_char("好").unwrap();
-        app.wait_for("早上好 · star").unwrap();
+        app.wait_for("id:widget-sample >> text:早上好 · star")
+            .unwrap();
         app.press("id:widget-setting-1").unwrap();
         app.press("id:widget-setting-1-option-1").unwrap();
-        app.wait_for("早上好 · clock").unwrap();
+        app.wait_for("id:widget-sample >> text:早上好 · clock")
+            .unwrap();
         app.wait_for("id:widget-setting-1 >> text:时钟").unwrap();
-        app.press("id:bar-custom-basic").unwrap();
+        app.press("id:widget-done").unwrap();
+        app.press("id:bar-custom-1").unwrap();
         assert!(!app.shows("组件设置"));
         assert_eq!(app.screen().count("id:widget-settings-reset").unwrap(), 0);
+        app.press("id:widget-done").unwrap();
         app.press("id:bar-clock").unwrap();
         app.wait_for("id:widget-background").unwrap();
         app.wait_for("id:widget-reset").unwrap();
         app.press("id:widget-setting-1").unwrap();
         app.wait_for("09:41:28").unwrap();
-        app.press("id:bar-custom-badge").unwrap();
-        app.wait_for("早上好 · clock").unwrap();
+        app.press("id:widget-done").unwrap();
+        app.press("id:bar-custom-0").unwrap();
+        app.wait_for("id:widget-sample >> text:早上好 · clock")
+            .unwrap();
         app.press("id:widget-settings-reset").unwrap();
         app.wait_for("早 · star").unwrap();
         app.wait_for("09:41:28").unwrap();

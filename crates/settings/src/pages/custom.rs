@@ -6,6 +6,7 @@ mod panel;
 mod project;
 mod sharing;
 mod sources;
+pub(super) use sources::permissions;
 mod templates;
 
 use super::*;
@@ -47,12 +48,9 @@ impl Editor {
             Ok(id) => {
                 self.select(id);
                 self.active.set(BarTab::Details);
-                if c.custom(id).is_some_and(|w| w.tsx.is_some()) {
+                if c.custom(id).is_some_and(|w| !w.script.is_empty()) {
                     self.message
-                        .set("已添加独立副本。预览会运行代码，请先确认来源可信。".into());
-                } else if c.custom(id).is_some_and(|w| !w.script.is_empty()) {
-                    self.message
-                        .set("脚本已停用。请先在“脚本”中检查代码，确认信任后再启用。".into());
+                        .set("脚本已停用，请在「脚本」中检查代码后再启用。".into());
                 }
             }
             Err(e) => self.message.set(e),
@@ -96,10 +94,17 @@ impl Editor {
         when(
             move || !self.message.with(String::is_empty),
             move || {
-                text(move || self.message.get())
-                    .text_size(scaled_text(13.5))
-                    .text_color(move || palette().text)
-                    .test_id("custom-message")
+                view()
+                    .rounded_lg()
+                    .px_3()
+                    .py_2()
+                    .bg(move || palette().inset)
+                    .child(
+                        text(move || self.message.get())
+                            .text_size(scaled_text(13.5))
+                            .text_color(move || palette().muted)
+                            .test_id("custom-message"),
+                    )
             },
         )
     }
@@ -119,9 +124,14 @@ impl Editor {
             })
         });
         view()
-            .gap_4()
+            .flex_1()
+            .min_h_0()
             .child(
                 view()
+                    .flex_shrink_0()
+                    .px_5()
+                    .pt_4()
+                    .pb_3()
                     .flex_row()
                     .items_center()
                     .gap_2()
@@ -132,35 +142,37 @@ impl Editor {
                         icon::Lucide::ArrowLeft,
                         move || active.set(BarTab::Layout),
                     ))
-                    .child(view().flex_1())
-                    .child(choice(
-                        "custom-select",
-                        "当前组件",
-                        move || {
-                            draft.with(|c| {
-                                c.custom_widgets
-                                    .iter()
-                                    .map(|w| {
-                                        SelectItem::new(
-                                            w.id.as_str().to_owned(),
-                                            format!("{} · {}", w.name, w.id.as_str()),
-                                        )
+                    .child(settings_title("编辑组件"))
+                    .child(
+                        ::ui::form::Choice::new("custom-select", "当前组件")
+                            .placeholder("请选择")
+                            .render(
+                                palette,
+                                move || {
+                                    draft.with(|c| {
+                                        c.custom_widgets
+                                            .iter()
+                                            .map(|w| {
+                                                SelectItem::new(
+                                                    w.id.as_str().to_owned(),
+                                                    format!("{} · {}", w.name, w.id.as_str()),
+                                                )
+                                            })
+                                            .collect()
                                     })
-                                    .collect()
-                            })
-                        },
-                        move || match selected.get() {
-                            Widget::Custom(id) => id.as_str().to_owned(),
-                            _ => String::new(),
-                        },
-                        move |key| {
-                            if let Ok(id) = WidgetId::parse(key) {
-                                editor.select(id)
-                            }
-                        },
-                    )),
+                                },
+                                move || match selected.get() {
+                                    Widget::Custom(id) => id.as_str().to_owned(),
+                                    _ => String::new(),
+                                },
+                                move |key| {
+                                    if let Ok(id) = WidgetId::parse(key) {
+                                        editor.select(id)
+                                    }
+                                },
+                            ),
+                    ),
             )
-            .child(editor.feedback())
             .child(dynamic(move || match inspected.get() {
                 Some((id, _)) => untracked(|| inspector(Instance { editor, id }).into_element()),
                 None => view().into_element(),
@@ -178,18 +190,83 @@ enum Tab {
 }
 
 fn inspector(item: Instance) -> impl IntoElement {
-    let Instance { editor, id } = item;
-    let tsx = item.read(|w| w.tsx.is_some());
+    let editor = item.editor;
+    // Keep the opt-in runtime alive across tabs, but scope it to this project.
+    let preview = item
+        .read(|w| w.tsx.is_some())
+        .then(|| project::preview(item));
     let tab = signal(Tab::Bar);
+    let manage = signal(false);
     let option = move |id, label, target| {
         option_button(
             palette,
             id,
             label,
             move || tab.get() == target,
-            move || tab.set(target),
+            move || {
+                manage.set(false);
+                editor.message.set(String::new());
+                tab.set(target);
+            },
         )
     };
+    let mut tabs = option_group(palette);
+    tabs = if preview.is_some() {
+        tabs.child(option("tsx-properties", "属性", Tab::Bar))
+    } else {
+        tabs.child(option("custom-basic", "顶栏", Tab::Bar))
+            .child(option("custom-panel", "面板", Tab::Panel))
+    };
+    tabs = tabs
+        .child(option("custom-actions", "动作", Tab::Actions))
+        .child(option("custom-data", "数据", Tab::Data));
+    if preview.is_none() {
+        tabs = tabs.child(option("custom-script-tab", "脚本", Tab::Script));
+    }
+    view()
+        .flex_1()
+        .min_h_0()
+        .child(
+            view()
+                .flex_shrink_0()
+                .px_5()
+                .pb_3()
+                .gap_3()
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(tabs)
+                        .child(labelled_button(
+                            "管理",
+                            "custom-manage",
+                            "管理当前组件",
+                            move || manage.get(),
+                            move || manage.update(|v| *v = !*v),
+                        )),
+                )
+                .child(when(move || manage.get(), move || operations(item))),
+        )
+        .child(dynamic(move || {
+            let target = tab.get();
+            let body = untracked(|| match target {
+                Tab::Bar => match preview {
+                    Some(p) => project::properties(item, p).into_element(),
+                    None => basic(item).into_element(),
+                },
+                Tab::Panel => panel::editor(item).into_element(),
+                Tab::Data => sources::editor(item).into_element(),
+                Tab::Actions => actions(item).into_element(),
+                Tab::Script => script(item).into_element(),
+            });
+            settings_scroll(view().gap_3().child(editor.feedback()).child(body))
+        }))
+}
+
+fn operations(item: Instance) -> impl IntoElement {
+    let Instance { editor, id } = item;
     let remove = signal(false);
     let operations = view()
         .flex_row()
@@ -234,36 +311,19 @@ fn inspector(item: Instance) -> impl IntoElement {
                     )
             },
         ));
-    let content = if tsx {
-        project::inspector(item).into_element()
-    } else {
-        view()
-            .gap_4()
-            .child(
-                view().items_start().child(
-                    option_group(palette)
-                        .child(option("custom-basic", "顶栏", Tab::Bar))
-                        .child(option("custom-panel", "面板", Tab::Panel))
-                        .child(option("custom-actions", "动作", Tab::Actions))
-                        .child(option("custom-data", "数据", Tab::Data))
-                        .child(option("custom-script-tab", "脚本", Tab::Script)),
-                ),
-            )
-            .child(dynamic(move || {
-                let tab = tab.get();
-                untracked(|| match tab {
-                    Tab::Bar => basic(item).into_element(),
-                    Tab::Panel => panel::editor(item).into_element(),
-                    Tab::Data => sources::editor(item).into_element(),
-                    Tab::Actions => actions(item).into_element(),
-                    Tab::Script => script(item).into_element(),
-                })
-            }))
-            .into_element()
-    };
-    view().gap_4().child(content).child(operations).child(note(
-        "导出包含脚本源码和来源名称，分享前请检查敏感内容。授权不会随文件导出。",
-    ))
+    view()
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .bg(move || palette().inset)
+        .child(operations)
+        .child(note(move || {
+            if remove.get() {
+                "删除会同时移除顶栏中的组件，保存后生效。"
+            } else {
+                "导出含源码和来源名，不含授权。分享前请检查敏感内容。"
+            }
+        }))
 }
 
 fn bindings(id: &'static str, append: impl Fn(&str) + 'static) -> impl IntoElement {
@@ -312,7 +372,7 @@ fn basic(item: Instance) -> impl IntoElement {
     let widget = Widget::Custom(id);
     view().gap_4().child(
         section("顶栏内容")
-            .description("预览使用示例数据。返回编排可调整位置与样式。")
+            .description("使用示例数据预览，位置与样式可在编排中调整。")
             .child(
                 view().px_5().pb_3().child(
                     view()
@@ -430,7 +490,11 @@ fn actions(item: Instance) -> impl IntoElement {
         )
     };
     section("顶栏操作")
-        .description("弹窗与侧栏共用面板内容。切换状态可配合 {state} 显示开关。")
+        .description(if item.read(|w| w.tsx.is_some()) {
+            "选择每个手势触发的桌面动作。"
+        } else {
+            "弹窗与侧栏共用面板。用 {state} 显示开关状态。"
+        })
         .child(bind(
             "custom-click",
             "左键",
@@ -501,15 +565,35 @@ fn script(item: Instance) -> impl IntoElement {
             })
         },
     );
-    let section = section("JavaScript")
-        .description(
-            "只启用你信任的脚本。保存后在独立进程中运行，预览不会执行。修改代码后需要重新启用。",
-        )
+    let help = signal(false);
+    let reference = when(
+        move || help.get(),
+        || {
+            view().gap_2().px_5().pb_3()
+            .child(note(
+                "参数为 event、data 和实例状态 state。事件有 init、tick、click、right、middle、scroll_up、scroll_down 和 button。data.button 从 1 开始计数。",
+            ))
+            .child(note(
+                "返回 text、detail、percent、foreground、background、visible 或 action。用 {script} 显示 text。",
+            ))
+            .child(note("事件设为「无动作」时，脚本才可用 action 请求动作。"))
+            .child(note("示例  return { text: data.clock, visible: true };"))
+        },
+    );
+    section("JavaScript")
+        .trailing(named_button(
+            "脚本参考",
+            "custom-script-help",
+            move || help.get(),
+            move || help.update(|v| *v = !*v),
+        ))
+        .description("仅启用可信脚本。保存后在独立进程运行，修改后需重新启用。")
+        .child(reference)
         .child(when(
             move || !item.editor.draft.with(|c| c.external_enabled),
             move || {
                 view().px_5().pb_3().child(note(
-                    "脚本已全局暂停。要运行脚本，请在“数据”中打开“允许外部数据与脚本”。",
+                    "脚本已全局暂停。要运行脚本，请在“状态栏 → 权限”中打开“允许外部数据与脚本”。",
                 ))
             },
         ))
@@ -528,12 +612,7 @@ fn script(item: Instance) -> impl IntoElement {
                     .pb_3()
             },
         ))
-        .child(view().px_5().pb_4().child(code));
-    view().gap_3().child(section)
-        .child(note("函数参数为 event、data 和实例状态 state。事件有 init、tick、click、right、middle、scroll_up、scroll_down 和 button。data.button 从 1 开始计数。"))
-        .child(note("返回对象可含 text、detail、percent、foreground、background、visible 和 action。标签使用 {script} 显示 text。"))
-        .child(note("事件动作设为“无动作”时，脚本才可用 action 请求动作。"))
-        .child(note("示例  return { text: data.clock, visible: true };"))
+        .child(view().px_5().pb_4().child(code))
 }
 
 #[cfg(test)]

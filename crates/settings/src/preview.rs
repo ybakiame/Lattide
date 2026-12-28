@@ -1,14 +1,17 @@
-use crate::{rules::Scope, ui::palette};
+use crate::{
+    rules::Scope,
+    ui::{palette, preview_frame},
+};
 use ::ui::scaled_text;
 use lattide_config::{Backdrop, Config};
 use nsh_core::prelude::*;
 
 pub fn preview(
     draft: Signal<Config>,
-    index: Signal<Scope>,
+    index: Scope,
     preview_border: Signal<Option<(bool, u32)>>,
 ) -> impl IntoElement {
-    let values = move || draft.with(|c| index.get().values(c));
+    let values = move || draft.with(|c| index.values(c));
     let enabled = move || {
         let (excluded, e) = values();
         !excluded && e.enabled
@@ -168,18 +171,15 @@ pub fn preview(
                             format!("圆角 {} px · 材质示意", e.corner_radius).into()
                         }
                     })
+                    .test_id("window-preview-status")
                     .text_size(scaled_text(13.5))
                     .text_color(move || palette().muted),
                 ),
         )
         .child(
-            view()
+            preview_frame()
                 .flex_row()
                 .gap_4()
-                .rounded_xl()
-                .border_1()
-                .border_color(move || palette().hairline)
-                .bg(move || palette().primary.opacity(0.12))
                 .p_4()
                 .child(sample(true))
                 .child(sample(false)),

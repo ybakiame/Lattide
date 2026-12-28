@@ -104,10 +104,10 @@ pub fn center() -> impl IntoElement {
         ));
     }
     let paused = move || state.with(|s| s.as_ref().is_some_and(|s| s.paused));
-    let action = move |label, cmd| button(label, || false, move || run(cmd));
-    let quick_tile = move |label: &'static str, glyph: &'static str, cmd| {
+    let action = move |id, label, cmd| named_button(label, id, || false, move || run(cmd));
+    let quick_tile = move |id: &'static str, label: &'static str, glyph: &'static str, cmd| {
         surface_button(palette)
-            .test_id(label)
+            .test_id(id)
             .spoken(move || label.into())
             .flex_1()
             .height(48.)
@@ -150,10 +150,20 @@ pub fn center() -> impl IntoElement {
                                     view()
                                         .child(when(
                                             move || !paused(),
-                                            move || action("暂停效果", Command::ToggleEffects),
+                                            move || {
+                                                action(
+                                                    "center-pause",
+                                                    "暂停效果",
+                                                    Command::ToggleEffects,
+                                                )
+                                            },
                                         ))
                                         .child(when(paused, move || {
-                                            action("恢复效果", Command::ToggleEffects)
+                                            action(
+                                                "center-resume",
+                                                "恢复效果",
+                                                Command::ToggleEffects,
+                                            )
                                         })),
                                 )
                                 .help("仅影响本次运行，保留应用规则")
@@ -163,7 +173,7 @@ pub fn center() -> impl IntoElement {
                                 setting_row(
                                     palette,
                                     "滚动平铺",
-                                    action("切换列宽", Command::Width),
+                                    action("center-width", "切换列宽", Command::Width),
                                 )
                                 .divided(true),
                             ),
@@ -176,11 +186,13 @@ pub fn center() -> impl IntoElement {
                                     .flex_row()
                                     .gap_2p5()
                                     .child(quick_tile(
+                                        "center-overview",
                                         "窗口概览",
                                         icon::icons::LAYERS,
                                         Command::Overview,
                                     ))
                                     .child(quick_tile(
+                                        "center-launcher",
                                         "应用启动器",
                                         icon::icons::SEARCH,
                                         Command::Launcher,
@@ -191,11 +203,13 @@ pub fn center() -> impl IntoElement {
                                     .flex_row()
                                     .gap_2p5()
                                     .child(quick_tile(
+                                        "center-shortcuts",
                                         "快捷键总览",
                                         icon::icons::COMMAND,
                                         Command::Shortcuts,
                                     ))
                                     .child(quick_tile(
+                                        "center-settings",
                                         "桌面设置",
                                         icon::icons::SLIDERS,
                                         Command::Settings,

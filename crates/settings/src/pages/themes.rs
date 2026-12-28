@@ -7,14 +7,12 @@ use lattide_desktop_shell::bar_palette;
 struct Editor {
     draft: Signal<Config>,
     undo: Signal<Option<Appearance>>,
-    notice: Signal<String>,
 }
 impl Editor {
     fn current(self) -> Appearance {
         self.draft.with(Config::appearance)
     }
     fn apply(self, next: Appearance) {
-        self.notice.set(String::new());
         let current = self.current();
         if current != next {
             self.undo.set(Some(current));
@@ -105,36 +103,6 @@ fn theme_card(
         })
 }
 
-fn dialog() -> FileDialog {
-    file_dialog().filter(FileFilter::new("Lattide 主题", ["toml"]))
-}
-
-async fn import(state: Editor) -> Result<(), String> {
-    if let Some(path) = dialog().title("导入主题预览").open_file().await? {
-        let a = blocking(move || Appearance::read(&path))
-            .await
-            .map_err(|_| "无法读取主题")??;
-        state.apply(a);
-        state.notice.set("已导入预览".into());
-    }
-    Ok(())
-}
-async fn export(state: Editor) -> Result<(), String> {
-    let appearance = state.current();
-    if let Some(path) = dialog()
-        .title("导出主题副本")
-        .file_name("Lattide.theme.toml")
-        .save_file()
-        .await?
-    {
-        blocking(move || appearance.export(&path))
-            .await
-            .map_err(|_| "无法写入主题")??;
-        state.notice.set("已导出当前配色与预设".into());
-    }
-    Ok(())
-}
-
 fn with_color(mut a: Appearance, accent: bool, color: Rgb) -> Appearance {
     if accent {
         a.colors.accent = Some(color)
@@ -177,11 +145,7 @@ pub fn page(
     saved: Signal<Config>,
     undo: Signal<Option<Appearance>>,
 ) -> impl IntoElement {
-    let state = Editor {
-        draft,
-        undo,
-        notice: signal(String::new()),
-    };
+    let state = Editor { draft, undo };
     let sample = signal(draft.get());
     let pending = signal(None::<(bool, Rgb)>);
     effect(move || {
@@ -238,116 +202,77 @@ pub fn page(
         .divided(true)
     };
     let restore = move || state.apply(saved.with(Config::appearance));
-    let action = move |id, label, handler: fn(Editor)| {
-        labelled_button(label, id, label, || false, move || handler(state))
-    };
-    scroll().flex_1().min_h_0().child(
-        view()
-            .px_7()
-            .py_6()
-            .gap_4()
-            .max_w(px(760.))
-            .child(::ui::chrome::page_header(
-                palette,
-                "主题",
-                "保存后应用到桌面。选择预设会还原该预设的配色。",
-            ))
-            .child(super::desktop_preview(sample))
-            .child(
-                view()
-                    .flex_row()
-                    .gap_3()
-                    .child(theme_card(
-                        state,
-                        "theme-minamo",
-                        "Minamo · 水面",
-                        "青绿点缀，保留窗口过渡",
-                        Theme::Minamo,
-                    ))
-                    .child(theme_card(
-                        state,
-                        "theme-yunagi",
-                        "Yunagi · 夕凪",
-                        "淡紫点缀，关闭窗口过渡",
-                        Theme::Yunagi,
-                    )),
-            )
-            .child(
-                section("主题配色")
-                    .description("按明暗模式调整对比度，保留单独设置的组件和窗口颜色")
-                    .child(row(true, "theme-accent", "强调色"))
-                    .child(row(false, "theme-background", "底色"))
-                    .child(
-                        text(move || {
-                            let [a, b] = draft.with(Config::border_overrides);
-                            let source = |p| if p { "窗口设置" } else { "主题" };
-                            format!("聚焦描边来自{}，失焦描边来自{}", source(a), source(b))
-                        })
-                        .text_size(scaled_text(13.))
-                        .text_color(move || palette().muted)
-                        .px_5()
-                        .py_3(),
-                    ),
-            )
-            .child(
-                view()
-                    .gap_2()
-                    .child(
+    view()
+        .gap_4()
+        .child(super::desktop_preview(sample))
+        .child(
+            view()
+                .flex_row()
+                .gap_3()
+                .child(theme_card(
+                    state,
+                    "theme-minamo",
+                    "Minamo · 水面",
+                    "青绿点缀，保留窗口过渡",
+                    Theme::Minamo,
+                ))
+                .child(theme_card(
+                    state,
+                    "theme-yunagi",
+                    "Yunagi · 夕凪",
+                    "淡紫点缀，关闭窗口过渡",
+                    Theme::Yunagi,
+                )),
+        )
+        .child(
+            section("主题配色")
+                .description("选择预设会重置强调色和底色，保留单独设置的窗口和组件颜色")
+                .child(row(true, "theme-accent", "强调色"))
+                .child(row(false, "theme-background", "底色"))
+                .child(section_note("theme-border-status", move || {
+                    match draft.with(Config::border_overrides) {
+                        [true, true] => "聚焦与失焦边框均已单独设置",
+                        [true, false] => "聚焦边框已单独设置",
+                        [false, true] => "失焦边框已单独设置",
+                        [false, false] => "窗口边框跟随主题",
+                    }
+                })),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    view().flex_1().min_w_0().child(
                         text(move || changes(saved.with(Config::appearance), state.current()))
+                            .test_id("theme-changes")
                             .text_size(scaled_text(13.5))
-                            .text_color(move || palette().text),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(action("theme-import", "导入", |s| {
-                                spawn(async move {
-                                    if let Err(e) = import(s).await {
-                                        s.notice.set(e)
-                                    }
-                                });
-                            }))
-                            .child(action("theme-export", "导出", |s| {
-                                spawn(async move {
-                                    if let Err(e) = export(s).await {
-                                        s.notice.set(e)
-                                    }
-                                });
-                            }))
-                            .child(view().flex_1())
-                            .child(when(
-                                move || undo.get().is_some(),
-                                move || {
-                                    action("theme-undo", "撤销", |s| {
-                                        if let Some(a) = s.undo.get() {
-                                            s.apply(a);
-                                            s.undo.set(None);
-                                        }
-                                    })
-                                },
-                            ))
-                            .child(labelled_button(
-                                "还原主题",
-                                "theme-restore",
-                                "还原已保存的主题",
-                                || false,
-                                restore,
-                            )),
-                    )
-                    .child(
-                        text(move || {
-                            if state.notice.get().is_empty() {
-                                "仅分享预设与两种主题色，不含工作区、按键或应用信息".to_string()
-                            } else {
-                                state.notice.get()
-                            }
-                        })
-                        .test_id("theme-message")
-                        .text_color(move || palette().muted)
-                        .text_size(scaled_text(13.)),
+                            .text_color(move || palette().muted),
                     ),
-            ),
-    )
+                )
+                .child(when(
+                    move || undo.get().is_some(),
+                    move || {
+                        named_button(
+                            "撤销",
+                            "theme-undo",
+                            || false,
+                            move || {
+                                if let Some(a) = undo.get() {
+                                    state.apply(a);
+                                    undo.set(None);
+                                }
+                            },
+                        )
+                    },
+                ))
+                .child(labelled_button(
+                    "还原主题",
+                    "theme-restore",
+                    "还原已保存的主题",
+                    || false,
+                    restore,
+                )),
+        )
 }

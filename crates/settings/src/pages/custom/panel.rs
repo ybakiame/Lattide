@@ -192,21 +192,23 @@ pub(super) fn editor(item: Instance) -> impl IntoElement {
             out
         })
     };
-    let pick = choice(
-        "node-select",
-        "面板条目",
-        choices,
-        move || path.with(|p| key(p)),
-        move |s| {
-            if let Some(p) = s
-                .split('.')
-                .map(|n| n.parse::<usize>().ok()?.checked_sub(1))
-                .collect::<Option<Vec<_>>>()
-            {
-                path.set(p);
-            }
-        },
-    );
+    let pick = move || {
+        choice(
+            "node-select",
+            "面板条目",
+            choices,
+            move || path.with(|p| key(p)),
+            move |s| {
+                if let Some(p) = s
+                    .split('.')
+                    .map(|n| n.parse::<usize>().ok()?.checked_sub(1))
+                    .collect::<Option<Vec<_>>>()
+                {
+                    path.set(p);
+                }
+            },
+        )
+    };
     let preview = dynamic(move || {
         let widget = item.editor.draft.with(|c| c.custom(item.id).cloned());
         match widget {
@@ -223,7 +225,7 @@ pub(super) fn editor(item: Instance) -> impl IntoElement {
         )
         .child(
             section("面板条目")
-                .description("选择条目后可修改类型和内容。横排、竖排与列表可添加子项。")
+                .description("横排、竖排与列表可添加子项。")
                 .trailing(tool("node-add", "添加条目", move || tree.add(false)))
                 .child(when(
                     move || !tree.error.with(String::is_empty),
@@ -235,14 +237,16 @@ pub(super) fn editor(item: Instance) -> impl IntoElement {
                             .pb_3()
                     },
                 ))
-                .child(setting_row(palette, "当前条目", pick).divided(true))
-                .child(when(has_node, move || fields(tree))),
+                .child(when(has_node, move || {
+                    setting_row(palette, "当前条目", pick()).divided(true)
+                }))
+                .child(when(has_node, move || positions(tree))),
         )
+        .child(when(has_node, move || fields(tree)))
 }
 
-fn fields(tree: Tree) -> impl IntoElement {
-    let kind = move || tree.read(|n| n.kind);
-    let container_selected = move || container(kind());
+fn positions(tree: Tree) -> impl IntoElement {
+    let container_selected = move || tree.read(|n| container(n.kind));
     let positions = move || {
         tree.item.read(|w| {
             tree.path.with(|path| {
@@ -258,6 +262,73 @@ fn fields(tree: Tree) -> impl IntoElement {
             })
         })
     };
+    let move_buttons = view()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .flex_row()
+        .flex_wrap()
+        .gap_2()
+        .justify_end()
+        .child(when(container_selected, move || {
+            tool("node-child", "添加子项", move || tree.add(true))
+        }))
+        .child(when(
+            move || positions().0,
+            move || {
+                icon::action(
+                    palette,
+                    "node-up",
+                    "上移",
+                    icon::Lucide::ArrowUp,
+                    move || tree.shift(-1),
+                )
+            },
+        ))
+        .child(when(
+            move || positions().1,
+            move || {
+                icon::action(
+                    palette,
+                    "node-down",
+                    "下移",
+                    icon::Lucide::ArrowDown,
+                    move || tree.shift(1),
+                )
+            },
+        ))
+        .child(when(
+            move || positions().2,
+            move || tool("node-indent", "移入上一项", move || tree.indent()),
+        ))
+        .child(when(
+            move || tree.path.with(|p| p.len() > 1),
+            move || tool("node-outdent", "移出一层", move || tree.outdent()),
+        ))
+        .child(
+            command(palette, "移除条目")
+                .variant(ButtonVariant::Danger)
+                .test_id("node-remove")
+                .on_press(move || tree.remove()),
+        );
+    view()
+        .flex_row()
+        .gap_4()
+        .items_center()
+        .px_5()
+        .py_3p5()
+        .border_t_1()
+        .border_color(move || palette().hairline)
+        .child(
+            text("排列")
+                .text_size(scaled_text(15.))
+                .text_color(move || palette().text),
+        )
+        .child(move_buttons)
+}
+
+fn fields(tree: Tree) -> impl IntoElement {
+    let kind = move || tree.read(|n| n.kind);
     let select_kind = choice(
         "node-type",
         "条目类型",
@@ -290,104 +361,69 @@ fn fields(tree: Tree) -> impl IntoElement {
             }
         },
     );
-    let move_buttons = view()
-        .flex_row()
-        .flex_wrap()
-        .gap_2()
-        .px_5()
-        .pb_3()
-        .child(when(container_selected, move || {
-            tool("node-child", "添加子项", move || tree.add(true))
-        }))
-        .child(when(
-            move || positions().0,
-            move || tool("node-up", "上移", move || tree.shift(-1)),
-        ))
-        .child(when(
-            move || positions().1,
-            move || tool("node-down", "下移", move || tree.shift(1)),
-        ))
-        .child(when(
-            move || positions().2,
-            move || tool("node-indent", "移入上一项", move || tree.indent()),
-        ))
-        .child(when(
-            move || tree.path.with(|p| p.len() > 1),
-            move || tool("node-outdent", "移出一层", move || tree.outdent()),
-        ))
-        .child(
-            command(palette, "移除条目")
-                .variant(ButtonVariant::Danger)
-                .test_id("node-remove")
-                .on_press(move || tree.remove()),
-        );
     let style = signal(false);
     view()
-        .child(move_buttons)
-        .child(setting_row(palette, "类型", select_kind).divided(true))
-        .child(when(
-            move || matches!(kind(), Text | Heading | Button | Progress),
-            move || {
-                setting_row(
-                    palette,
-                    "显示文字",
-                    field(
-                        "node-text",
-                        "显示文字",
-                        move || tree.read(|n| n.text.clone()),
-                        move |v| tree.edit(|n| n.text = v.into()),
-                    ),
-                )
-                .divided(true)
-            },
-        ))
-        .child(when(
-            move || matches!(kind(), Text | Heading | Button | Progress),
-            move || bindings("node-bind", move |s| tree.edit(|n| n.text.push_str(s))),
-        ))
-        .child(when(
-            move || kind() == Icon,
-            move || {
-                setting_row(
-                    palette,
-                    "图标",
-                    ::ui::form::Choice::new("node-icon", "图标")
-                        .stable_keys()
-                        .icons(widget_icon_preview)
-                        .render(
-                            palette,
-                            || WIDGET_ICONS.into_iter().map(widget_icon_item).collect(),
-                            move || tree.read(|n| n.text.clone()),
-                            move |v| tree.edit(|n| n.text = v.into()),
-                        ),
-                )
-                .divided(true)
-            },
-        ))
-        .child(when(
-            move || kind() == Button,
-            move || {
-                action(
-                    "node-action",
-                    "点击按钮",
-                    move || tree.read(|n| n.action),
-                    move |a| tree.edit(|n| n.action = a),
-                )
-            },
-        ))
+        .gap_4()
         .child(
-            setting_row(
-                palette,
-                "条目样式",
-                labelled_button(
+            section("条目内容")
+                .trailing(labelled_button(
                     "调整样式",
                     "node-style",
                     "调整当前条目样式",
                     move || style.get(),
-                    move || style.set(!style.get()),
-                ),
-            )
-            .divided(true),
+                    move || style.update(|v| *v = !*v),
+                ))
+                .child(setting_row(palette, "类型", select_kind).divided(true))
+                .child(when(
+                    move || matches!(kind(), Text | Heading | Button | Progress),
+                    move || {
+                        setting_row(
+                            palette,
+                            "显示文字",
+                            field(
+                                "node-text",
+                                "显示文字",
+                                move || tree.read(|n| n.text.clone()),
+                                move |v| tree.edit(|n| n.text = v.into()),
+                            ),
+                        )
+                        .divided(true)
+                    },
+                ))
+                .child(when(
+                    move || matches!(kind(), Text | Heading | Button | Progress),
+                    move || bindings("node-bind", move |s| tree.edit(|n| n.text.push_str(s))),
+                ))
+                .child(when(
+                    move || kind() == Icon,
+                    move || {
+                        setting_row(
+                            palette,
+                            "图标",
+                            ::ui::form::Choice::new("node-icon", "图标")
+                                .stable_keys()
+                                .icons(widget_icon_preview)
+                                .render(
+                                    palette,
+                                    || WIDGET_ICONS.into_iter().map(widget_icon_item).collect(),
+                                    move || tree.read(|n| n.text.clone()),
+                                    move |v| tree.edit(|n| n.text = v.into()),
+                                ),
+                        )
+                        .divided(true)
+                    },
+                ))
+                .child(when(
+                    move || kind() == Button,
+                    move || {
+                        action(
+                            "node-action",
+                            "点击按钮",
+                            move || tree.read(|n| n.action),
+                            move |a| tree.edit(|n| n.action = a),
+                        )
+                    },
+                )),
         )
         .child(when(move || style.get(), move || styles(tree)))
 }
@@ -434,7 +470,7 @@ fn styles(tree: Tree) -> impl IntoElement {
         )
         .divided(true)
     };
-    view()
+    section("条目样式")
         .child(picker(true, "node-foreground", "文字颜色"))
         .child(picker(false, "node-background", "背景颜色"))
         .child(::ui::setting::numeric_row_named(

@@ -32,291 +32,500 @@ impl Scope {
             App(i) => c.rules.get_mut(i).map(|r| &mut r.style),
         }
     }
-    fn index(self) -> usize {
-        match self {
-            Global => 0,
-            Group(i) | App(i) => i,
-        }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum List {
+    Apps,
+    Groups,
+}
+
+pub fn page(draft: Signal<Config>) -> impl IntoElement {
+    settings_page(
+        "规则",
+        signal(List::Apps),
+        [
+            (List::Apps, "rules-apps", "应用规则"),
+            (List::Groups, "rules-groups", "应用分组"),
+        ],
+        move |list| controls(draft, list).into_element(),
+    )
+}
+
+fn layout_only(s: &Style) -> Style {
+    Style {
+        floating: s.floating,
+        workspace: s.workspace,
+        column_width: s.column_width,
+        placement: s.placement,
+        focus_on_open: s.focus_on_open,
+        ..Default::default()
     }
 }
-pub fn controls(draft: Signal<Config>, scope: Signal<Scope>) -> impl IntoElement {
-    let groups = move || matches!(scope.get(), Scope::Group(_));
+
+fn summary(c: &Config, scope: Scope) -> (String, String, String) {
+    let Some(s) = scope.style_ref(c) else {
+        return Default::default();
+    };
+    let (name, detail, parent) = match scope {
+        App(i) => {
+            let r = &c.rules[i];
+            let mut details = vec![];
+            if let Some(title) = &r.title {
+                details.push(format!("标题含「{title}」"));
+            }
+            if let Some(class) = &r.class {
+                details.push(format!("类名 {class}"));
+            }
+            (r.exe.clone(), details.join(" · "), c.group(&r.exe))
+        }
+        Group(i) => {
+            let g = &c.groups[i];
+            (
+                g.name.clone(),
+                if g.apps.is_empty() {
+                    "尚未添加程序".into()
+                } else {
+                    g.apps.join("、")
+                },
+                None,
+            )
+        }
+        Global => return Default::default(),
+    };
+    let mut states = vec![];
+    if scope.values(c).0 {
+        states.push("保持浮动".to_string());
+    } else {
+        if let Some(n) = s.workspace {
+            states.push(format!("工作区 {n}"));
+        }
+        if let Some(n) = s.column_width {
+            states.push(format!("列宽 {n}%"));
+        }
+        if let Some(pos) = s.placement {
+            use lattide_config::Placement::*;
+            states.push(
+                match pos {
+                    Left => "左侧",
+                    Right => "右侧",
+                    First => "首列",
+                    Last => "末列",
+                    Stack => "堆叠",
+                    Tab => "标签页",
+                }
+                .into(),
+            );
+        }
+        if let Some(focus) = s.focus_on_open {
+            states.push(
+                if focus {
+                    "打开时聚焦"
+                } else {
+                    "后台打开"
+                }
+                .into(),
+            );
+        }
+        if states.is_empty() {
+            states.push(
+                if s.floating == Some(false) {
+                    "平铺"
+                } else {
+                    "继承布局"
+                }
+                .into(),
+            );
+        }
+    }
+    states.push(if *s != layout_only(s) {
+        "自定义效果".into()
+    } else if let Some(g) = parent {
+        format!("继承「{}」", g.name)
+    } else {
+        "跟随全局效果".into()
+    });
+    (name, detail, states.join(" · "))
+}
+
+fn controls(draft: Signal<Config>, list: List) -> impl IntoElement {
+    let groups = list == List::Groups;
+    let editing = signal_with(None::<(usize, ElementRef)>, SignalEquals::Never);
+    let add_ref = element_ref();
     let count = move || {
         draft.with(|c| {
-            if groups() {
+            if groups {
                 c.groups.len()
             } else {
                 c.rules.len()
             }
         })
     };
-    let select = move |i| scope.set(if groups() { Scope::Group(i) } else { App(i) });
-    let nav = move |delta: isize| {
-        let n = count();
-        if n > 0 {
-            select((scope.get().index() as isize + delta).rem_euclid(n as isize) as usize);
-        }
+    let (title, add, id, prefix) = if groups {
+        ("应用分组", "新增分组", "group-add", "group")
+    } else {
+        ("应用规则", "新增规则", "rule-add", "rule")
     };
-    let add = move || {
-        draft.update(|c| {
-            if groups() {
-                c.groups.push(lattide_config::Group::default())
-            } else {
-                c.rules.push(Rule::default())
-            }
-        });
-        select(count() - 1);
-    };
-    let toolbar = view().flex_row().items_center().child(
-        option_group(palette)
-            .child(option_button(
-                palette,
-                "全局",
-                "全局",
-                move || scope.get() == Global,
-                move || scope.set(Global),
-            ))
-            .child(option_button(
-                palette,
-                "应用分组",
-                "应用分组",
-                groups,
-                move || scope.set(Scope::Group(0)),
-            ))
-            .child(option_button(
-                palette,
-                "应用规则",
-                "应用规则",
-                move || matches!(scope.get(), App(_)),
-                move || scope.set(App(0)),
-            )),
+    let actions = view()
+        .flex_row()
+        .gap_2()
+        .child(when(
+            move || groups && count() == 0,
+            move || {
+                named_button(
+                    "载入推荐预设",
+                    "group-presets",
+                    || false,
+                    move || {
+                        draft.update(|c| {
+                            c.groups = Config::parse(lattide_config::DEFAULT).unwrap().groups
+                        });
+                    },
+                )
+            },
+        ))
+        .child(
+            ::ui::button::button(palette, add)
+                .test_id(id)
+                .focus_ref(add_ref)
+                .on_press(move || editing.set(Some((count(), add_ref)))),
+        );
+    // Rules and groups have no size limit or persistent ID. Use fixed ordinal
+    // slots, independent of the user's executable names and matching text.
+    let rows = each(
+        move || (0..count()).collect::<Vec<_>>(),
+        |i| *i,
+        move |slot, _| {
+            let i = slot.get();
+            let edit_ref = element_ref();
+            let target = if groups { Group(i) } else { App(i) };
+            let row = computed(move || draft.with(|c| summary(c, target)));
+            let action = move |key: &'static str, label: &'static str, danger: bool| {
+                ::ui::button::surface_button(palette)
+                    .test_id(format!("{prefix}-{key}-{i}"))
+                    .spoken(move || {
+                        row.with(|(name, detail, _)| format!("{label}{name} {detail}").into())
+                    })
+                    .height(36.)
+                    .padding(13., 0.)
+                    .fill(move || {
+                        if danger {
+                            palette().panel
+                        } else {
+                            palette().inset
+                        }
+                    })
+                    .border_width(|| 0.)
+                    .child(text(label).text_size(scaled_text(14.)).text_color(move || {
+                        if danger {
+                            palette().danger
+                        } else {
+                            palette().text
+                        }
+                    }))
+            };
+            view()
+                .test_id(&format!("{prefix}-row-{i}"))
+                .border_t_1()
+                .border_color(move || palette().hairline)
+                .flex_row()
+                .items_center()
+                .px_5()
+                .py_4()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            text(move || row.get().0)
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(scaled_text(15.))
+                                .text_color(move || palette().text),
+                        )
+                        .child(when(
+                            move || row.with(|r| !r.1.is_empty()),
+                            move || {
+                                text(move || row.get().1)
+                                    .truncate()
+                                    .text_size(scaled_text(13.5))
+                                    .text_color(move || palette().muted)
+                            },
+                        ))
+                        .child(
+                            text(move || row.get().2)
+                                .text_size(scaled_text(13.5))
+                                .text_color(move || palette().muted),
+                        ),
+                )
+                .child(
+                    action("edit", "编辑", false)
+                        .focus_ref(edit_ref)
+                        .on_press(move || editing.set(Some((i, edit_ref)))),
+                )
+                .child(action("remove", "删除", true).on_press(move || {
+                    draft.update(|c| {
+                        if groups {
+                            c.groups.remove(i);
+                        } else {
+                            c.rules.remove(i);
+                        }
+                    })
+                }))
+        },
     );
-    let current = move || scope.get().index();
-    let actions = when(
-        move || scope.get() != Global,
-        move || {
+    view()
+        .child(
+            section(title)
+                .trailing(actions)
+                .child(when(
+                    move || count() == 0,
+                    move || {
+                        section_note(
+                            "rules-empty",
+                            if groups {
+                                "暂无分组。可载入预设或新建分组。"
+                            } else {
+                                "暂无规则。新增规则可指定程序的布局与窗口效果。"
+                            },
+                        )
+                    },
+                ))
+                .child(rows),
+        )
+        .child(dynamic(move || {
+            let (i, trigger) = editing.get()?;
+            Some(untracked(|| {
+                let mut local = draft.get_untracked();
+                let new = i == count();
+                if new {
+                    if groups {
+                        local.groups.push(Default::default());
+                    } else {
+                        local.rules.push(Rule::default());
+                    }
+                }
+                let scope = if groups { Group(i) } else { App(i) };
+                let title = if new {
+                    add
+                } else if groups {
+                    "编辑分组"
+                } else {
+                    "编辑规则"
+                };
+                edit_dialog(draft, signal(local), scope, title, move || {
+                    editing.set(None);
+                    trigger.focus();
+                })
+                .into_element()
+            }))
+        }))
+}
+
+fn edit_dialog(
+    main: Signal<Config>,
+    draft: Signal<Config>,
+    target: Scope,
+    title: &'static str,
+    close: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    let effects = signal(false);
+    let error = signal(String::new());
+    let tabs = option_group(palette)
+        .child(option_button(
+            palette,
+            "rule-match",
+            "匹配与布局",
+            move || !effects.get(),
+            move || effects.set(false),
+        ))
+        .child(option_button(
+            palette,
+            "rule-effects",
+            "窗口效果",
+            move || effects.get(),
+            move || effects.set(true),
+        ));
+    let body = dynamic(move || {
+        let show = effects.get();
+        settings_scroll(untracked(|| {
+            if show {
+                crate::window_page::overrides(draft, target).into_element()
+            } else {
+                matching(draft, target).into_element()
+            }
+        }))
+    });
+    let apply = move || {
+        let mut local = draft.get_untracked();
+        if let Group(i) = target {
+            local.groups[i].apps = local.groups[i]
+                .apps
+                .iter()
+                .map(|a| a.trim())
+                .filter(|a| !a.is_empty())
+                .map(String::from)
+                .collect();
+        }
+        if let Err(e) = local.validate_rules() {
+            error.set(e);
+            return;
+        }
+        main.update(|c| match target {
+            App(_) => c.rules = local.rules,
+            Group(_) => c.groups = local.groups,
+            Global => unreachable!(),
+        });
+        close();
+    };
+    let footer = view()
+        .gap_2()
+        .child(when(
+            move || !error.with(String::is_empty),
+            move || {
+                text(move || error.get())
+                    .test_id("rule-error")
+                    .text_size(scaled_text(13.5))
+                    .text_color(move || palette().error)
+            },
+        ))
+        .child(
             view()
                 .flex_row()
-                .flex_wrap()
-                .gap_2()
                 .items_center()
-                .child(when(groups, move || button("新增分组", || false, add)))
+                .gap_2()
                 .child(when(
-                    move || !groups(),
-                    move || button("新增规则", || false, add),
-                ))
-                .child(when(
-                    move || groups() && count() == 0,
+                    move || effects.get(),
                     move || {
-                        button(
-                            "载入四组预设",
+                        labelled_button(
+                            "重置覆盖",
+                            "rule-reset",
+                            "重置窗口效果和新窗口布局覆盖",
                             || false,
                             move || {
                                 draft.update(|c| {
-                                    c.groups =
-                                        Config::parse(lattide_config::DEFAULT).unwrap().groups
+                                    if let Some(s) = target.style(c) {
+                                        *s = Style {
+                                            floating: s.floating,
+                                            ..Default::default()
+                                        };
+                                    }
                                 })
                             },
                         )
                     },
                 ))
-                .child(when(
-                    move || count() > 0,
-                    move || {
-                        view()
-                            .flex_row()
-                            .gap_2()
-                            .items_center()
-                            .child(button("上一条", || false, move || nav(-1)))
-                            .child(
-                                text(move || format!("{} / {}", current() + 1, count()))
-                                    .tabular_nums()
-                                    .px_1()
-                                    .text_size(scaled_text(14.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || palette().muted),
-                            )
-                            .child(button("下一条", || false, move || nav(1)))
-                            .child(button(
-                                "继承效果",
-                                || false,
-                                move || {
-                                    draft.update(|c| {
-                                        if let Some(s) = scope.get().style(c) {
-                                            *s = Style {
-                                                floating: s.floating,
-                                                ..Default::default()
-                                            }
-                                        }
-                                    })
-                                },
-                            ))
-                            .child(danger_button("删除", move || {
-                                let i = current();
-                                select(0);
-                                draft.update(|c| {
-                                    if groups() {
-                                        c.groups.remove(i);
-                                    } else {
-                                        c.rules.remove(i);
-                                    }
-                                });
-                            }))
-                    },
-                ))
-        },
-    );
-    let panel = when(
-        move || scope.get() != Global && count() > 0,
-        move || {
-            let app = when(
-                move || !groups(),
-                move || {
-                    let exe = field(
-                        "exe",
-                        "程序文件名",
-                        move || {
-                            draft.with(|c| {
-                                c.rules
-                                    .get(current())
-                                    .map(|r| r.exe.clone())
-                                    .unwrap_or_default()
-                            })
-                        },
-                        move |s| {
-                            draft.update(|c| {
-                                if let Some(r) = c.rules.get_mut(current()) {
-                                    r.exe = s.into()
-                                }
-                            })
-                        },
-                    );
-                    let filter = move |id, label, title: bool| {
-                        let input = field(
-                            id,
-                            label,
-                            move || {
-                                draft.with(|c| {
-                                    c.rules
-                                        .get(current())
-                                        .and_then(|r| {
-                                            if title {
-                                                r.title.clone()
-                                            } else {
-                                                r.class.clone()
-                                            }
-                                        })
-                                        .unwrap_or_default()
-                                })
-                            },
-                            move |s| {
-                                draft.update(|c| {
-                                    if let Some(r) = c.rules.get_mut(current()) {
-                                        let field = if title { &mut r.title } else { &mut r.class };
-                                        *field = (!s.is_empty()).then(|| s.into())
-                                    }
-                                })
-                            },
-                        );
-                        setting_row(palette, label, input).divided(true)
-                    };
-                    view()
-                        .child(setting_row(palette, "程序文件名", exe).divided(true))
-                        .child(filter("rule-title", "标题包含", true).help("留空匹配所有标题"))
-                        .child(filter("rule-class", "窗口类名", false).help("精确匹配，留空不限"))
-                        .child(
-                            text(move || {
-                                draft.with(|c| {
-                                    c.rules
-                                        .get(current())
-                                        .and_then(|r| c.group(&r.exe))
-                                        .map_or("继承全局效果".into(), |g| {
-                                            format!("继承分组 · {}", g.name)
-                                        })
-                                })
-                            })
-                            .px_5()
-                            .pb_3()
-                            .text_color(move || palette().muted)
-                            .text_size(scaled_text(13.5)),
-                        )
-                },
+                .child(view().flex_1())
+                .child(named_button("取消", "rule-cancel", || false, close))
+                .child(named_button("确认", "rule-confirm", || true, apply)),
+        );
+    editor_dialog("rule-dialog", title.into(), tabs, body, footer, close)
+}
+
+fn matching(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
+    // The dialog owns this snapshot. Its target cannot move while editing.
+    let card = match scope {
+        App(i) => {
+            let exe = field(
+                "exe",
+                "程序文件名",
+                move || draft.with(|c| c.rules[i].exe.clone()),
+                move |s| draft.update(|c| c.rules[i].exe = s.into()),
             );
-            let group = when(groups, move || {
-                let name = field(
-                    "group-name",
-                    "分组名称",
+            let filter = move |id, label, title: bool| {
+                let input = field(
+                    id,
+                    label,
                     move || {
                         draft.with(|c| {
-                            c.groups
-                                .get(current())
-                                .map(|g| g.name.clone())
+                            let rule = &c.rules[i];
+                            if title { &rule.title } else { &rule.class }
+                                .clone()
                                 .unwrap_or_default()
                         })
                     },
                     move |s| {
                         draft.update(|c| {
-                            if let Some(g) = c.groups.get_mut(current()) {
-                                g.name = s.into()
-                            }
+                            let rule = &mut c.rules[i];
+                            let value = if title {
+                                &mut rule.title
+                            } else {
+                                &mut rule.class
+                            };
+                            *value = (!s.is_empty()).then(|| s.into());
                         })
                     },
                 );
-                let apps = field(
-                    "apps",
-                    "程序列表",
-                    move || {
-                        draft.with(|c| {
-                            c.groups
-                                .get(current())
-                                .map(|g| g.apps.join(","))
-                                .unwrap_or_default()
-                        })
-                    },
-                    move |s| {
-                        draft.update(|c| {
-                            if let Some(g) = c.groups.get_mut(current()) {
-                                g.apps = s.split([',', '，']).map(String::from).collect()
-                            }
-                        })
-                    },
-                );
-                view()
-                    .child(setting_row(palette, "分组名称", name).divided(true))
-                    .child(
-                        setting_row(palette, "程序列表", apps)
-                            .help("用逗号分隔多个 .exe 文件名")
-                            .divided(true),
-                    )
-            });
-            let floating = switch(
-                palette,
-                || "保持浮动".into(),
-                move || draft.with(|c| scope.get().values(c).0),
-                || false,
-                move |b| {
+                setting_row(palette, label, input).divided(true)
+            };
+            section("规则匹配")
+                .description(move || {
+                    draft.with(|c| {
+                        c.group(&c.rules[i].exe).map_or_else(
+                            || "继承全局效果".into(),
+                            |g| format!("继承分组 · {}", g.name),
+                        )
+                    })
+                })
+                .child(setting_row(palette, "程序文件名", exe).divided(true))
+                .child(filter("rule-title", "标题包含", true).help("留空匹配所有标题"))
+                .child(filter("rule-class", "窗口类名", false).help("精确匹配，留空不限"))
+        }
+        Group(i) => {
+            let name = field(
+                "group-name",
+                "分组名称",
+                move || draft.with(|c| c.groups[i].name.clone()),
+                move |s| draft.update(|c| c.groups[i].name = s.into()),
+            );
+            let apps = field(
+                "apps",
+                "程序列表",
+                move || draft.with(|c| c.groups[i].apps.join(",")),
+                move |s| {
                     draft.update(|c| {
-                        if let Some(s) = scope.get().style(c) {
-                            s.floating = Some(b)
-                        }
+                        c.groups[i].apps = s.split([',', '，']).map(String::from).collect()
                     })
                 },
             );
-            section_card(palette, move || {
-                if groups() {
-                    "分组匹配"
-                } else {
-                    "规则匹配"
+            section("分组匹配")
+                .child(setting_row(palette, "分组名称", name).divided(true))
+                .child(
+                    setting_row(palette, "程序列表", apps)
+                        .help("用逗号分隔多个 .exe 文件名")
+                        .divided(true),
+                )
+        }
+        Global => unreachable!(),
+    };
+    let floating = move || draft.with(|c| scope.values(c).0);
+    let toggle = switch(
+        palette,
+        || "保持浮动".into(),
+        floating,
+        || false,
+        move |v| {
+            draft.update(|c| {
+                if let Some(s) = scope.style(c) {
+                    s.floating = Some(v);
                 }
             })
-            .child(app)
-            .child(group)
-            .child(
-                setting_row(palette, "保持浮动", floating)
+        },
+    )
+    .test_id("rule-floating");
+    view()
+        .gap_4()
+        .child(
+            card.child(
+                setting_row(palette, "保持浮动", toggle)
                     .help("浮动窗口保留应用原有外观和位置")
                     .divided(true),
-            )
-        },
-    );
-    view().gap_3p5().child(toolbar).child(actions).child(panel)
+            ),
+        )
+        .child(when(
+            move || !floating(),
+            move || crate::window_page::layout::opening(draft, scope),
+        ))
 }

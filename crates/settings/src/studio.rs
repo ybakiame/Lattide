@@ -134,6 +134,7 @@ struct Document {
 impl Document {
     fn new(src: String, id: Option<&str>) -> Result<Self, String> {
         let mut c = Config::parse(&src)?;
+        let id_is_new = id.is_none();
         let id = match id {
             Some(id) => WidgetId::parse(id)?,
             None => c.import_custom(EXAMPLE)?,
@@ -154,7 +155,14 @@ impl Document {
             project,
             name,
             enabled,
-            message: signal(String::new()),
+            message: signal(
+                if id_is_new {
+                    "新建组件 · 尚未保存"
+                } else {
+                    "已载入组件"
+                }
+                .into(),
+            ),
             file: preview.surface,
             preview,
             config,
@@ -199,24 +207,76 @@ impl Document {
         self.message.set("已修改 · 请重新授权".into());
     }
     fn sidebar(self) -> impl IntoElement {
-        let mut left = view().gap_3().p_4().child(heading("组件文件"));
+        let properties = signal(false);
+        view()
+            .gap_4()
+            .p_4()
+            .child(
+                view().items_start().child(
+                    option_group(palette)
+                        .child(option_button(
+                            palette,
+                            "studio-files",
+                            "文件",
+                            move || !properties.get(),
+                            move || properties.set(false),
+                        ))
+                        .child(option_button(
+                            palette,
+                            "studio-properties",
+                            "属性",
+                            move || properties.get(),
+                            move || properties.set(true),
+                        )),
+                ),
+            )
+            .child(dynamic(move || {
+                if properties.get() {
+                    self.properties().into_element()
+                } else {
+                    self.files().into_element()
+                }
+            }))
+    }
+    fn files(self) -> impl IntoElement {
+        let mut left = view().gap_2();
         for (i, id) in ["studio-bar", "studio-popup", "studio-sidebar"]
             .into_iter()
             .enumerate()
         {
             let name = FILES[i].1;
-            left = left.child(
-                ::ui::button::button(palette, name)
-                    .selected(move || self.file.get() == i)
-                    .test_id(id)
-                    .spoken(name)
-                    .full_width()
-                    .on_press(move || self.file.set(i)),
-            );
+            left = left.child(::ui::button::nav_button_named(
+                palette,
+                id,
+                name,
+                ::ui::icon::icons::FILE_CODE,
+                move || self.file.get() == i,
+                move || self.file.set(i),
+            ));
         }
-        left = left
-            .child(heading("声明权限"))
-            .child(hint("只勾选源码需要的能力。"));
+        left
+    }
+    fn properties(self) -> impl IntoElement {
+        let mut left = view()
+            .gap_3()
+            .child(heading("组件版本"))
+            .child(
+                ::ui::input::input(palette, "组件版本")
+                    .test_id("studio-version")
+                    .auto_correct(false)
+                    .value(move || self.project.with(|p| p.version.clone()))
+                    .on_change(move |s| self.edit(|p| p.version = s.into())),
+            )
+            .child(
+                view()
+                    .border_t_1()
+                    .border_color(move || palette().hairline)
+                    .pt_4()
+                    .gap_1()
+                    .child(heading("声明权限"))
+                    .child(hint("只开启源码需要的权限。")),
+            );
+
         for p in WidgetPermission::ALL {
             let label = permission(p);
             left = left.child(
@@ -250,12 +310,7 @@ impl Document {
                     ),
             );
         }
-        left.child(heading("组件版本")).child(
-            ::ui::input::input(palette, "组件版本")
-                .test_id("studio-version")
-                .value(move || self.project.with(|p| p.version.clone()))
-                .on_change(move |s| self.edit(|p| p.version = s.into())),
-        )
+        left
     }
     fn editor(self) -> impl IntoElement {
         let preview = self.preview;
@@ -268,14 +323,20 @@ impl Document {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .child(heading("源代码"))
-                    .child(hint("Ctrl+S 保存")),
+                    .child(
+                        text(move || FILES[self.file.get()].1)
+                            .test_id("studio-current-file")
+                            .text_size(scaled_text(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || palette().text),
+                    )
+                    .child(hint(move || ["顶栏", "弹窗", "侧栏"][self.file.get()])),
             )
             .child(dynamic(move || {
                 let i = self.file.get();
                 untracked(|| {
                     CodeEditor::new("studio-source", FILES[i].1, CodeLanguage::Tsx, palette)
-                        .height(416.)
+                        .height((window().height.0 - 288.).max(240.))
                         .labels(CodeLabels::ZH_CN)
                         .completions(self.config.with_untracked(|c| {
                             completions(&c.widget_settings(Widget::Custom(self.id)))
@@ -309,22 +370,82 @@ impl Document {
                         .into_element()
                 })
             }))
-            .child(heading("诊断与输出"))
-            .child(preview.status())
-            .child(when(
-                move || preview.error.get().is_some() && preview.frame.with(Option::is_some),
-                || hint("预览保留上次可用画面。"),
-            ))
+            .child(
+                view()
+                    .gap_1()
+                    .border_t_1()
+                    .border_color(move || palette().hairline)
+                    .pt_2()
+                    // CodeEditor already shows a clickable diagnostic for the open file.
+                    .child(when(
+                        move || {
+                            preview.error.with(|e| {
+                                e.as_ref()
+                                    .is_none_or(|d| d.file != FILES[self.file.get()].0)
+                            })
+                        },
+                        move || preview.status(),
+                    ))
+                    .child(when(
+                        move || {
+                            preview.error.get().is_some() && preview.frame.with(Option::is_some)
+                        },
+                        || hint("预览保留上次可用画面。"),
+                    )),
+            )
     }
     fn right(self) -> impl IntoElement {
         let preview = self.preview;
-        view().p_4().gap_3().child(heading("实时预览")).child(preview.views(move||self.project.get()))
-           .child(preview.toggle())
-           .child(heading("组件 API · v1"))
-           .child(hint("用 data 读取数据，state 保存共享状态。输入 settings. 查看当前实例的只读参数。"))
-           .child(hint("布局  Row  Column  List\n内容  Label  Heading  Icon\n交互  Button  Progress  Divider"))
-           .child(hint("点击隔离预览后，输入暂停 300 毫秒将重新编译。桌面动作在预览中无效。"))
-           .child(tool("studio-reload","重新构建",move||preview.restart.update(|n|*n+=1)))
+        let reference = signal(false);
+        let tabs = option_group(palette)
+            .child(option_button(
+                palette,
+                "studio-preview",
+                "实时预览",
+                move || !reference.get(),
+                move || reference.set(false),
+            ))
+            .child(option_button(
+                palette,
+                "studio-reference",
+                "参考",
+                move || reference.get(),
+                move || reference.set(true),
+            ));
+        view()
+            .p_4()
+            .gap_4()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(tabs)
+                    .child(when(move || !reference.get(), move || preview.toggle())),
+            )
+            .child(when(
+                move || !reference.get(),
+                move || {
+                    view()
+                        .gap_3()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(preview.surfaces())
+                                .child(labelled_button(
+                                    "重建",
+                                    "studio-reload",
+                                    "重新构建",
+                                    || false,
+                                    move || preview.restart.update(|n| *n += 1),
+                                )),
+                        )
+                        .child(preview.canvas(move || self.project.get()))
+                },
+            ))
+            .child(when(move || reference.get(), api_reference))
     }
     fn view(self) -> impl IntoElement {
         code_editor::sync_syntax_palette(palette);
@@ -345,6 +466,7 @@ impl Document {
             .py_3()
             .border_b_1()
             .border_color(move || palette().hairline)
+            .child(heading("组件名称"))
             .child(field(
                 "studio-name",
                 "组件名称",
@@ -354,7 +476,12 @@ impl Document {
                     self.message.set("名称已修改 · 尚未保存".into());
                 },
             ))
-            .child(view().flex_1().child(hint(move || self.message.get())))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .child(hint(move || self.message.get())),
+            )
             .child(hint("允许在桌面运行"))
             .child(
                 switch(
@@ -369,6 +496,7 @@ impl Document {
                 )
                 .test_id("studio-enable"),
             )
+            .child(hint("Ctrl+S"))
             .child(labelled_button(
                 "保存",
                 "studio-save",
@@ -387,20 +515,37 @@ impl Document {
                     .flex_row()
                     .child(
                         scroll()
-                            .w(px(211.))
+                            .w(px(212.))
                             .bg(move || palette().sidebar)
                             .child(self.sidebar()),
                     )
-                    .child(scroll().flex_1().child(self.editor()))
+                    .child(scroll().flex_1().min_w_0().child(self.editor()))
                     .child(
                         scroll()
-                            .w(px(322.))
+                            .w(px(336.))
                             .bg(move || palette().sidebar)
                             .child(self.right()),
                     ),
             )
     }
 }
+fn api_reference() -> impl IntoElement {
+    view()
+        .gap_3()
+        .child(heading("组件 API · v1"))
+        .child(hint(
+            "data 读取数据，state 保存共享状态。输入 settings. 查看当前实例的只读参数。",
+        ))
+        .child(heading("视图元素"))
+        .child(hint(
+            "布局  Row  Column  List\n内容  Label  Heading  Icon\n交互  Button  Progress  Divider",
+        ))
+        .child(heading("隔离预览"))
+        .child(hint(
+            "停止输入 300 毫秒后自动构建。预览只使用模拟数据，不执行桌面动作。",
+        ))
+}
+
 pub fn studio(id: Option<&str>) -> AnyElement {
     load_theme();
     match lattide_config::open(&lattide_config::path()).and_then(|src| Document::new(src, id)) {
@@ -448,10 +593,43 @@ mod tests {
         };
         app.wait_for_within("id:tsx-run", Duration::from_secs(2))
             .unwrap();
+        let wait = Duration::from_secs(2);
+        app.wait_for_gone("组件 API · v1", wait).unwrap();
+        app.wait_for_gone("id:studio-version", wait).unwrap();
+        app.wait_for_gone("id:tsx-click", wait).unwrap();
         assert!(text(&app).contains("data.clock"));
         app.type_text("id:studio-source", "/* draft */").unwrap();
         let edited = text(&app);
         assert!(edited.contains("draft"));
+        app.press("id:studio-properties").unwrap();
+        app.wait_for("id:studio-version").unwrap();
+        app.press("id:studio-system").unwrap();
+        app.press("id:studio-reference").unwrap();
+        app.wait_for("组件 API · v1").unwrap();
+        app.wait_for_gone("id:tsx-run", wait).unwrap();
+        app.press("id:studio-preview").unwrap();
+        app.press("id:studio-reload").unwrap();
+        app.press("id:studio-files").unwrap();
+        assert_eq!(text(&app), edited);
+        for id in [
+            "studio-save",
+            "studio-source-complete",
+            "studio-enable",
+            "tsx-run",
+            "studio-reload",
+            "tsx-show-sidebar",
+        ] {
+            let bounds = app
+                .screen()
+                .layout(&format!("id:{id}"))
+                .unwrap()
+                .unwrap()
+                .bounds;
+            assert!(
+                bounds.origin.x.0 >= 0. && bounds.origin.x.0 + bounds.size.width.0 <= 1030.,
+                "{id} {bounds:?}"
+            );
+        }
         app.press("id:studio-popup").unwrap();
         assert!(text(&app).contains("今日进度"));
         app.press("id:studio-sidebar").unwrap();

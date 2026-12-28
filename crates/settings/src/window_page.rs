@@ -4,256 +4,48 @@ use crate::{preview, rules, ui::*};
 use lattide_config::{Backdrop, CaptionCompat, Config};
 use nsh_core::prelude::*;
 
-pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElement {
-    macro_rules! number {
-        ($label:literal,$lo:literal,$hi:literal,$step:literal,$unit:literal,$item:ident) => {
-            numeric_row(
-                palette,
-                $label,
-                ($lo, $hi, $step),
-                $unit,
-                move || draft.with(|c| c.$item as f64),
-                move |n| draft.update(|c| c.$item = n as _),
-            )
-        };
-    }
-    let scoped = move || draft.with(|c| index.get().values(c).1);
-    macro_rules! assign {
-        ($key:ident,$v:expr) => {
-            draft.update(|c| {
-                if index.get() != rules::Scope::Global {
-                    if let Some(r) = index.get().style(c) {
-                        r.$key = Some($v);
-                    }
-                } else {
-                    c.effects.$key = $v
-                }
-            })
-        };
-    }
-    macro_rules! effect {
-        ($label:literal,$lo:literal,$hi:literal,$step:literal,$unit:literal,$key:ident) => {
-            numeric_row(
-                palette,
-                $label,
-                ($lo, $hi, $step),
-                $unit,
-                move || scoped().$key as f64,
-                move |n| assign!($key, n as _),
-            )
-        };
-    }
-    let choices = |focused: bool| {
-        let material = |name, b| {
-            let id = match (focused, b) {
-                (true, Backdrop::Off) => "聚焦关闭",
-                (true, Backdrop::Mica) => "聚焦云母",
-                (true, Backdrop::Acrylic) => "聚焦磨砂",
-                (false, Backdrop::Off) => "失焦关闭",
-                (false, Backdrop::Mica) => "失焦云母",
-                (false, Backdrop::Acrylic) => "失焦磨砂",
-            };
-            option_button_named(
-                palette,
-                id,
-                name,
-                id,
-                move || scoped().material(focused) == b,
-                move || {
-                    draft.update(|c| {
-                        let (active, inactive) = if index.get() == rules::Scope::Global {
-                            (
-                                &mut c.effects.active_backdrop,
-                                &mut c.effects.inactive_backdrop,
-                            )
-                        } else if let Some(r) = index.get().style(c) {
-                            (&mut r.active_backdrop, &mut r.inactive_backdrop)
-                        } else {
-                            return;
-                        };
-                        *(if focused { active } else { inactive }) = Some(b);
-                    })
-                },
-            )
-        };
-        option_group(palette)
-            .child(material("关闭", Backdrop::Off))
-            .child(material("云母", Backdrop::Mica))
-            .child(material("磨砂", Backdrop::Acrylic))
-    };
-    let enabled = switch(
-        palette,
-        || "启用效果".into(),
-        move || scoped().enabled,
-        || false,
-        move |v| assign!(enabled, v),
+#[derive(Clone, Copy, PartialEq)]
+enum LayoutTab {
+    Tiling,
+    Widths,
+    Workspaces,
+    Tabs,
+}
+
+pub fn layout_page(draft: Signal<Config>) -> impl IntoElement {
+    use LayoutTab::*;
+    settings_page(
+        "布局",
+        signal(Tiling),
+        [
+            (Tiling, "layout-tiling", "平铺"),
+            (Widths, "layout-widths", "列宽"),
+            (Workspaces, "layout-workspaces", "工作区"),
+            (Tabs, "layout-tabs", "列标签"),
+        ],
+        move |tab| match tab {
+            Tiling => tiling(draft).into_element(),
+            Widths => view()
+                .gap_4()
+                .child(section("新窗口").child(numeric_row_named(
+                    palette,
+                    "column-width",
+                    "默认列宽",
+                    (20., 100., 1.),
+                    "%",
+                    move || draft.with(|c| c.column_width as f64),
+                    move |n| draft.update(|c| c.column_width = n as u8),
+                )))
+                .child(layout::presets(draft))
+                .into_element(),
+            Workspaces => layout::workspaces(draft).into_element(),
+            Tabs => tabs::settings(draft).into_element(),
+        },
     )
-    .test_id("effects");
-    let preview_border = signal(None);
-    let labels = color_labels();
-    let border = move |focused: bool, color: String| {
-        if index.get() == rules::Scope::Global {
-            draft.update(|c| c.set_border(focused, Some(color)));
-        } else if focused {
-            assign!(active_border, color)
-        } else {
-            assign!(inactive_border, color)
-        }
-    };
-    let border_row = move |focused: bool, label, id, reset| {
-        let control = ::ui::picker::color_button(
-            palette,
-            id,
-            label,
-            labels,
-            move || {
-                if focused {
-                    scoped().active_border
-                } else {
-                    scoped().inactive_border
-                }
-            },
-            move |color| preview_border.set(color.map(|rgb| (focused, rgb))),
-            move |s| border(focused, s),
-        );
-        setting_row(
-            palette,
-            label,
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(when(
-                    move || {
-                        index.get() == rules::Scope::Global
-                            && draft.with(|c| c.border_overrides()[usize::from(!focused)])
-                    },
-                    move || {
-                        labelled_button(
-                            "跟随主题",
-                            reset,
-                            format!("{label}跟随主题"),
-                            || false,
-                            move || draft.update(|c| c.set_border(focused, None)),
-                        )
-                    },
-                ))
-                .child(control),
-        )
-        .divided(true)
-    };
-    let visuals = section("窗口效果")
-        .hidden_when(move || {
-            draft.with(|c| match index.get() {
-                rules::Scope::Global => false,
-                rules::Scope::Group(i) => i >= c.groups.len(),
-                rules::Scope::App(i) => i >= c.rules.len(),
-            })
-        })
-        .child(
-            setting_row(palette, "启用效果", enabled)
-                .help("关闭后仍可平铺窗口")
-                .divided(true),
-        )
-        .child(setting_row(palette, "聚焦材质", choices(true)).divided(true))
-        .child(setting_row(palette, "失焦材质", choices(false)).divided(true))
-        .child(effect!("聚焦不透明度", 20., 100., 1., "%", active))
-        .child(effect!("失焦不透明度", 20., 100., 1., "%", inactive))
-        .child(effect!("失焦暗化", 0., 80., 1., "%", dim))
-        .child(when(
-            move || index.get() == rules::Scope::Global,
-            move || {
-                setting_row(
-                    palette,
-                    "标题栏兼容模式",
-                    switch(
-                        palette,
-                        || "标题栏兼容模式".into(),
-                        move || draft.with(|c| c.effects.caption_compat.is_enabled()),
-                        || false,
-                        move |v| {
-                            draft.update(|c| {
-                                c.effects.caption_compat = if v {
-                                    CaptionCompat::Auto
-                                } else {
-                                    CaptionCompat::Off
-                                };
-                            })
-                        },
-                    )
-                    .test_id("caption-compat"),
-                )
-                .help("开启后仅对资源管理器、记事本及 WinUI 等扩展标题栏应用使用系统圆角，其他应用保持自定义圆角。")
-                .divided(true)
-            },
-        ))
-        .child(when(
-            move || index.get() != rules::Scope::Global,
-            move || {
-                let choice = |id, label, value| {
-                    layout::choice(
-                        id,
-                        label,
-                        move || {
-                            draft.with(|c| {
-                                index.get().style_ref(c).and_then(|s| s.caption_compat) == value
-                            })
-                        },
-                        move || {
-                            draft.update(|c| {
-                                if let Some(s) = index.get().style(c) {
-                                    s.caption_compat = value;
-                                }
-                            })
-                        },
-                    )
-                };
-                setting_row(
-                    palette,
-                    "标题栏兼容模式",
-                    option_group(palette)
-                        .child(choice("caption-compat-inherit", "跟随全局", None))
-                        .child(choice("caption-compat-on", "开启", Some(true)))
-                        .child(choice("caption-compat-off", "关闭", Some(false))),
-                )
-                .help(move || {
-                    draft.with(|c| {
-                        match index.get().style_ref(c).and_then(|s| s.caption_compat) {
-                            Some(true) => "强制此范围使用系统圆角并保留系统标题栏绘制。",
-                            Some(false) => "强制此范围使用自定义圆角，覆盖全局标题栏兼容模式。",
-                            None if index.get().values(c).1.caption_compat.is_forced() => {
-                                "跟随全局：该应用将自动使用系统圆角。"
-                            }
-                            None if c.effects.caption_compat.is_enabled() => {
-                                "跟随全局：仅扩展标题栏应用自动使用系统圆角。"
-                            }
-                            None => "跟随全局：当前全局兼容模式已关闭，使用自定义圆角。",
-                        }
-                    })
-                })
-                .divided(true)
-            },
-        ))
-        .child(
-            view()
-                .style_when(move || scoped().caption_compat.is_forced(), |s| s.hidden())
-                .child(effect!("窗口圆角", 0., 32., 1., " px", corner_radius)),
-        )
-        .child(effect!("过渡时长", 0., 1000., 5., " ms", animation_ms))
-        .child(border_row(
-            true,
-            "聚焦边框",
-            "border-active",
-            "border-follow-active",
-        ))
-        .child(border_row(
-            false,
-            "失焦边框",
-            "border-inactive",
-            "border-follow-inactive",
-        ));
-    let layout = section("滚动平铺")
-        .hidden_when(move || index.get() != rules::Scope::Global)
+}
+
+fn tiling(draft: Signal<Config>) -> impl IntoElement {
+    section("滚动平铺")
         .child(
             setting_row(
                 palette,
@@ -287,41 +79,327 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
             .divided(true),
         )
         .child(layout::centering(draft))
-        .child(number!("默认列宽", 20., 100., 1., "%", column_width))
-        .child(number!("窗口间距", 0., 64., 1., " px", gap));
-    scroll().flex_1().min_h_0().child(
-        view()
-            .px_7()
-            .py_6()
-            .gap_6()
-            .max_w(px(760.))
-            .child(::ui::chrome::page_header(
-                palette,
-                "窗口与平铺",
-                "配置材质、圆角、滚动平铺、列标签与应用规则",
-            ))
-            .child(rules::controls(draft, index))
-            .child(preview::preview(draft, index, preview_border))
-            .child(visuals)
-            .child(layout)
-            .child(when(
-                move || index.get() == rules::Scope::Global,
-                move || {
-                    view()
-                        .gap_6()
-                        .child(tabs::settings(draft))
-                        .child(layout::presets(draft))
-                        .child(layout::workspaces(draft))
-                        .child(layout::timing(draft))
-                },
-            ))
-            .child(when(
-                move || {
-                    draft.with(|c| index.get().style_ref(c).is_some() && !index.get().values(c).0)
-                },
-                move || layout::opening(draft, index),
-            )),
+        .child(numeric_row_named(
+            palette,
+            "window-gap",
+            "窗口间距",
+            (0., 64., 1.),
+            " px",
+            move || draft.with(|c| c.gap as f64),
+            move |n| draft.update(|c| c.gap = n as i32),
+        ))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Visual {
+    Material,
+    Frame,
+    Animation,
+    Overrides,
+}
+
+pub fn effects_page(draft: Signal<Config>) -> impl IntoElement {
+    use Visual::*;
+    let global = rules::Scope::Global;
+    settings_page(
+        "窗口",
+        signal(Material),
+        [
+            (Material, "window-material", "材质"),
+            (Frame, "window-frame", "边框与圆角"),
+            (Animation, "window-animation", "动画"),
+        ],
+        move |part| visuals(draft, global, part).into_element(),
     )
+}
+
+pub fn overrides(draft: Signal<Config>, index: rules::Scope) -> impl IntoElement {
+    visuals(draft, index, Visual::Overrides)
+}
+
+fn visuals(draft: Signal<Config>, index: rules::Scope, part: Visual) -> impl IntoElement {
+    let scoped = move || draft.with(|c| index.values(c).1);
+    macro_rules! assign {
+        ($key:ident,$v:expr) => {
+            draft.update(|c| {
+                if index != rules::Scope::Global {
+                    if let Some(r) = index.style(c) {
+                        r.$key = Some($v);
+                    }
+                } else {
+                    c.effects.$key = $v
+                }
+            })
+        };
+    }
+    macro_rules! effect {
+        ($id:literal,$label:literal,$lo:literal,$hi:literal,$step:literal,$unit:literal,$key:ident) => {
+            numeric_row_named(
+                palette,
+                $id,
+                $label,
+                ($lo, $hi, $step),
+                $unit,
+                move || scoped().$key as f64,
+                move |n| assign!($key, n as _),
+            )
+        };
+    }
+    let choices = |focused: bool| {
+        let material = |name, b| {
+            let id = match (focused, b) {
+                (true, Backdrop::Off) => "material-active-off",
+                (true, Backdrop::Mica) => "material-active-mica",
+                (true, Backdrop::Acrylic) => "material-active-acrylic",
+                (false, Backdrop::Off) => "material-inactive-off",
+                (false, Backdrop::Mica) => "material-inactive-mica",
+                (false, Backdrop::Acrylic) => "material-inactive-acrylic",
+            };
+            option_button_named(
+                palette,
+                id,
+                name,
+                format!("{}材质，{name}", if focused { "聚焦" } else { "失焦" }),
+                move || scoped().material(focused) == b,
+                move || {
+                    draft.update(|c| {
+                        let (active, inactive) = if index == rules::Scope::Global {
+                            (
+                                &mut c.effects.active_backdrop,
+                                &mut c.effects.inactive_backdrop,
+                            )
+                        } else if let Some(r) = index.style(c) {
+                            (&mut r.active_backdrop, &mut r.inactive_backdrop)
+                        } else {
+                            return;
+                        };
+                        *(if focused { active } else { inactive }) = Some(b);
+                    })
+                },
+            )
+        };
+        option_group(palette)
+            .child(material("关闭", Backdrop::Off))
+            .child(material("云母", Backdrop::Mica))
+            .child(material("磨砂", Backdrop::Acrylic))
+    };
+    let preview_border = signal(None);
+    let labels = color_labels();
+    let border = move |focused: bool, color: String| {
+        if index == rules::Scope::Global {
+            draft.update(|c| c.set_border(focused, Some(color)));
+        } else if focused {
+            assign!(active_border, color)
+        } else {
+            assign!(inactive_border, color)
+        }
+    };
+    let border_row = move |focused: bool, label, id, reset| {
+        let control = ::ui::picker::color_button(
+            palette,
+            id,
+            label,
+            labels,
+            move || {
+                if focused {
+                    scoped().active_border
+                } else {
+                    scoped().inactive_border
+                }
+            },
+            move |color| preview_border.set(color.map(|rgb| (focused, rgb))),
+            move |s| border(focused, s),
+        );
+        setting_row(
+            palette,
+            label,
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(when(
+                    move || {
+                        index == rules::Scope::Global
+                            && draft.with(|c| c.border_overrides()[usize::from(!focused)])
+                    },
+                    move || {
+                        labelled_button(
+                            "跟随主题",
+                            reset,
+                            format!("{label}跟随主题"),
+                            || false,
+                            move || draft.update(|c| c.set_border(focused, None)),
+                        )
+                    },
+                ))
+                .child(control),
+        )
+        .divided(true)
+    };
+    let surface = move || {
+        let enabled = switch(
+            palette,
+            || "启用效果".into(),
+            move || scoped().enabled,
+            || false,
+            move |v| assign!(enabled, v),
+        )
+        .test_id("effects");
+        section("材质与透明度")
+            .child(
+                setting_row(palette, "启用效果", enabled)
+                    .help("关闭后仍可平铺窗口")
+                    .divided(true),
+            )
+            .child(setting_row(palette, "聚焦材质", choices(true)).divided(true))
+            .child(setting_row(palette, "失焦材质", choices(false)).divided(true))
+            .child(effect!(
+                "opacity-active",
+                "聚焦不透明度",
+                20.,
+                100.,
+                1.,
+                "%",
+                active
+            ))
+            .child(effect!(
+                "opacity-inactive",
+                "失焦不透明度",
+                20.,
+                100.,
+                1.,
+                "%",
+                inactive
+            ))
+            .child(effect!("dim-inactive", "失焦暗化", 0., 80., 1., "%", dim))
+    };
+    let frame = move || {
+        section("边框与圆角")
+            .child(when(
+                move || index == rules::Scope::Global,
+                move || {
+                    setting_row(
+                        palette,
+                        "标题栏兼容模式",
+                        switch(
+                            palette,
+                            || "标题栏兼容模式".into(),
+                            move || draft.with(|c| c.effects.caption_compat.is_enabled()),
+                            || false,
+                            move |v| {
+                                draft.update(|c| {
+                                    c.effects.caption_compat = if v {
+                                        CaptionCompat::Auto
+                                    } else {
+                                        CaptionCompat::Off
+                                    };
+                                })
+                            },
+                        )
+                        .test_id("caption-compat"),
+                    )
+                    .help("为资源管理器、记事本等使用扩展标题栏的应用保留系统圆角")
+                    .divided(true)
+                },
+            ))
+            .child(when(
+                move || index != rules::Scope::Global,
+                move || {
+                    let choice = |id, label, value| {
+                        layout::choice(
+                            id,
+                            label,
+                            move || {
+                                draft.with(|c| {
+                                    index.style_ref(c).and_then(|s| s.caption_compat) == value
+                                })
+                            },
+                            move || {
+                                draft.update(|c| {
+                                    if let Some(s) = index.style(c) {
+                                        s.caption_compat = value;
+                                    }
+                                })
+                            },
+                        )
+                    };
+                    setting_row(
+                        palette,
+                        "标题栏兼容模式",
+                        option_group(palette)
+                            .child(choice("caption-compat-inherit", "跟随全局", None))
+                            .child(choice("caption-compat-on", "开启", Some(true)))
+                            .child(choice("caption-compat-off", "关闭", Some(false))),
+                    )
+                    .help(move || {
+                        draft.with(
+                            |c| match index.style_ref(c).and_then(|s| s.caption_compat) {
+                                Some(true) => "强制此范围使用系统圆角并保留系统标题栏绘制。",
+                                Some(false) => "强制此范围使用自定义圆角，覆盖全局标题栏兼容模式。",
+                                None if index.values(c).1.caption_compat.is_forced() => {
+                                    "跟随全局：该应用将自动使用系统圆角。"
+                                }
+                                None if c.effects.caption_compat.is_enabled() => {
+                                    "跟随全局：仅扩展标题栏应用自动使用系统圆角。"
+                                }
+                                None => "跟随全局：当前全局兼容模式已关闭，使用自定义圆角。",
+                            },
+                        )
+                    })
+                    .divided(true)
+                },
+            ))
+            .child(
+                view()
+                    .style_when(move || scoped().caption_compat.is_forced(), |s| s.hidden())
+                    .child(effect!(
+                        "corner-radius",
+                        "窗口圆角",
+                        0.,
+                        32.,
+                        1.,
+                        " px",
+                        corner_radius
+                    )),
+            )
+            .child(border_row(
+                true,
+                "聚焦边框",
+                "border-active",
+                "border-follow-active",
+            ))
+            .child(border_row(
+                false,
+                "失焦边框",
+                "border-inactive",
+                "border-follow-inactive",
+            ))
+    };
+    let duration = move || {
+        section("窗口过渡").child(effect!(
+            "animation-ms",
+            "过渡时长",
+            0.,
+            1000.,
+            5.,
+            " ms",
+            animation_ms
+        ))
+    };
+    let form = view().gap_4();
+    let with_preview = || form.child(preview::preview(draft, index, preview_border));
+    match part {
+        Visual::Animation => view()
+            .gap_4()
+            .child(duration())
+            .child(layout::timing(draft)),
+        Visual::Material => with_preview().child(surface()),
+        Visual::Frame => with_preview().child(frame()),
+        Visual::Overrides => with_preview()
+            .child(surface())
+            .child(frame())
+            .child(duration()),
+    }
 }
 
 #[cfg(test)]
@@ -355,20 +433,30 @@ mod tests {
         for selector in [
             "id:center-overflow",
             "id:center-single",
+            "id:layout-widths",
             "id:preset-add",
             "id:preset-earlier",
+            "id:layout-workspaces",
             "id:dynamic-workspaces",
             "id:workspace-layout-paged",
             "id:workspace-layout-inherit",
             "id:workspace-layout-scroll",
             "id:workspace-layout-adaptive",
+        ] {
+            app.press(selector).unwrap();
+        }
+        app.type_text("id:workspace-name", "Editing").unwrap();
+        for selector in [
+            "id:nav-windows",
+            "id:window-animation",
             "id:scroll-timing",
             "id:resize-timing",
             "id:focus-timing",
         ] {
             app.press(selector).unwrap();
         }
-        app.type_text("id:workspace-name", "Editing").unwrap();
+        app.press("id:nav-layout").unwrap();
+        app.press("id:layout-tabs").unwrap();
         app.press("id:tabs-preview-one").unwrap();
         app.wait_for_within("编辑器 · 标签已隐藏", wait).unwrap();
         app.press("id:tabs-hide-single").unwrap();
@@ -395,28 +483,37 @@ mod tests {
                 .tabs,
             lattide_config::TabSettings::default()
         );
-        app.press("id:应用规则").unwrap();
-        app.press("id:新增规则").unwrap();
+        app.press("id:nav-rules").unwrap();
+        app.press("id:rule-add").unwrap();
         app.type_text("id:exe", "edit.exe").unwrap();
         app.type_text("id:rule-title", "README").unwrap();
         app.type_text("id:rule-class", "Editor").unwrap();
         for selector in [
+            "id:rule-effects",
             "id:border-inactive",
             "id:color-picker-swatch-3",
             "id:color-picker-cancel",
             "id:border-active",
             "id:color-picker-swatch-1",
             "id:color-picker-confirm",
+            "id:rule-match",
             "id:rule-workspace-enabled",
             "id:rule-width-enabled",
             "id:open-tab",
             "id:focus-no",
+            "id:rule-confirm",
         ] {
             app.press(selector).unwrap();
         }
         app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&lattide_config::open(&path).unwrap()).unwrap();
+        app.wait_for("标题含「README」 · 类名 Editor").unwrap();
+        app.wait_for(&format!(
+            "工作区 1 · 列宽 {}% · 标签页 · 后台打开 · 自定义效果",
+            c.column_width
+        ))
+        .unwrap();
         assert_eq!(c.tabs.mode, TabMode::Stacked);
         assert_eq!(c.tabs.backdrop, Backdrop::Acrylic);
         assert!(!c.tabs.hide_single && !c.tabs.icons);

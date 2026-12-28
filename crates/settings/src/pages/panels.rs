@@ -9,12 +9,7 @@ fn preview(draft: Signal<Config>) -> impl IntoElement {
     let gap = move || px(f32::from(style().gap));
     let colors = move || draft.with(|c| bar_palette(c.appearance()));
     let rgb = |v| AdaptiveColor::rgb(v, v);
-    view()
-        .rounded_xl()
-        .overflow_hidden()
-        .border_1()
-        .border_color(move || palette().hairline)
-        .bg(move || palette().primary.opacity(0.13))
+    preview_frame()
         .child(
             view()
                 .h(px(36.))
@@ -74,7 +69,7 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
         .gap_4()
         .child(preview(draft))
         .child(
-            text("试拖滑块或滚动鼠标，预览不会改变系统音量。")
+            text("可拖动滑块或滚动鼠标试调，系统音量保持不变。")
                 .text_size(scaled_text(13.5))
                 .text_color(move || palette().muted),
         )

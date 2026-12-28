@@ -143,8 +143,18 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
                         m.note.set(String::new())
                     },
                 ))
-                .child(button("恢复默认", || false, action(true)))
-                .child(button("保存快捷键", || true, action(false))),
+                .child(named_button(
+                    "恢复默认",
+                    "shortcut-reset",
+                    || false,
+                    action(true),
+                ))
+                .child(named_button(
+                    "保存快捷键",
+                    "shortcut-save",
+                    || true,
+                    action(false),
+                )),
         )
         .child(
             text(move || {

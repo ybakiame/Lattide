@@ -98,11 +98,7 @@ fn sample(t: TabSettings, single: bool, theme: lattide_config::Appearance) -> im
             .text_size(scaled_text(14.))
             .text_color(move || palette().text),
         );
-    view()
-        .rounded_xl()
-        .border_1()
-        .border_color(move || palette().hairline)
-        .bg(move || palette().primary.opacity(0.16))
+    preview_frame()
         .p_4()
         .gap(gap)
         .style_when(move || side, |s| s.flex_row())
@@ -178,7 +174,7 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
                     .with(|c| c.shortcuts.get("toggle_tabs").cloned())
                     .unwrap_or_else(|| "Ctrl+Alt+T".into()),
             };
-            format!("按住 Ctrl 拖动窗口标题栏到另一窗口可上下堆叠，加按 Shift 合为标签。按 {key} 切换列模式。")
+            format!("按 {key} 切换列模式。Ctrl 拖动标题栏可堆叠，加按 Shift 合为标签。")
         })
         .child(setting_row(palette, "标签样式", modes).divided(true))
         .child(

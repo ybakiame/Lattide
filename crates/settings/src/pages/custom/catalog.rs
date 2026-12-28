@@ -123,11 +123,10 @@ impl Editor {
         self.message.set(String::new());
         self.active.set(BarTab::Layout);
     }
-    fn row(self, w: Widget) -> impl IntoElement {
+    fn row(self, w: Widget, controls: bar_editor::Controls) -> impl IntoElement {
         let draft = self.draft;
         let name = move || draft.with(|c| bar_editor::name(c, w));
         let at = move || draft.with(|c| position(c, w));
-        let key = w.key();
         let mut row = view()
             .flex_row()
             .items_center()
@@ -159,10 +158,10 @@ impl Editor {
                             .text_color(move || palette().muted),
                     ),
             );
-        if let Widget::Custom(id) = w {
+        if let (Widget::Custom(id), Some(edit)) = (w, controls.edit) {
             row = row.child(
                 command(palette, "编辑")
-                    .test_id(format!("library-edit-{}", id.as_str()))
+                    .test_id(edit)
                     .spoken(format!("编辑{}", name()))
                     .on_press(move || {
                         self.select(id);
@@ -179,7 +178,7 @@ impl Editor {
                 format!("添加{}到右区", name())
             };
             command(palette, label)
-                .test_id(format!("library-{}", key))
+                .test_id(controls.library)
                 .spoken(action)
                 .on_press(move || self.locate(w))
                 .into_element()
@@ -240,7 +239,14 @@ impl Editor {
     pub(in crate::pages) fn catalog(self) -> impl IntoElement {
         let filter = self.filter;
         let query = self.query;
-        let list = computed(move || self.draft.with(|c| entries(c, filter.get(), &query.get())));
+        let list = computed(move || {
+            self.draft.with(|c| {
+                entries(c, filter.get(), &query.get())
+                    .into_iter()
+                    .map(|w| (w, bar_editor::controls(c, w)))
+                    .collect::<Vec<_>>()
+            })
+        });
         let tab = move |id, label, f| {
             option_button(
                 palette,
@@ -253,94 +259,94 @@ impl Editor {
                 },
             )
         };
-        view()
-            .gap_4()
-            .child(
-                section("组件库")
-                    .description(move || {
-                        if filter.get() == Filter::Templates {
-                            "从模板创建独立副本，脚本默认关闭。"
-                        } else {
-                            "添加到右区后可调整位置。定位不会改变顺序。"
-                        }
-                    })
-                    .trailing(tool("custom-import", "导入 TOML", move || {
-                        sharing::import(self)
-                    }))
-                    .child(
-                        view()
-                            .px_5()
-                            .pb_3()
-                            .gap_3()
-                            .child(
-                                view().items_start().child(
-                                    option_group(palette)
-                                        .child(tab("library-all", "全部", Filter::All))
-                                        .child(tab("library-builtins", "内置", Filter::Builtin))
-                                        .child(tab("library-mine", "我的", Filter::Mine))
-                                        .child(tab("library-templates", "新建", Filter::Templates)),
-                                ),
-                            )
-                            .child(when(
-                                move || filter.get() != Filter::Templates,
-                                move || {
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            view().flex_1().min_w_0().child(
-                                                ::ui::input::input(palette, "搜索组件")
-                                                    .test_id("library-search")
-                                                    .placeholder("搜索名称或功能")
-                                                    .auto_correct(false)
-                                                    .value(move || query.get())
-                                                    .on_change(move |s| query.set(s.to_owned())),
-                                            ),
-                                        )
-                                        .child(when(
-                                            move || !query.with(String::is_empty),
-                                            move || {
-                                                icon::action(
-                                                    palette,
-                                                    "library-clear",
-                                                    "清除",
-                                                    Lucide::X,
-                                                    move || query.set(String::new()),
-                                                )
-                                            },
-                                        ))
-                                },
-                            ))
-                            .child(self.feedback()),
-                    )
-                    .child(when(
-                        move || filter.get() == Filter::Templates,
-                        move || self.templates(),
-                    ))
-                    .child(when(
-                        move || filter.get() != Filter::Templates && list.with(Vec::is_empty),
-                        move || {
-                            view().px_5().pb_4().child(
-                                text(move || {
-                                    if query.with(|s| s.trim().is_empty()) {
-                                        "还没有自己的组件。选择「新建」或导入 TOML。"
-                                    } else {
-                                        "没有匹配的组件，请更换关键词或筛选范围。"
-                                    }
-                                })
-                                .text_color(move || palette().muted)
-                                .text_size(scaled_text(14.)),
-                            )
-                        },
-                    ))
-                    .child(each(
-                        move || list.get(),
-                        |w| *w,
-                        move |w, _| self.row(w.get()),
-                    )),
-            )
-            .child(sources::permissions(self))
+        view().gap_4().child(
+            section("组件库")
+                .description(move || {
+                    if filter.get() == Filter::Templates {
+                        "从模板创建独立副本，脚本默认关闭。"
+                    } else {
+                        "添加到右区后可调整位置。定位不会改变顺序。"
+                    }
+                })
+                .trailing(tool("custom-import", "导入 TOML", move || {
+                    sharing::import(self)
+                }))
+                .child(
+                    view()
+                        .px_5()
+                        .pb_3()
+                        .gap_3()
+                        .child(
+                            view().items_start().child(
+                                option_group(palette)
+                                    .child(tab("library-all", "全部", Filter::All))
+                                    .child(tab("library-builtins", "内置", Filter::Builtin))
+                                    .child(tab("library-mine", "我的", Filter::Mine))
+                                    .child(tab("library-templates", "新建", Filter::Templates)),
+                            ),
+                        )
+                        .child(when(
+                            move || filter.get() != Filter::Templates,
+                            move || {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        view().flex_1().min_w_0().child(
+                                            ::ui::input::input(palette, "搜索组件")
+                                                .test_id("library-search")
+                                                .placeholder("搜索名称或功能")
+                                                .auto_correct(false)
+                                                .value(move || query.get())
+                                                .on_change(move |s| query.set(s.to_owned())),
+                                        ),
+                                    )
+                                    .child(when(
+                                        move || !query.with(String::is_empty),
+                                        move || {
+                                            icon::action(
+                                                palette,
+                                                "library-clear",
+                                                "清除",
+                                                Lucide::X,
+                                                move || query.set(String::new()),
+                                            )
+                                        },
+                                    ))
+                            },
+                        ))
+                        .child(self.feedback()),
+                )
+                .child(when(
+                    move || filter.get() == Filter::Templates,
+                    move || self.templates(),
+                ))
+                .child(when(
+                    move || filter.get() != Filter::Templates && list.with(Vec::is_empty),
+                    move || {
+                        view().px_5().pb_4().child(
+                            text(move || {
+                                if query.with(|s| s.trim().is_empty()) {
+                                    "还没有自己的组件。选择「新建」或导入 TOML。"
+                                } else {
+                                    "没有匹配的组件，请更换关键词或筛选范围。"
+                                }
+                            })
+                            .text_color(move || palette().muted)
+                            .text_size(scaled_text(14.)),
+                        )
+                    },
+                ))
+                .child(each(
+                    move || list.get(),
+                    |w| *w,
+                    move |entry, _| {
+                        let (w, controls) = entry.get();
+                        self.row(w, controls)
+                    },
+                )),
+        )
     }
 }
 
@@ -362,7 +368,7 @@ mod tests {
                 let draft = signal(c);
                 view()
                     .size_full()
-                    .child(crate::pages::bar(draft))
+                    .child(crate::pages::bar(draft, || {}))
                     .child(text(move || draft.with(|c| format!("{:?}", c.bar_zones()))))
             })
             .into_element()
@@ -381,7 +387,7 @@ mod tests {
     fn library_filters_and_places_native_widgets_without_duplicates() {
         let mut app = start();
         app.press("id:library-builtins").unwrap();
-        app.wait_for_gone("id:library-edit-pulse", WAIT).unwrap();
+        app.wait_for_gone("id:library-edit-0", WAIT).unwrap();
         app.type_text("id:library-search", "CPU").unwrap();
         app.wait_for_gone("id:library-launcher", WAIT).unwrap();
         app.press("id:library-clear").unwrap();
@@ -392,8 +398,10 @@ mod tests {
             WAIT,
         )
         .unwrap();
+        app.press("id:bar-cpu").unwrap();
         app.press("id:widget-left").unwrap();
         app.press("id:widget-earlier").unwrap();
+        app.press("id:widget-done").unwrap();
         app.press("id:bar-library").unwrap();
         app.press("id:library-cpu").unwrap();
         app.wait_for_within(
@@ -401,6 +409,7 @@ mod tests {
             WAIT,
         )
         .unwrap();
+        app.press("id:bar-cpu").unwrap();
         app.press("id:widget-hide").unwrap();
         app.wait_for_within(
             "[[Launcher, Workspaces], [Title], [Media, Center, Clock]]",
@@ -413,7 +422,7 @@ mod tests {
         let mut app = start();
         app.press("id:library-mine").unwrap();
         app.wait_for_gone("id:library-clock", WAIT).unwrap();
-        app.press("id:library-edit-pulse").unwrap();
+        app.press("id:library-edit-0").unwrap();
         app.wait_for_within("id:tsx-run", WAIT).unwrap();
         app.press("id:custom-place").unwrap();
         app.wait_for_within(
@@ -421,6 +430,7 @@ mod tests {
             WAIT,
         )
         .unwrap();
+        app.press("id:bar-custom-0").unwrap();
         app.press("id:widget-edit").unwrap();
         app.wait_for_within("id:custom-studio", WAIT).unwrap();
     }

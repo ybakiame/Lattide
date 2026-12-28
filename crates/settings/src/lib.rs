@@ -25,15 +25,6 @@ fn save_preferences(
 ) -> Result<String, String> {
     let disk = open(path)?;
     let mut next = draft.get();
-    for g in &mut next.groups {
-        g.apps = g
-            .apps
-            .iter()
-            .map(|a| a.trim())
-            .filter(|a| !a.is_empty())
-            .map(String::from)
-            .collect();
-    }
     if source.get() != disk {
         let mut old = Config::parse(&source.get())?;
         let fresh = Config::parse(&disk)?;
@@ -57,7 +48,6 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         .map_err(Clone::clone)
         .and_then(|s| Config::parse(s));
     let source = signal(input.unwrap_or_default());
-    let index = signal(rules::Scope::Global);
     let error = signal(initial.as_ref().err().cloned().unwrap_or_default());
     let draft = signal(initial.unwrap_or_else(|_| Config::parse(lattide_config::DEFAULT).unwrap()));
     effect(move || set_theme(draft.with(|c| c.appearance())));
@@ -69,9 +59,16 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let save_path = path.clone();
     // A separate Studio may save the same document. Do not discard an open
     // draft; the ordinary conflict check will protect that case on save.
+    // A rule dialog holds a private copy until the user confirms. Keep
+    // the underlying revision stable while either editor is open.
+    let editing = signal(false);
+    provide_context(EditorOpen(editing));
     let watched = path.clone();
     let stamp = stored(None);
     set_interval(std::time::Duration::from_secs(1), move || {
+        if editing.get_untracked() {
+            return;
+        }
         let Ok(meta) = watched.metadata() else { return };
         let key = Some((meta.modified().ok(), meta.len()));
         if stamp.get() == key || draft.with_untracked(|c| saved.with_untracked(|v| c != v)) {
@@ -89,7 +86,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
             status.set("配置已同步".into());
         }
     });
-    let compact = || window().width.0 < 700.;
+    let compact = || window().width.0 < 736.;
     let quit_action = move || {
         if lattide_control::status().is_some()
             && let Err(e) = lattide_control::quit()
@@ -110,12 +107,12 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap_2p5()
-        .child(button(
+        .child(named_button(
             "重新加载",
+            "settings-reload",
             || false,
             move || match open(&reload).and_then(|s| Ok((Config::parse(&s)?, s))) {
                 Ok((c, s)) => {
-                    index.set(rules::Scope::Global);
                     source.set(s);
                     draft.set(c.clone());
                     saved.set(c);
@@ -141,28 +138,23 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 Err(e) => error.set(e),
             },
         ));
-    let page = signal(pages::Page::Windows);
+    let page = signal(pages::Page::Layout);
+    let desktop = signal(pages::DesktopTab::Theme);
+    let open_panels = move || {
+        desktop.set(pages::DesktopTab::Panels);
+        page.set(pages::Page::Desktop);
+    };
     let status_line = text(move || -> SharedString {
         if !error.get().is_empty() {
             return error.get().into();
         }
-        if draft.get() != saved.get() {
+        if draft.with(|c| saved.with(|v| c != v)) {
             return "有未保存的修改".into();
         }
         if !status.get().is_empty() {
             return status.get();
         }
-        if page.get() == pages::Page::Bar {
-            return draft.with(|c| {
-                if c.bar {
-                    let count: usize = c.bar_zones().iter().map(Vec::len).sum();
-                    format!("已放置 {count} 个组件").into()
-                } else {
-                    "状态栏已关闭".into()
-                }
-            });
-        }
-        format!("{} 条应用规则", draft.with(|c| c.rules.len())).into()
+        "保存后应用到桌面".into()
     })
     .text_color(move || {
         let p = palette();
@@ -174,7 +166,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     })
     .text_size(scaled_text(13.5));
 
-    let quit = move || danger_button("退出 Lattide", quit_action);
+    let quit = move || danger_button("settings-quit", "退出 Lattide", quit_action);
 
     let footer = view()
         .flex_shrink_0()
@@ -204,16 +196,17 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .child(dynamic(move || match page.get() {
-                    pages::Page::Windows => {
-                        // Initial control values must not subscribe the page switch to edits.
-                        untracked(|| window_page::page(draft, index).into_element())
-                    }
-                    pages::Page::Theme => {
-                        untracked(|| pages::themes::page(draft, saved, undo_theme).into_element())
-                    }
-                    pages::Page::Bar => untracked(|| pages::bar(draft).into_element()),
-                    pages::Page::Launcher => pages::launcher(draft).into_element(),
+                .child(dynamic(move || {
+                    let target = page.get();
+                    untracked(|| match target {
+                        pages::Page::Layout => window_page::layout_page(draft).into_element(),
+                        pages::Page::Windows => window_page::effects_page(draft).into_element(),
+                        pages::Page::Rules => rules::page(draft).into_element(),
+                        pages::Page::Desktop => {
+                            pages::desktop(draft, saved, undo_theme, desktop).into_element()
+                        }
+                        pages::Page::Bar => pages::bar(draft, open_panels).into_element(),
+                    })
                 }))
                 .child(footer),
         );
@@ -238,6 +231,159 @@ mod tests {
             .content(|| editor(PATH.get().unwrap().clone()))
             .into_element()
     }
+    #[component]
+    fn NavigationHarness() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("navigation")
+            .content(|| {
+                let dir = stored(tempfile::tempdir().unwrap());
+                let path = dir.with(|d| d.path().join("settings.toml"));
+                editor(path)
+            })
+            .into_element()
+    }
+
+    #[test]
+    fn card_notes_and_previews_follow_the_settings_hierarchy() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<NavigationHarness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(840.), px(860.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let above = |app: &nsh_testing::Headless, first: &str, second: &str| {
+            let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
+            let top = bounds(first);
+            assert!(
+                top.origin.y.0 + top.size.height.0 <= bounds(second).origin.y.0,
+                "{first} should be above {second}"
+            );
+        };
+        app.wait_for("id:nav-rules").unwrap();
+        app.press("id:nav-rules").unwrap();
+        app.press("id:rule-edit-0").unwrap();
+        above(&app, "继承全局效果", "id:exe");
+        app.press_key("escape").unwrap();
+        app.press("id:rule-edit-1").unwrap();
+        above(&app, "继承分组 · 终端", "id:exe");
+        app.press("id:rule-cancel").unwrap();
+        app.press("id:rules-groups").unwrap();
+        assert!(!app.shows("继承分组 · 终端"));
+
+        let divided_note = |app: &nsh_testing::Headless, row: &str, note: &str| {
+            above(app, row, note);
+            let style = app.screen().view_style(note).unwrap().unwrap();
+            assert_eq!(style.border_widths[0], px(1.));
+        };
+        app.press("id:nav-bar").unwrap();
+        app.press("id:bar-permissions").unwrap();
+        divided_note(&app, "id:custom-external", "id:permissions-empty");
+        app.press("id:nav-desktop").unwrap();
+        divided_note(&app, "id:theme-background", "id:theme-border-status");
+        app.press("id:theme-yunagi").unwrap();
+        app.wait_for("Minamo → Yunagi").unwrap();
+        app.press("id:theme-undo").unwrap();
+        app.wait_for("Minamo · 与已保存的主题一致").unwrap();
+        app.press("id:theme-yunagi").unwrap();
+        app.press("id:theme-restore").unwrap();
+        app.wait_for("Minamo · 与已保存的主题一致").unwrap();
+        app.press("id:desktop-launcher").unwrap();
+        above(&app, "id:sample-terminal", "点击示例只预览选中效果。");
+        above(&app, "点击示例只预览选中效果。", "id:launcher-icons");
+    }
+
+    #[test]
+    fn navigation_fits_both_shells_and_keeps_the_draft() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<NavigationHarness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(530.), px(440.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        app.wait_for("id:nav-layout").unwrap();
+        app.press("id:page-columns").unwrap();
+        for width in [530., 736., 1050.] {
+            app.set_viewport(Size::new(px(width), px(440.))).unwrap();
+            for (page, tabs) in [
+                (
+                    "nav-layout",
+                    &[
+                        "layout-tiling",
+                        "layout-widths",
+                        "layout-workspaces",
+                        "layout-tabs",
+                    ][..],
+                ),
+                (
+                    "nav-windows",
+                    &["window-material", "window-frame", "window-animation"][..],
+                ),
+                ("nav-rules", &["rules-apps", "rules-groups"][..]),
+                (
+                    "nav-bar",
+                    &[
+                        "bar-layout",
+                        "bar-library",
+                        "bar-appearance",
+                        "bar-permissions",
+                    ][..],
+                ),
+                (
+                    "nav-desktop",
+                    &["desktop-theme", "desktop-panels", "desktop-launcher"][..],
+                ),
+            ] {
+                app.press(&format!("id:{page}")).unwrap();
+                for id in [
+                    page,
+                    "nav-shortcuts",
+                    "settings-save",
+                    "settings-reload",
+                    "settings-quit",
+                ]
+                .into_iter()
+                .chain(tabs.iter().copied())
+                {
+                    let selector = format!("id:{id}");
+                    assert_eq!(app.screen().count(&selector).unwrap(), 1, "{id}");
+                    let b = app.screen().layout(&selector).unwrap().unwrap().bounds;
+                    assert!(
+                        b.origin.x.0 >= 0.
+                            && b.origin.x.0 + b.size.width.0 <= width + 0.1
+                            && b.origin.y.0 >= 0.
+                            && b.origin.y.0 + b.size.height.0 <= 440.1
+                            && b.size.width.0 > 0.,
+                        "{width} {id} {b:?}"
+                    );
+                }
+                for tab in tabs {
+                    app.press(&format!("id:{tab}")).unwrap();
+                }
+            }
+            app.wait_for("有未保存的修改").unwrap();
+        }
+        app.set_viewport(Size::new(px(840.), px(860.))).unwrap();
+        for id in [
+            "nav-bar",
+            "bar-clock",
+            "widget-panels",
+            "panel-wide",
+            "desktop-theme",
+            "theme-yunagi",
+            "nav-windows",
+            "window-animation",
+        ] {
+            app.press(&format!("id:{id}")).unwrap();
+        }
+        app.wait_for("夕凪主题关闭窗口过渡，设置的时长仍会保留")
+            .unwrap();
+        app.press("id:settings-reload").unwrap();
+        app.wait_for("已加载").unwrap();
+        app.wait_for_gone(
+            "夕凪主题关闭窗口过渡，设置的时长仍会保留",
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn settings_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
@@ -249,20 +395,24 @@ mod tests {
         cfg.viewport = Size::new(px(620.), px(1100.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         let wait = Duration::from_secs(3);
-        app.wait_for_within("id:聚焦云母", wait).unwrap();
-        app.hover("id:聚焦云母").unwrap();
-        app.press("id:聚焦云母").unwrap();
+        app.wait_for_within("id:nav-windows", wait).unwrap();
+        app.press("id:nav-windows").unwrap();
+        app.hover("id:material-active-mica").unwrap();
+        app.press("id:material-active-mica").unwrap();
         app.wait_for_within("云母 · 96%", wait).unwrap();
         app.wait_for_within("有未保存的修改", wait).unwrap();
+        app.press("id:nav-layout").unwrap();
         app.press("id:page-columns").unwrap();
         app.press("id:nav-bar").unwrap();
         app.press("id:bar-media").unwrap();
         app.press("id:widget-hide").unwrap();
+        app.press("id:widget-done").unwrap();
         app.press("id:bar-appearance").unwrap();
         app.press("id:key-echo").unwrap();
-        app.press("id:悬浮圆角").unwrap();
+        app.press("id:bar-floating").unwrap();
         app.press("id:bar").unwrap();
-        app.press("id:启动器").unwrap();
+        app.press("id:nav-desktop").unwrap();
+        app.press("id:desktop-launcher").unwrap();
         app.press("id:launcher-icons").unwrap();
         app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
@@ -270,11 +420,12 @@ mod tests {
         assert_eq!(c.effects.material(true), Backdrop::Mica);
         assert!(!c.bar && c.bar_floating && c.launcher_icons);
         assert!(c.page_columns && !c.key_echo && !c.bar_media);
-        app.press("id:窗口").unwrap();
+        app.press("id:nav-windows").unwrap();
+        app.press("id:window-frame").unwrap();
         std::fs::write(&path, lattide_config::DEFAULT).unwrap();
         app.press("id:settings-save").unwrap();
         app.wait_for_within("文件已更改，请重新加载", wait).unwrap();
-        app.press("id:重新加载").unwrap();
+        app.press("id:settings-reload").unwrap();
         app.wait_for_within("已加载", wait).unwrap();
         app.wait_for_within("圆角 8 px · 材质示意", wait).unwrap();
         app.press("id:caption-compat").unwrap();
@@ -298,11 +449,19 @@ mod tests {
             lattide_config::CaptionCompat::Auto
         );
         app.wait_for_within("圆角 8 px · 材质示意", wait).unwrap();
-        app.press("id:应用规则").unwrap();
-        app.wait_for_within("id:下一条", wait).unwrap();
-        app.press("id:下一条").unwrap();
-        app.press("id:聚焦关闭").unwrap();
+        app.press("id:nav-rules").unwrap();
+        app.wait_for_within("id:rule-edit-1", wait).unwrap();
+        app.press("id:rule-edit-1").unwrap();
+        app.press("id:rule-floating").unwrap();
+        assert!(!app.shows("id:rule-workspace-enabled"));
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:rule-dialog", wait).unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("id:rule-workspace-enabled").unwrap();
+        app.press("id:rule-effects").unwrap();
+        app.press("id:material-active-off").unwrap();
         app.press("id:caption-compat-on").unwrap();
+        app.press("id:rule-confirm").unwrap();
         app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&open(&path).unwrap()).unwrap();
@@ -323,30 +482,54 @@ mod tests {
             lattide_config::CaptionCompat::Auto
         );
         assert_eq!(c.effects.backdrop, Backdrop::Acrylic);
-        app.press("id:新增规则").unwrap();
+        app.press("id:rule-add").unwrap();
+        app.press("id:rule-confirm").unwrap();
+        app.wait_for("id:rule-error").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:rule-dialog", wait).unwrap();
+        assert!(!app.shows("id:rule-edit-2"));
+        app.press_key("enter").unwrap();
+        app.wait_for("id:exe").unwrap();
         app.type_text("id:exe", "new.exe").unwrap();
+        app.press("id:rule-confirm").unwrap();
         app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         assert_eq!(
             Config::parse(&open(&path).unwrap()).unwrap().rules[2].exe,
             "new.exe"
         );
-        app.press("id:删除").unwrap();
+        app.press("id:rule-remove-2").unwrap();
         app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         assert_eq!(Config::parse(&open(&path).unwrap()).unwrap().rules.len(), 2);
-        app.press("id:应用分组").unwrap();
-        app.press("id:新增分组").unwrap();
+        app.press("id:rules-groups").unwrap();
+        app.press("id:group-add").unwrap();
         app.type_text("id:group-name", "Test").unwrap();
         app.type_text("id:apps", "test.exe, foo.exe").unwrap();
-        app.press("id:失焦云母").unwrap();
+        app.press("id:rule-effects").unwrap();
+        app.press("id:material-inactive-mica").unwrap();
+        app.press("id:rule-confirm").unwrap();
         app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&open(&path).unwrap()).unwrap();
         assert_eq!(c.resolve("FOO.exe").1.material(false), Backdrop::Mica);
+        app.press("id:group-edit-4").unwrap();
+        app.press("id:rule-effects").unwrap();
+        app.press("id:rule-reset").unwrap();
+        app.press("id:rule-cancel").unwrap();
+        app.press("id:settings-save").unwrap();
+        assert_eq!(Config::parse(&open(&path).unwrap()).unwrap(), c);
+        for i in (0..5).rev() {
+            app.press(&format!("id:group-remove-{i}")).unwrap();
+        }
+        app.wait_for("id:rules-empty").unwrap();
+        app.press("id:group-presets").unwrap();
+        app.wait_for("id:group-edit-3").unwrap();
+        assert!(!app.shows("id:group-edit-4"));
+        assert_eq!(Config::parse(&open(&path).unwrap()).unwrap(), c);
         assert_eq!(c.resolve("test.exe").1.material(true), Backdrop::Acrylic);
         app.set_viewport(Size::new(px(530.), px(440.))).unwrap();
-        app.press("id:重新加载").unwrap();
+        app.press("id:settings-reload").unwrap();
         app.wait_for_within("已加载", wait).unwrap();
         app.press_key("shift+tab").unwrap();
         app.press_key("enter").unwrap();
