@@ -25,6 +25,7 @@ pub struct Button<P> {
     icon: Option<&'static str>,
     full_width: bool,
     test_id: Option<SharedString>,
+    focus_ref: Option<ElementRef>,
     on_press: Option<PressFn>,
 }
 
@@ -39,6 +40,7 @@ pub fn button<P: Palette>(palette: P, label: impl Into<SharedString>) -> Button<
         icon: None,
         full_width: false,
         test_id: None,
+        focus_ref: None,
         on_press: None,
     }
 }
@@ -54,6 +56,10 @@ impl<P> Button<P> {
     }
     pub fn leading_icon(mut self, path: &'static str) -> Self {
         self.icon = Some(path);
+        self
+    }
+    pub fn focus_ref(mut self, reference: ElementRef) -> Self {
+        self.focus_ref = Some(reference);
         self
     }
     pub fn full_width(mut self) -> Self {
@@ -215,6 +221,9 @@ impl<P: Palette> IntoElement for Button<P> {
         if self.full_width {
             el = el.w_full();
         }
+        if let Some(reference) = self.focus_ref {
+            el = el.element_ref(&reference);
+        }
         if let Some(id) = self.test_id {
             el = el.test_id(&id);
         }
@@ -329,6 +338,7 @@ pub struct SurfaceButton<P> {
     row: bool,
     justify_between: bool,
     flex_1: bool,
+    focus_ref: Option<ElementRef>,
     on_press: Option<PressFn>,
     children: Vec<AnyElement>,
 }
@@ -350,6 +360,7 @@ pub fn surface_button<P: Palette>(palette: P) -> SurfaceButton<P> {
         row: true,
         justify_between: false,
         flex_1: false,
+        focus_ref: None,
         on_press: None,
         children: Vec::new(),
     }
@@ -405,6 +416,10 @@ impl<P> SurfaceButton<P> {
         self.justify_between = true;
         self
     }
+    pub fn focus_ref(mut self, reference: ElementRef) -> Self {
+        self.focus_ref = Some(reference);
+        self
+    }
     pub fn flex_1(mut self) -> Self {
         self.flex_1 = true;
         self
@@ -457,6 +472,9 @@ impl<P: Palette> IntoElement for SurfaceButton<P> {
         }
         if let Some(h) = self.height {
             el = el.h(px(h));
+        }
+        if let Some(reference) = self.focus_ref {
+            el = el.element_ref(&reference);
         }
         if let Some(id) = self.test_id {
             el = el.test_id(&id);

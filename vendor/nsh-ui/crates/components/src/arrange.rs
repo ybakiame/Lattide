@@ -63,6 +63,28 @@ pub fn named_board<K: Copy + Eq + Hash + 'static, const N: usize>(
     selected: Signal<K>,
     place: impl Fn(K, Position) + Copy + 'static,
 ) -> impl IntoElement {
+    interactive_board(
+        palette,
+        headers,
+        lanes,
+        describe,
+        selected,
+        place,
+        |_, chip| chip.into_element(),
+    )
+}
+
+/// A named board whose host can wrap the chip in a semantic context menu or
+/// replace its press action. Drag tracking remains outside the trigger.
+pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usize>(
+    palette: P,
+    headers: [&'static str; N],
+    lanes: impl Fn() -> [Vec<K>; N] + Copy + 'static,
+    describe: impl Fn(K) -> (SharedString, SharedString) + Copy + 'static,
+    selected: Signal<K>,
+    place: impl Fn(K, Position) + Copy + 'static,
+    decorate: impl Fn(K, crate::button::SurfaceButton<P>) -> AnyElement + Copy + 'static,
+) -> impl IntoElement {
     let target = signal(None::<Position>);
     let width = signal(0f32);
     let mut board = view()
@@ -198,7 +220,7 @@ pub fn named_board<K: Copy + Eq + Hash + 'static, const N: usize>(
                                 }
                             }
                         })
-                        .child(chip)
+                        .child(decorate(key, chip))
                 },
             ));
         board = board.child(col.child(when(over, move || {
