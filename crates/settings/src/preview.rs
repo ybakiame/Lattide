@@ -16,7 +16,7 @@ pub fn preview(
     let radius = move || {
         if enabled() {
             let e = values().1;
-            if e.caption_compat {
+            if e.caption_compat.is_forced() {
                 8.
             } else {
                 e.corner_radius as f32
@@ -162,7 +162,7 @@ pub fn preview(
                             "已排除接管".into()
                         } else if !e.enabled {
                             "效果已关闭".into()
-                        } else if e.caption_compat {
+                        } else if e.caption_compat.is_forced() {
                             "系统圆角 · 材质示意".into()
                         } else {
                             format!("圆角 {} px · 材质示意", e.corner_radius).into()

@@ -97,7 +97,7 @@ Windows 虚拟桌面与管理器的工作区可以同时使用。用 Ctrl+Win+�
 
 ### 拖动与应用兼容
 
-若窗口偶尔出现旧式标题栏、标签页或按钮被盖住，在「窗口 → 应用规则」选择或新增对应程序，开启「标题栏兼容模式」后保存。该模式保留系统标题栏绘制，使用系统圆角，仍支持平铺、透明度与自定义描边。资源管理器和记事本默认开启。可以用应用规则或分组中的 `caption_compat = false` 恢复自定义圆角。升级时先重启管理器再保存新增的选项，旧版无法解析新字段。
+全局「标题栏兼容模式」（`effects.caption_compat`）默认开启，仅对资源管理器、记事本及 WinUI / UWP 等扩展标题栏应用自动使用系统圆角并保留系统标题栏绘制，其他应用仍使用自定义圆角。全局关闭后，所有应用默认使用自定义圆角。若某个窗口偶尔出现旧式标题栏、标签页或按钮被盖住，可在「窗口 → 应用规则」或「应用分组」中将对应程序的「标题栏兼容模式」设为「开启」（`caption_compat = true`）；若要让已被自动识别的应用强制使用自定义圆角，则设为「关闭」（`caption_compat = false`）。兼容模式下仍支持平铺、透明度与自定义描边。升级时先重启管理器再保存新增的选项，旧版无法解析新字段。
 
 拖动窗口或边缘时暂停该窗口的合成效果，松手后恢复。平铺窗口可拖动调整列宽，同列有多个窗口时可调整相邻行高。单列可拖过工作区中线靠边，多列时将窗口中心拖到另一列可交换列。需要自由定位时切换为浮动。设置、快捷键总览、启动器和控制中心在普通窗口上方显示。
 
@@ -147,7 +147,7 @@ quit = "Ctrl+Alt+Q"
 | `effects.active` / `effects.inactive` | 聚焦和失焦时整窗不透明度，20–100%，包括文本 |
 | `effects.enabled` | false 关闭材质、透明度、暗化、边框和动画，保留平铺 |
 | `effects.active_backdrop` / `effects.inactive_backdrop` | 分别指定聚焦和失焦材质，缺省沿用 backdrop |
-| `effects.corner_radius` / `effects.caption_compat` | 自定义圆角 0–32 px / 保留系统标题栏绘制 |
+| `effects.corner_radius` / `effects.caption_compat` | 自定义圆角 0–32 px / 默认 true，仅对扩展标题栏应用自动使用系统圆角 |
 | `effects.dim` | 失焦时额外黑色遮罩，0–80% |
 | `effects.backdrop` | `"acrylic"`、`"mica"`、`"off"`，不透明度为 100% 时省略背板 |
 | `theme_colors.accent` / `theme_colors.background` | 可选的 `"#RRGGBB"` 强调色与底色 |

@@ -331,6 +331,7 @@ pub struct Client {
     last: Frame,
     border: Option<u32>,
     corner: Option<u32>,
+    caption_host: bool,
     preserve_caption: bool,
     native_corners: bool,
     resumed_at: Option<Instant>,
@@ -362,6 +363,7 @@ impl Client {
             last: frame,
             border: o.border,
             corner: o.corner,
+            caption_host: has_caption_host(o.id as HWND),
             preserve_caption: false,
             native_corners: o.layered,
             resumed_at: None,
@@ -403,14 +405,24 @@ impl Client {
             return false;
         }
         let h = o.id as HWND;
+        let preserve_caption = match plan.caption_compat {
+            CaptionCompat::Off => false,
+            CaptionCompat::Force => true,
+            CaptionCompat::Auto => {
+                if !self.caption_host && refresh {
+                    self.caption_host = has_caption_host(h);
+                }
+                self.caption_host
+            }
+        };
         // SetWindowRgn can disable DWM caption rendering by itself. Clear the
         // old region and material on hot reload before changing strategy.
-        if plan.caption_compat && plan.border.is_some() {
+        if preserve_caption && plan.border.is_some() {
             plan.radius = 8;
         }
-        if self.preserve_caption != plan.caption_compat {
+        if self.preserve_caption != preserve_caption {
             self.suspend();
-            self.preserve_caption = plan.caption_compat;
+            self.preserve_caption = preserve_caption;
             self.native_corners = o.layered || self.preserve_caption;
         }
         if hidden {
@@ -1265,6 +1277,110 @@ mod tests {
             c.suspend();
             RemovePropW(h, tag);
             DestroyWindow(h);
+        }
+    }
+
+    #[test]
+    fn auto_caption_compat_targets_extended_caption_hosts_only() {
+        unsafe {
+            let instance = GetModuleHandleW(null());
+            let host_class = w!("InputNonClientPointerSource");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(DefWindowProcW),
+                hInstance: instance,
+                lpszClassName: host_class,
+                ..Default::default()
+            };
+            let registered = RegisterClassW(&wc) != 0;
+            let h = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                -2000,
+                -2000,
+                400,
+                300,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!h.is_null());
+            let tag = w!("Lattide.Restore.1");
+            assert_ne!(SetPropW(h, tag, 1usize as HANDLE), 0);
+            let corner = attr(h, DWMWA_WINDOW_CORNER_PREFERENCE);
+            let o = Original {
+                id: h as usize,
+                pid: pid(h),
+                rect: rect(h).unwrap(),
+                border: original_border(h, corner),
+                corner,
+                backdrop: attr(h, DWMWA_SYSTEMBACKDROP_TYPE),
+                cookie: 1,
+                layered: false,
+            };
+            let mut c = Client::new(o, "auto-compat-test".into());
+            let mut effects = lattide_visual_effects::Effects {
+                corner_radius: 24,
+                caption_compat: CaptionCompat::Auto,
+                animation_ms: 0,
+                ..Default::default()
+            };
+            c.tick(
+                Instant::now(),
+                effects.plan(o.rect, true, c.caps),
+                false,
+                true,
+            );
+            assert!(!c.preserve_caption);
+            assert!(!c.native_corners);
+            assert_eq!(c.layers.radius, 24);
+
+            // Attach a WinUI-style caption host child window; Auto should switch to system corners.
+            let child = CreateWindowExW(
+                0,
+                host_class,
+                null(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                100,
+                32,
+                h,
+                null_mut(),
+                instance,
+                null(),
+            );
+            assert!(!child.is_null());
+            c.tick(
+                Instant::now(),
+                effects.plan(o.rect, true, c.caps),
+                false,
+                true,
+            );
+            assert!(c.preserve_caption);
+            assert!(c.native_corners);
+            assert!(GetPropW(h, w!("Lattide.CornerMask.1")).is_null());
+
+            // Explicit Off must still override runtime caption-host detection.
+            effects.caption_compat = CaptionCompat::Off;
+            c.tick(
+                Instant::now(),
+                effects.plan(o.rect, true, c.caps),
+                false,
+                true,
+            );
+            assert!(!c.preserve_caption);
+            assert!(!c.native_corners);
+            assert_eq!(c.layers.radius, 24);
+
+            c.suspend();
+            RemovePropW(h, tag);
+            DestroyWindow(h);
+            if registered {
+                UnregisterClassW(host_class, instance);
+            }
         }
     }
 }

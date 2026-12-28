@@ -276,11 +276,33 @@ mod tests {
         app.wait_for_within("文件已更改，请重新加载", wait).unwrap();
         app.press("id:重新加载").unwrap();
         app.wait_for_within("已加载", wait).unwrap();
+        app.wait_for_within("圆角 8 px · 材质示意", wait).unwrap();
+        app.press("id:caption-compat").unwrap();
+        app.press("id:settings-save").unwrap();
+        app.wait_for_within("已保存", wait).unwrap();
+        assert_eq!(
+            Config::parse(&open(&path).unwrap())
+                .unwrap()
+                .effects
+                .caption_compat,
+            lattide_config::CaptionCompat::Off
+        );
+        app.press("id:caption-compat").unwrap();
+        app.press("id:settings-save").unwrap();
+        app.wait_for_within("已保存", wait).unwrap();
+        assert_eq!(
+            Config::parse(&open(&path).unwrap())
+                .unwrap()
+                .effects
+                .caption_compat,
+            lattide_config::CaptionCompat::Auto
+        );
+        app.wait_for_within("圆角 8 px · 材质示意", wait).unwrap();
         app.press("id:应用规则").unwrap();
         app.wait_for_within("id:下一条", wait).unwrap();
         app.press("id:下一条").unwrap();
         app.press("id:聚焦关闭").unwrap();
-        app.press("id:caption-compat").unwrap();
+        app.press("id:caption-compat-on").unwrap();
         app.press("id:settings-save").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
         let c = Config::parse(&open(&path).unwrap()).unwrap();
@@ -288,8 +310,18 @@ mod tests {
             c.resolve("WindowsTerminal.exe").1.material(true),
             Backdrop::Off
         );
-        assert!(c.resolve("WindowsTerminal.exe").1.caption_compat);
-        assert!(!c.effects.caption_compat);
+        assert_eq!(
+            c.resolve("WindowsTerminal.exe").1.caption_compat,
+            lattide_config::CaptionCompat::Force
+        );
+        assert_eq!(
+            c.effects.caption_compat,
+            lattide_config::CaptionCompat::Auto
+        );
+        assert_eq!(
+            c.resolve("chrome.exe").1.caption_compat,
+            lattide_config::CaptionCompat::Auto
+        );
         assert_eq!(c.effects.backdrop, Backdrop::Acrylic);
         app.press("id:新增规则").unwrap();
         app.type_text("id:exe", "new.exe").unwrap();

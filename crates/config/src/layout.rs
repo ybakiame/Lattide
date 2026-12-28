@@ -1,5 +1,5 @@
 //! Window opening policy is independent of the platform and layout engine.
-use super::{Config, Effects, Rule, Style};
+use super::{CaptionCompat, Config, Effects, Rule, Style};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -123,9 +123,13 @@ impl Config {
             placement: Placement::Right,
             focus_on_open: None,
         };
-        result.effects.caption_compat |= ["explorer.exe", "notepad.exe"]
-            .iter()
-            .any(|name| exe.eq_ignore_ascii_case(name));
+        if result.effects.caption_compat == CaptionCompat::Auto
+            && ["explorer.exe", "notepad.exe"]
+                .iter()
+                .any(|name| exe.eq_ignore_ascii_case(name))
+        {
+            result.effects.caption_compat = CaptionCompat::Force;
+        }
         for style in self.group(exe).map(|g| &g.style).into_iter().chain(
             rules
                 .iter()

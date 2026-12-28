@@ -1,5 +1,5 @@
 use lattide_config::Config;
-use lattide_visual_effects::{Backdrop, Capabilities, Frame, Plan, Transition};
+use lattide_visual_effects::{Backdrop, Capabilities, CaptionCompat, Frame, Plan, Transition};
 use lattide_workspace::{Action, Desktop, Rect};
 use std::{
     mem::size_of,

@@ -199,3 +199,36 @@ pub fn class_name(h: HWND) -> String {
     let n = unsafe { GetClassNameW(h, b.as_mut_ptr(), 256) };
     String::from_utf16_lossy(&b[..n as usize])
 }
+
+const CAPTION_HOST_TOP_CLASSES: &[&str] = &["ApplicationFrameWindow", "CabinetWClass"];
+const CAPTION_HOST_CHILD_CLASSES: &[&str] = &[
+    "InputNonClientPointerSource",
+    "Microsoft.UI.Content.DesktopChildSiteBridge",
+    "Windows.UI.Composition.DesktopWindowContentBridge",
+    "TITLE_BAR_SCAFFOLDING_WINDOW_CLASS",
+    "ApplicationFrameTitleBarWindow",
+];
+
+/// Detect Windows 11 UWP / WinUI / XAML Islands windows whose extended caption
+/// renders inside the DWM non-client frame and leaks black corners if clipped.
+pub fn has_caption_host(h: HWND) -> bool {
+    let top = class_name(h);
+    if CAPTION_HOST_TOP_CLASSES.contains(&top.as_str()) {
+        return true;
+    }
+    unsafe extern "system" fn inspect(child: HWND, found: LPARAM) -> i32 {
+        let name = class_name(child);
+        if CAPTION_HOST_CHILD_CLASSES.contains(&name.as_str()) {
+            unsafe {
+                *(found as *mut bool) = true;
+            }
+            return 0;
+        }
+        1
+    }
+    let mut found = false;
+    unsafe {
+        EnumChildWindows(h, Some(inspect), (&mut found as *mut bool) as LPARAM);
+    }
+    found
+}

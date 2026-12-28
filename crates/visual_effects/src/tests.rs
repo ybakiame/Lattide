@@ -104,6 +104,7 @@ fn focus_material_and_disabled_plan() {
     };
     let rect = [1, 2, 300, 200];
     assert_eq!(e.plan(rect, true, caps).backdrop, Backdrop::Mica);
+    assert_eq!(e.plan(rect, true, caps).caption_compat, CaptionCompat::Auto);
     assert_eq!(e.plan(rect, false, caps).backdrop, Backdrop::Acrylic);
     e.active = 100;
     assert_eq!(e.plan(rect, true, caps).backdrop, Backdrop::Off);
@@ -120,7 +121,7 @@ fn focus_material_and_disabled_plan() {
                 border: None,
                 backdrop: Backdrop::Off,
                 radius: 0,
-                caption_compat: false,
+                caption_compat: CaptionCompat::Off,
                 ms: 0
             }
         );

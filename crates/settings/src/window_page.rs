@@ -1,7 +1,7 @@
 pub(crate) mod layout;
 mod tabs;
 use crate::{preview, rules, ui::*};
-use lattide_config::{Backdrop, Config};
+use lattide_config::{Backdrop, CaptionCompat, Config};
 use nsh_core::prelude::*;
 
 pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElement {
@@ -160,25 +160,83 @@ pub fn page(draft: Signal<Config>, index: Signal<rules::Scope>) -> impl IntoElem
         .child(effect!("聚焦不透明度", 20., 100., 1., "%", active))
         .child(effect!("失焦不透明度", 20., 100., 1., "%", inactive))
         .child(effect!("失焦暗化", 0., 80., 1., "%", dim))
-        .child(
-            setting_row(
-                palette,
-                "标题栏兼容模式",
-                switch(
+        .child(when(
+            move || index.get() == rules::Scope::Global,
+            move || {
+                setting_row(
                     palette,
-                    || "标题栏兼容模式".into(),
-                    move || scoped().caption_compat,
-                    || false,
-                    move |v| assign!(caption_compat, v),
+                    "标题栏兼容模式",
+                    switch(
+                        palette,
+                        || "标题栏兼容模式".into(),
+                        move || draft.with(|c| c.effects.caption_compat.is_enabled()),
+                        || false,
+                        move |v| {
+                            draft.update(|c| {
+                                c.effects.caption_compat = if v {
+                                    CaptionCompat::Auto
+                                } else {
+                                    CaptionCompat::Off
+                                };
+                            })
+                        },
+                    )
+                    .test_id("caption-compat"),
                 )
-                .test_id("caption-compat"),
-            )
-            .help("使用系统圆角，避免标题栏遮挡标签页。记事本和资源管理器默认开启。")
-            .divided(true),
-        )
+                .help("开启后仅对资源管理器、记事本及 WinUI 等扩展标题栏应用使用系统圆角，其他应用保持自定义圆角。")
+                .divided(true)
+            },
+        ))
+        .child(when(
+            move || index.get() != rules::Scope::Global,
+            move || {
+                let choice = |id, label, value| {
+                    layout::choice(
+                        id,
+                        label,
+                        move || {
+                            draft.with(|c| {
+                                index.get().style_ref(c).and_then(|s| s.caption_compat) == value
+                            })
+                        },
+                        move || {
+                            draft.update(|c| {
+                                if let Some(s) = index.get().style(c) {
+                                    s.caption_compat = value;
+                                }
+                            })
+                        },
+                    )
+                };
+                setting_row(
+                    palette,
+                    "标题栏兼容模式",
+                    option_group(palette)
+                        .child(choice("caption-compat-inherit", "跟随全局", None))
+                        .child(choice("caption-compat-on", "开启", Some(true)))
+                        .child(choice("caption-compat-off", "关闭", Some(false))),
+                )
+                .help(move || {
+                    draft.with(|c| {
+                        match index.get().style_ref(c).and_then(|s| s.caption_compat) {
+                            Some(true) => "强制此范围使用系统圆角并保留系统标题栏绘制。",
+                            Some(false) => "强制此范围使用自定义圆角，覆盖全局标题栏兼容模式。",
+                            None if index.get().values(c).1.caption_compat.is_forced() => {
+                                "跟随全局：该应用将自动使用系统圆角。"
+                            }
+                            None if c.effects.caption_compat.is_enabled() => {
+                                "跟随全局：仅扩展标题栏应用自动使用系统圆角。"
+                            }
+                            None => "跟随全局：当前全局兼容模式已关闭，使用自定义圆角。",
+                        }
+                    })
+                })
+                .divided(true)
+            },
+        ))
         .child(
             view()
-                .style_when(move || scoped().caption_compat, |s| s.hidden())
+                .style_when(move || scoped().caption_compat.is_forced(), |s| s.hidden())
                 .child(effect!("窗口圆角", 0., 32., 1., " px", corner_radius)),
         )
         .child(effect!("过渡时长", 0., 1000., 5., " ms", animation_ms))

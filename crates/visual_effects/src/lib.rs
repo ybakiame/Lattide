@@ -14,6 +14,39 @@ pub use {
     capability::Capabilities,
 };
 
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
+pub enum CaptionCompat {
+    /// Always use custom rounded corners.
+    Off,
+    /// Use system rounded corners only for extended-caption apps (WinUI / XAML Islands / UWP).
+    #[default]
+    Auto,
+    /// Always use system rounded corners for this window.
+    Force,
+}
+impl CaptionCompat {
+    pub fn is_enabled(self) -> bool {
+        self != Self::Off
+    }
+    pub fn is_forced(self) -> bool {
+        self == Self::Force
+    }
+}
+impl Serialize for CaptionCompat {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(self.is_enabled())
+    }
+}
+impl<'de> Deserialize<'de> for CaptionCompat {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(if bool::deserialize(deserializer)? {
+            Self::Auto
+        } else {
+            Self::Off
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Effects {
@@ -24,7 +57,7 @@ pub struct Effects {
     pub inactive: u8,
     pub dim: u8,
     pub corner_radius: u8,
-    pub caption_compat: bool,
+    pub caption_compat: CaptionCompat,
     pub backdrop: Backdrop,
     pub active_border: String,
     pub inactive_border: String,
@@ -40,7 +73,7 @@ impl Default for Effects {
             inactive: 86,
             dim: 14,
             corner_radius: 8,
-            caption_compat: false,
+            caption_compat: CaptionCompat::Auto,
             backdrop: Backdrop::Acrylic,
             active_border: "#76DACC".into(),
             inactive_border: "#414855".into(),
@@ -55,7 +88,7 @@ pub struct Plan {
     pub backdrop: Backdrop,
     pub ms: u16,
     pub radius: u8,
-    pub caption_compat: bool,
+    pub caption_compat: CaptionCompat,
 }
 impl Effects {
     pub fn validate(&self) -> Result<(), String> {
@@ -111,7 +144,11 @@ impl Effects {
         };
         Plan {
             frame: Frame { rect, alpha, veil },
-            caption_compat: self.caption_compat,
+            caption_compat: if self.enabled {
+                self.caption_compat
+            } else {
+                CaptionCompat::Off
+            },
             radius: if self.enabled { self.corner_radius } else { 0 },
             border,
             backdrop: self.material(focused).resolve(c.backdrop, alpha),

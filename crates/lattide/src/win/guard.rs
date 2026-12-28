@@ -333,7 +333,7 @@ mod tests {
                 let before = attr(h, DWMWA_NCRENDERING_ENABLED);
                 let mut client = layers::Client::new(original, name.into());
                 let mut effects = config.resolve(name).1;
-                assert!(effects.caption_compat);
+                assert_eq!(effects.caption_compat, CaptionCompat::Force);
                 effects.corner_radius = 24;
                 effects.animation_ms = 0;
                 client.tick(
@@ -346,14 +346,14 @@ mod tests {
                 assert!(GetPropW(h, w!("Lattide.CornerMask.1")).is_null());
                 if i % 10 == 0 {
                     // Exercise a hot reload from a previously clipped window.
-                    effects.caption_compat = false;
+                    effects.caption_compat = CaptionCompat::Off;
                     client.tick(
                         Instant::now(),
                         effects.plan(original.rect, true, client.caps),
                         false,
                         true,
                     );
-                    effects.caption_compat = true;
+                    effects.caption_compat = CaptionCompat::Force;
                     client.tick(
                         Instant::now(),
                         effects.plan(original.rect, true, client.caps),

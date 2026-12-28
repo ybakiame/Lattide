@@ -22,7 +22,7 @@ pub mod shortcuts;
 pub use panels::{PanelSettings, PanelWidth};
 mod tabs;
 mod theme;
-pub use lattide_visual_effects::{Backdrop, Effects};
+pub use lattide_visual_effects::{Backdrop, CaptionCompat, Effects};
 use serde::Deserialize;
 use std::{
     fs,
@@ -204,13 +204,19 @@ impl Style {
         if self.inactive_backdrop.is_some() {
             e.inactive_backdrop = self.inactive_backdrop;
         }
+        if let Some(compat) = self.caption_compat {
+            e.caption_compat = if compat {
+                CaptionCompat::Force
+            } else {
+                CaptionCompat::Off
+            };
+        }
         set!(
             enabled,
             active,
             inactive,
             dim,
             corner_radius,
-            caption_compat,
             backdrop,
             active_border,
             inactive_border,
@@ -706,15 +712,70 @@ active=92
 
 #[test]
 fn caption_compatibility_is_scoped_and_overridable() {
-    let c = Config::parse(DEFAULT).unwrap();
-    assert!(c.resolve("EXPLORER.exe").1.caption_compat);
-    assert!(c.resolve("Notepad.exe").1.caption_compat);
-    assert!(!c.resolve("chrome.exe").1.caption_compat);
-    let c = Config::parse(&format!(
-        "{DEFAULT}\n[[rules]]\nexe='explorer.exe'\ncaption_compat=false\n"
+    let mut c = Config::parse(DEFAULT).unwrap();
+    assert_eq!(c.effects.caption_compat, CaptionCompat::Auto);
+    assert_eq!(
+        c.resolve("EXPLORER.exe").1.caption_compat,
+        CaptionCompat::Force
+    );
+    assert_eq!(
+        c.resolve("Notepad.exe").1.caption_compat,
+        CaptionCompat::Force
+    );
+    assert_eq!(
+        c.resolve("chrome.exe").1.caption_compat,
+        CaptionCompat::Auto
+    );
+
+    let explicit_on = Config::parse(&format!("{DEFAULT}\n[effects]\ncaption_compat = true\n"));
+    assert!(explicit_on.is_err()); // duplicate [effects] table in DEFAULT
+    let global_on =
+        Config::parse(&DEFAULT.replace("[effects]\n", "[effects]\ncaption_compat = true\n"))
+            .unwrap();
+    assert_eq!(global_on.effects.caption_compat, CaptionCompat::Auto);
+    assert_eq!(
+        global_on.resolve("chrome.exe").1.caption_compat,
+        CaptionCompat::Auto
+    );
+    assert_eq!(
+        global_on.resolve("explorer.exe").1.caption_compat,
+        CaptionCompat::Force
+    );
+
+    let global_off =
+        Config::parse(&DEFAULT.replace("[effects]\n", "[effects]\ncaption_compat = false\n"))
+            .unwrap();
+    assert_eq!(global_off.effects.caption_compat, CaptionCompat::Off);
+    assert_eq!(
+        global_off.resolve("explorer.exe").1.caption_compat,
+        CaptionCompat::Off
+    );
+    assert_eq!(
+        global_off.resolve("notepad.exe").1.caption_compat,
+        CaptionCompat::Off
+    );
+
+    let overridden = Config::parse(&format!(
+        "{DEFAULT}\n[[rules]]\nexe='explorer.exe'\ncaption_compat=false\n[[rules]]\nexe='chrome.exe'\ncaption_compat=true\n"
     ))
     .unwrap();
-    assert!(!c.resolve("explorer.exe").1.caption_compat);
+    assert_eq!(
+        overridden.resolve("explorer.exe").1.caption_compat,
+        CaptionCompat::Off
+    );
+    assert_eq!(
+        overridden.resolve("chrome.exe").1.caption_compat,
+        CaptionCompat::Force
+    );
+
+    c.effects.caption_compat = CaptionCompat::Off;
+    let edited = c.edit(DEFAULT).unwrap();
+    assert!(edited.contains("caption_compat = false"));
+    assert_eq!(Config::parse(&edited).unwrap(), c);
+    c.effects.caption_compat = CaptionCompat::Auto;
+    let reenabled = c.edit(&edited).unwrap();
+    assert!(reenabled.contains("caption_compat = true"));
+    assert_eq!(Config::parse(&reenabled).unwrap(), c);
 }
 
 #[test]
