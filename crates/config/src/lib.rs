@@ -275,9 +275,13 @@ impl Config {
         c.tabs.validate()?;
         c.panels.validate()?;
         shortcuts::resolve(&c.shortcuts)?;
+        c.validate_rules()?;
+        Ok(c)
+    }
+    pub fn validate_rules(&self) -> Result<(), String> {
         let mut names = std::collections::HashSet::new();
         let mut apps = std::collections::HashSet::new();
-        for (i, g) in c.groups.iter().enumerate() {
+        for (i, g) in self.groups.iter().enumerate() {
             if g.name.trim().is_empty() || !names.insert(g.name.trim().to_lowercase()) {
                 return Err("分组名不能为空或重复".into());
             }
@@ -291,11 +295,11 @@ impl Config {
                 }
             }
             g.style.validate_layout()?;
-            c.group_scope(i).1.validate()?;
+            self.group_scope(i).1.validate()?;
         }
-        for r in &c.rules {
+        for r in &self.rules {
             if r.exe.trim().is_empty() {
-                return Err("exe 不能为空".into());
+                return Err("请填写程序文件名".into());
             }
             if [r.class.as_deref(), r.title.as_deref()]
                 .into_iter()
@@ -305,11 +309,11 @@ impl Config {
                 return Err("标题和窗口类匹配条件不能为空白".into());
             }
             r.style.validate_layout()?;
-            let mut e = c.effects.clone();
+            let mut e = self.effects.clone();
             r.style.apply(&mut e);
             e.validate()?;
         }
-        Ok(c)
+        Ok(())
     }
     pub fn edit(&self, src: &str) -> Result<String, String> {
         use toml_edit::{DocumentMut, value};
