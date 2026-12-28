@@ -8,6 +8,7 @@ use std::{
 };
 
 const MATERIAL: *const u16 = w!("Lattide.NativeMaterial.1");
+const NC_FRAME: *const u16 = w!("Lattide.NativeFrame.1");
 const TAG: *const u16 = w!("Lattide.Restore.1");
 #[derive(Debug, Serialize, Deserialize, Default, Clone, Copy)]
 pub struct Original {
@@ -29,8 +30,7 @@ impl Original {
             && pid(h) == self.pid
             && unsafe { GetPropW(h, TAG) as usize == self.cookie }
     }
-    // The system material can extend outside our clipping region. Never disable
-    // DWM non-client rendering: WinUI tabs can occupy the caption area.
+    // The system material can extend outside our clipping region.
     pub fn suppress_backdrop(&self) {
         let h = self.id as HWND;
         unsafe {
@@ -41,6 +41,33 @@ impl Original {
             {
                 RemovePropW(h, MATERIAL);
             }
+        }
+    }
+    pub fn nc_suppressed(&self) -> bool {
+        self.cookie != 0 && unsafe { GetPropW(self.id as HWND, NC_FRAME) as usize == self.cookie }
+    }
+    // Translucent frameless windows with DwmExtendFrameIntoClientArea(-1) keep
+    // DWM non-client rendering enabled after SetWindowRgn and can paint unclipped
+    // black corner triangles. Only disable NC rendering when the client area covers
+    // the entire window so Windows never paints classic non-client chrome.
+    pub fn suppress_nc_rendering(&self) -> bool {
+        if self.nc_suppressed() {
+            return true;
+        }
+        let h = self.id as HWND;
+        unsafe {
+            if self.cookie != 0
+                && frameless_client(h)
+                && attr(h, DWMWA_NCRENDERING_ENABLED) == Some(1)
+                && corners::can_suppress(h)
+                && SetPropW(h, NC_FRAME, self.cookie as HANDLE) != 0
+            {
+                if set_attr(h, DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED as u32) {
+                    return true;
+                }
+                RemovePropW(h, NC_FRAME);
+            }
+            false
         }
     }
     pub fn restore_frame(&self) -> bool {
@@ -55,6 +82,13 @@ impl Original {
                     || set_attr(h, DWMWA_SYSTEMBACKDROP_TYPE, v)
                 {
                     RemovePropW(h, MATERIAL);
+                } else {
+                    ok = false;
+                }
+            }
+            if GetPropW(h, NC_FRAME) as usize == self.cookie && self.cookie != 0 {
+                if set_attr(h, DWMWA_NCRENDERING_POLICY, DWMNCRP_USEWINDOWSTYLE as u32) {
+                    RemovePropW(h, NC_FRAME);
                 } else {
                     ok = false;
                 }
@@ -155,12 +189,13 @@ impl Guard {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         let cookie = ((std::process::id() as usize) << 32)
             | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as usize;
+        let corner = attr(h, DWMWA_WINDOW_CORNER_PREFERENCE);
         let o = Original {
             id,
             pid: pid(h),
             rect: rect(h).ok_or_else(last)?,
-            border: attr(h, DWMWA_BORDER_COLOR),
-            corner: attr(h, DWMWA_WINDOW_CORNER_PREFERENCE),
+            border: original_border(h, corner),
+            corner,
             backdrop: attr(h, DWMWA_SYSTEMBACKDROP_TYPE),
             cookie,
             layered: ex(h) & WS_EX_LAYERED != 0,
@@ -281,14 +316,15 @@ mod tests {
                 assert_ne!(SetPropW(h, TAG, tag), 0);
                 let supported = set_attr(h, DWMWA_BORDER_COLOR, 0x0000ff)
                     && attr(h, DWMWA_BORDER_COLOR) == Some(0x0000ff);
+                let corner = attr(h, DWMWA_WINDOW_CORNER_PREFERENCE);
                 let original = Original {
                     layered: false,
                     id: h as usize,
                     cookie: 1,
                     pid: pid(h),
                     rect: rect(h).unwrap(),
-                    border: attr(h, DWMWA_BORDER_COLOR),
-                    corner: attr(h, DWMWA_WINDOW_CORNER_PREFERENCE),
+                    border: original_border(h, corner),
+                    corner,
                     backdrop: attr(h, DWMWA_SYSTEMBACKDROP_TYPE),
                 };
                 let mut origin = POINT::default();
@@ -353,7 +389,9 @@ mod tests {
                     false,
                     true,
                 );
-                assert_eq!(attr(h, DWMWA_BORDER_COLOR), original.border);
+                if supported {
+                    assert_eq!(attr(h, DWMWA_BORDER_COLOR), original.border);
+                }
                 assert_eq!(attr(h, DWMWA_NCRENDERING_ENABLED), before);
                 client.suspend();
                 drop(client);
@@ -424,6 +462,121 @@ mod tests {
                 assert_eq!(rect(h), Some(expected));
             }
             DestroyWindow(h);
+        }
+    }
+
+    #[test]
+    fn frameless_client_suppresses_and_restores_nc_rendering() {
+        unsafe extern "system" fn zero_nc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if msg == WM_NCCALCSIZE {
+                return 0;
+            }
+            unsafe { DefWindowProcW(h, msg, w, l) }
+        }
+        unsafe {
+            let instance = GetModuleHandleW(null());
+            let class = w!("Lattide.FramelessNcTest");
+            RegisterClassW(&WNDCLASSW {
+                hInstance: instance,
+                lpszClassName: class,
+                lpfnWndProc: Some(zero_nc),
+                ..Default::default()
+            });
+            let frameless = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class,
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                -2000,
+                -2000,
+                320,
+                220,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            );
+            let framed = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                -2000,
+                -2000,
+                320,
+                220,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            );
+            assert!(!frameless.is_null() && !framed.is_null());
+            assert_ne!(
+                SetWindowPos(
+                    frameless,
+                    HWND_BOTTOM,
+                    -2000,
+                    -2000,
+                    320,
+                    220,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW
+                ),
+                0
+            );
+            assert_ne!(
+                SetWindowPos(
+                    framed,
+                    HWND_BOTTOM,
+                    -2000,
+                    -2000,
+                    320,
+                    220,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW
+                ),
+                0
+            );
+            for _ in 0..6 {
+                pump();
+                DwmFlush();
+            }
+            assert!(frameless_client(frameless));
+            assert!(!frameless_client(framed));
+
+            let o_framed = Original {
+                id: framed as usize,
+                pid: pid(framed),
+                cookie: 1,
+                ..Default::default()
+            };
+            o_framed.suppress_nc_rendering();
+            assert!(GetPropW(framed, NC_FRAME).is_null());
+
+            let o_frameless = Original {
+                id: frameless as usize,
+                pid: pid(frameless),
+                cookie: 1,
+                ..Default::default()
+            };
+            let before = attr(frameless, DWMWA_NCRENDERING_ENABLED);
+            o_frameless.suppress_nc_rendering();
+            if before == Some(1) {
+                for _ in 0..6 {
+                    pump();
+                    DwmFlush();
+                }
+                assert_eq!(GetPropW(frameless, NC_FRAME) as usize, 1);
+                assert_eq!(attr(frameless, DWMWA_NCRENDERING_ENABLED), Some(0));
+                assert!(o_frameless.restore_frame());
+                assert!(GetPropW(frameless, NC_FRAME).is_null());
+                for _ in 0..6 {
+                    pump();
+                    DwmFlush();
+                }
+                assert_eq!(attr(frameless, DWMWA_NCRENDERING_ENABLED), Some(1));
+            }
+            DestroyWindow(framed);
+            DestroyWindow(frameless);
+            UnregisterClassW(class, instance);
         }
     }
 }

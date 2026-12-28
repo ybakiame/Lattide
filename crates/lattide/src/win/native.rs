@@ -7,6 +7,26 @@ pub fn attr(h: HWND, k: i32) -> Option<u32> {
 pub fn set_attr(h: HWND, k: i32, v: u32) -> bool {
     unsafe { DwmSetWindowAttribute(h, k as _, (&v as *const u32).cast(), 4) >= 0 }
 }
+// DWMWA_BORDER_COLOR is write-only on Windows 11 (DwmGetWindowAttribute returns E_INVALIDARG).
+// Fall back to DWMWA_COLOR_DEFAULT whenever Windows 11 corner attributes are supported.
+pub fn original_border(h: HWND, corner: Option<u32>) -> Option<u32> {
+    attr(h, DWMWA_BORDER_COLOR).or_else(|| corner.map(|_| DWMWA_COLOR_DEFAULT))
+}
+pub fn frameless_client(h: HWND) -> bool {
+    let Some([wx, wy, ww, wh]) = rect(h) else {
+        return false;
+    };
+    let mut client = RECT::default();
+    let mut origin = POINT::default();
+    unsafe {
+        GetClientRect(h, &mut client) != 0
+            && ClientToScreen(h, &mut origin) != 0
+            && origin.x == wx
+            && origin.y == wy
+            && client.right - client.left == ww
+            && client.bottom - client.top == wh
+    }
+}
 pub fn pid(h: HWND) -> u32 {
     let mut p = 0;
     unsafe {

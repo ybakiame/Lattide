@@ -444,13 +444,7 @@ impl Client {
         if refresh && !hidden && !offscreen && plan.border.is_some() && plan.radius >= 2 {
             self.retry_corners_after_resume(now);
         }
-        let radius = if self.native_corners && plan.radius > 0 {
-            let logical = if plan.radius <= 4 { 4 } else { 8 };
-            let dpi = unsafe { GetDpiForWindow(h) }.max(96);
-            ((logical * dpi + 48) / 96) as i32
-        } else {
-            i32::from(plan.radius)
-        };
+        let mut radius = effective_radius(h, &plan, self.native_corners);
         if !self.native_corners && radius >= 2 && plan.border.is_some() {
             if !hidden && !offscreen && (refresh || self.layers.radius != radius) {
                 o.suppress_backdrop();
@@ -464,33 +458,13 @@ impl Client {
                 ..Default::default()
             };
         }
-        if let Some(original) = o.corner {
-            let desired = if plan.border.is_none() {
-                original
-            } else if !self.native_corners || radius == 0 {
-                // DWM can draw its small frame outside a custom region even
-                // when the region is correct. Only one owner draws the curve.
-                DWMWCP_DONOTROUND as u32
-            } else if plan.radius <= 4 {
-                DWMWCP_ROUNDSMALL as u32
-            } else {
-                DWMWCP_ROUND as u32
-            };
-            if (self.corner != Some(desired)
-                || (refresh
-                    && desired != original
-                    && attr(h, DWMWA_WINDOW_CORNER_PREFERENCE).is_some_and(|v| v != desired)))
-                && set_attr(h, DWMWA_WINDOW_CORNER_PREFERENCE, desired)
-            {
-                self.corner = Some(desired)
-            }
-        }
-        if o.border.is_some()
+        self.sync_corner(h, &plan, radius, refresh);
+        if let Some(original) = o.border
             && let Some(color) = plan
                 .border
                 .map(|color| if radius > 0 { DWMWA_COLOR_NONE } else { color })
                 .or(o.border)
-            && self.border != Some(color)
+            && (self.border != Some(color) || (refresh && color != original))
         {
             if set_attr(h, DWMWA_BORDER_COLOR, color) {
                 self.border = Some(color)
@@ -525,11 +499,26 @@ impl Client {
                 && f.rect[2..] == plan.frame.rect[2..]
                 // A cross-thread resize may still expose the old, shorter tile.
                 && rect(h).is_some_and(|actual| actual[2..] == f.rect[2..])
-                && !corners::update(h, area, radius)
-                && corners::clear(h)
             {
-                self.native_corners = true;
-                o.restore_frame();
+                let nc_suppressed =
+                    radius >= 2 && plan.border.is_some() && o.suppress_nc_rendering();
+                let updated = if nc_suppressed {
+                    corners::replace_after_nc_suppress(h, area, radius)
+                } else {
+                    corners::update(h, area, radius)
+                };
+                if !updated && corners::clear(h) {
+                    self.native_corners = true;
+                    o.restore_frame();
+                    radius = effective_radius(h, &plan, true);
+                    if self.layers.radius != radius {
+                        self.layers = Layers {
+                            radius,
+                            ..Default::default()
+                        };
+                    }
+                    self.sync_corner(h, &plan, radius, true);
+                }
             }
             if !self.caps.backdrop || !self.layers.material(h, plan.backdrop, area) {
                 if self.caps.backdrop {
@@ -552,6 +541,38 @@ impl Client {
         }
         self.last = f;
         f != plan.frame
+    }
+    fn sync_corner(&mut self, h: HWND, plan: &Plan, radius: i32, refresh: bool) {
+        if let Some(original) = self.original.corner {
+            let desired = if plan.border.is_none() {
+                original
+            } else if !self.native_corners || radius == 0 {
+                // DWM can draw its small frame outside a custom region even
+                // when the region is correct. Only one owner draws the curve.
+                DWMWCP_DONOTROUND as u32
+            } else if plan.radius <= 4 {
+                DWMWCP_ROUNDSMALL as u32
+            } else {
+                DWMWCP_ROUND as u32
+            };
+            if (self.corner != Some(desired)
+                || (refresh
+                    && desired != original
+                    && attr(h, DWMWA_WINDOW_CORNER_PREFERENCE).is_some_and(|v| v != desired)))
+                && set_attr(h, DWMWA_WINDOW_CORNER_PREFERENCE, desired)
+            {
+                self.corner = Some(desired)
+            }
+        }
+    }
+}
+fn effective_radius(h: HWND, plan: &Plan, native_corners: bool) -> i32 {
+    if native_corners && plan.radius > 0 {
+        let logical = if plan.radius <= 4 { 4 } else { 8 };
+        let dpi = unsafe { GetDpiForWindow(h) }.max(96);
+        ((logical * dpi + 48) / 96) as i32
+    } else {
+        i32::from(plan.radius)
     }
 }
 fn visible_bounds(h: HWND) -> Option<Rect> {
@@ -1093,16 +1114,18 @@ mod tests {
             ));
             let tag = w!("Lattide.Restore.1");
             assert_ne!(SetPropW(h, tag, 1usize as HANDLE), 0);
+            let corner = attr(h, DWMWA_WINDOW_CORNER_PREFERENCE);
             let o = Original {
                 id: h as usize,
                 pid: pid(h),
                 rect: rect(h).unwrap(),
-                border: Some(0x0000ff),
-                corner: Some(DWMWCP_ROUND as u32),
+                border: original_border(h, corner),
+                corner,
                 backdrop: Some(DWMSBT_MAINWINDOW as u32),
                 cookie: 1,
                 ..Default::default()
             };
+            assert!(o.border.is_some());
             let mut c = Client::new(o, "frame-test".into());
             let mut effects = lattide_visual_effects::Effects {
                 active: 96,
@@ -1140,6 +1163,7 @@ mod tests {
                     Some(DWMWCP_DONOTROUND as u32)
                 );
                 assert_eq!(attr(h, DWMWA_SYSTEMBACKDROP_TYPE), Some(DWMSBT_NONE as u32));
+                assert_eq!(c.border, Some(DWMWA_COLOR_NONE));
                 if attr(h, DWMWA_BORDER_COLOR).is_some() {
                     assert_eq!(attr(h, DWMWA_BORDER_COLOR), Some(DWMWA_COLOR_NONE));
                 }
@@ -1162,6 +1186,7 @@ mod tests {
                 );
             }
             c.suspend();
+            assert_eq!(c.border, o.border);
             if attr(h, DWMWA_BORDER_COLOR).is_some() {
                 assert_eq!(attr(h, DWMWA_BORDER_COLOR), o.border);
             }
@@ -1173,6 +1198,73 @@ mod tests {
             assert_eq!(attr(h, DWMWA_WINDOW_CORNER_PREFERENCE), o.corner);
             assert_eq!(attr(h, DWMWA_SYSTEMBACKDROP_TYPE), o.backdrop);
             RemovePropW(h, tag);
+        }
+    }
+
+    #[test]
+    fn native_corner_fallback_updates_radius_and_preference_immediately() {
+        unsafe {
+            let h = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                -2000,
+                -2000,
+                400,
+                300,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!h.is_null());
+            let tag = w!("Lattide.Restore.1");
+            assert_ne!(SetPropW(h, tag, 1usize as HANDLE), 0);
+            let corner = attr(h, DWMWA_WINDOW_CORNER_PREFERENCE);
+            let o = Original {
+                id: h as usize,
+                pid: pid(h),
+                rect: rect(h).unwrap(),
+                border: original_border(h, corner),
+                corner,
+                backdrop: attr(h, DWMWA_SYSTEMBACKDROP_TYPE),
+                cookie: 1,
+                layered: false,
+            };
+            let mut c = Client::new(o, "fallback-test".into());
+            let effects = lattide_visual_effects::Effects {
+                corner_radius: 24,
+                animation_ms: 0,
+                ..Default::default()
+            };
+            let plan = effects.plan(o.rect, true, c.caps);
+            c.tick(Instant::now(), plan, false, true);
+            assert!(!c.native_corners);
+            assert_eq!(c.layers.radius, 24);
+            if o.corner.is_some() {
+                assert_eq!(
+                    attr(h, DWMWA_WINDOW_CORNER_PREFERENCE),
+                    Some(DWMWCP_DONOTROUND as u32)
+                );
+                assert_eq!(c.border, Some(DWMWA_COLOR_NONE));
+            }
+            // Simulate an application clearing our region.
+            assert_ne!(SetWindowRgn(h, null_mut(), 0), 0);
+            c.tick(Instant::now(), plan, false, true);
+            assert!(c.native_corners);
+            let dpi = GetDpiForWindow(h).max(96);
+            let expected_radius = ((8 * dpi + 48) / 96) as i32;
+            assert_eq!(c.layers.radius, expected_radius);
+            if o.corner.is_some() {
+                assert_eq!(
+                    attr(h, DWMWA_WINDOW_CORNER_PREFERENCE),
+                    Some(DWMWCP_ROUND as u32)
+                );
+            }
+            c.suspend();
+            RemovePropW(h, tag);
+            DestroyWindow(h);
         }
     }
 }

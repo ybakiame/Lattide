@@ -84,6 +84,12 @@ pub fn can_suppress(h: HWND) -> bool {
 }
 
 pub fn update(h: HWND, visible: Rect, radius: i32) -> bool {
+    update_inner(h, visible, radius, false)
+}
+pub fn replace_after_nc_suppress(h: HWND, visible: Rect, radius: i32) -> bool {
+    update_inner(h, visible, radius, true)
+}
+fn update_inner(h: HWND, visible: Rect, radius: i32, replace_nc_fallback: bool) -> bool {
     let Some([x, y, w, height]) = rect(h) else {
         return false;
     };
@@ -103,10 +109,10 @@ pub fn update(h: HWND, visible: Rect, radius: i32) -> bool {
     for (i, v) in margins.into_iter().enumerate() {
         code |= (v as usize) << (32 + 6 * i);
     }
-    apply(h, code | ALIGNED)
+    apply(h, code | ALIGNED, replace_nc_fallback)
 }
 pub fn clear(h: HWND) -> bool {
-    apply(h, 0)
+    apply(h, 0, false)
 }
 pub fn release(h: HWND) -> bool {
     if !clear(h) {
@@ -115,7 +121,7 @@ pub fn release(h: HWND) -> bool {
     unsafe { RemovePropW(h, LAST) };
     true
 }
-fn apply(h: HWND, code: usize) -> bool {
+fn apply(h: HWND, code: usize, replace_nc_fallback: bool) -> bool {
     unsafe {
         let old = GetPropW(h, SHAPE) as usize;
         let last = GetPropW(h, LAST) as usize;
@@ -135,7 +141,7 @@ fn apply(h: HWND, code: usize) -> bool {
                 if old == code {
                     return true;
                 }
-            } else if last == old || !matches(last) {
+            } else if !replace_nc_fallback && (last == old || !matches(last)) {
                 if old != 0 {
                     RemovePropW(h, SHAPE);
                 }

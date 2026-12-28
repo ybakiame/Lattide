@@ -133,7 +133,7 @@ pub fn interrupt() -> Result<(), String> {
     if !opacity(h, 133) || !position(h, [190, 210, 400, 240]) {
         return Err(last());
     }
-    if attr(h, DWMWA_BORDER_COLOR).is_some() {
+    if original_border(h, attr(h, DWMWA_WINDOW_CORNER_PREFERENCE)).is_some() {
         set_attr(h, DWMWA_BORDER_COLOR, 0xff00aa);
     }
     until("move", || rect(h) == Some([190, 210, 400, 240]))?;
@@ -181,7 +181,7 @@ fn border(c: &layers::Client, p: Plan) -> bool {
             })
         }
     } else {
-        attr(c.original.id as HWND, DWMWA_BORDER_COLOR) == p.border
+        attr(c.original.id as HWND, DWMWA_BORDER_COLOR).is_none_or(|v| Some(v) == p.border)
     }
 }
 pub fn verify() -> Result<(), String> {
@@ -276,7 +276,7 @@ pub fn verify() -> Result<(), String> {
         || c.layers.ring().is_some()
         || c.layers.handles() != (None, None)
         || attr(h, DWMWA_WINDOW_CORNER_PREFERENCE) != o.corner
-        || attr(h, DWMWA_BORDER_COLOR) != o.border
+        || attr(h, DWMWA_BORDER_COLOR).is_some_and(|v| Some(v) != o.border)
     {
         return Err("disabled effects left artifacts".into());
     }
@@ -294,7 +294,7 @@ pub fn verify() -> Result<(), String> {
     let restored = || {
         rect(h) == Some(o.rect)
             && ex(h) & WS_EX_LAYERED == 0
-            && attr(h, DWMWA_BORDER_COLOR) == o.border
+            && attr(h, DWMWA_BORDER_COLOR).is_none_or(|v| Some(v) == o.border)
             && !clipped(h)
             && attr(h, DWMWA_SYSTEMBACKDROP_TYPE) == o.backdrop
             && !o.valid()
