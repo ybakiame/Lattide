@@ -62,13 +62,57 @@ try{
  Send-Command 67
  Open-UI 'Lattide · 控制中心'
  Save-Window "center-$Theme"
+ if (!$LegacyConfig) {
+    $ctl=Join-Path $Bin 'lattidectl.exe'
+    $widths=33,50,67,100
+    for ($i=0; $i -lt $widths.Count; $i++) {
+        $slot=Find-StaticControl Button "center-width-$i"
+        if (!$slot.Current.IsEnabled -or !$slot.Current.Name.Contains("$($widths[$i])%")) { throw "Missing width at slot $i" }
+    }
+    # Jump over the next preset and then back. Each click must leave the panel open.
+    foreach ($i in 0,2,1) {
+        $id="center-width-$i"
+        Invoke-ControlId $id
+        Wait-Condition {
+            $focused=(& $ctl watch --once | ConvertFrom-Json).windows | Where-Object { $_.active -and !$_.floating -and !$_.minimized }
+            $focused.width -eq $widths[$i] -and (Find-StaticControl Text 'center-width-status').Current.Name.Contains("$($widths[$i])%")
+        } "direct column width $($widths[$i])%"
+        $selected=(Find-StaticControl Button $id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+        if (!$selected.Current.IsSelected) {throw "Missing width highlight on $id"}
+        if ($i -eq 2) { Save-Window "center-width-$Theme" }
+    }
+    Write-Output 'PASS center width presets, selection and live layout'
+ }
  Invoke-ControlId 'center-pause'
  Wait-Condition { ([ControlWindow]::GetProp($ctrl,"lattide.state.v1").ToInt32() -band 16) -ne 0 } "pause"
  Start-Sleep -Milliseconds 550
  Invoke-ControlId 'center-resume'
+ $center=Get-Process -Id $root.Current.ProcessId
  Invoke-ControlId 'center-ws-two'
+ if(!$center.WaitForExit(4000)){throw 'Center did not close after switch'}
  Wait-Condition { [ControlWindow]::GetProp($ctrl,"lattide.state.v1").ToInt32() -eq 2 } "workspace IPC"
- Send-Command 49
+ # Wait past closing, Z-order restoration and multiple manager refreshes.
+ Start-Sleep -Milliseconds 1300
+ if ([ControlWindow]::GetProp($ctrl,"lattide.state.v1").ToInt32() -ne 2) {throw 'Empty workspace bounced after center closed'}
+ Send-Command 67
+ Open-UI 'Lattide · 控制中心'
+ $slots=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | Where-Object {
+    $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.AutomationId -match '^center-width-[0-9]+$'
+ }
+ if (!$slots -or ($slots | Where-Object { $_.Current.IsEnabled })) {throw 'Missing or enabled widths with no focused tile'}
+ Save-Window "center-empty-$Theme"
+ $center=Get-Process -Id $root.Current.ProcessId
+ Invoke-ControlId 'center-ws-one'
+ if(!$center.WaitForExit(4000)){throw 'Center did not close on return'}
+ Wait-Condition { [ControlWindow]::GetProp($ctrl,"lattide.state.v1").ToInt32() -eq 1 } 'workspace with managed windows'
+ Start-Sleep -Milliseconds 1300
+ if ([ControlWindow]::GetProp($ctrl,"lattide.state.v1").ToInt32() -ne 1) {throw 'Occupied workspace bounced'}
+ if (!$LegacyConfig) {
+    Wait-Condition {
+        $focused=(& $ctl watch --once | ConvertFrom-Json).windows | Where-Object { $_.active }
+        $focused -and [Demo]::GetForegroundWindow().ToInt64() -eq $focused.id
+    } 'center returned focus to the destination tile'
+ }
  Send-Command 13
  Open-UI 'Lattide · 应用启动器'
  Save-Window "launcher-$Theme"
@@ -95,6 +139,14 @@ try{
  Invoke-ControlId 'window.close'
  Send-Command 80
  Open-UI 'Lattide · 桌面设置'
+ if(!$LegacyConfig){
+    Invoke-ControlId 'nav-rules'
+    Invoke-ControlId 'rules-auto'
+    Invoke-ControlId 'auto-add'
+    Invoke-ControlId 'member-first'
+    Save-Window "auto-running-$Theme"
+    Invoke-ControlId 'auto-cancel'
+ }
  if($LegacyConfig -and [IO.File]::ReadAllText($env:LATTIDE_CONFIG) -notmatch '\[\[groups\]\]'){
     Invoke-ControlId 'nav-rules'
     Invoke-ControlId 'rules-groups'

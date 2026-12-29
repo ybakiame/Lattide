@@ -89,7 +89,18 @@ try {
     $original=Get-Columns
     Hit ($width/2)
     Await-Panel '工作区窗口'
-    Find-StaticControl Button 'switcher-unpin' | Out-Null
+    $right=Get-Rect $h
+    Invoke-Action 'switcher-left'
+    Wait-Condition { (Get-Rect $h).x -lt $right.x } 'left switcher'
+    $left=Get-Rect $h
+    if([Math]::Abs($left.y2-$right.y2) -gt 3){throw 'Sidebars differ in height'}
+    Save-Window "left-$Theme"
+    Invoke-Action 'switcher-center'
+    Wait-Condition { $r=Get-Rect $h; $r.x -gt $left.x -and $r.x -lt $right.x -and $r.y -gt $left.y } 'center switcher'
+    Save-Window "centered-switcher-$Theme"
+    Invoke-Action 'switcher-right'
+    Wait-Condition { [Math]::Abs((Get-Rect $h).x-$right.x) -le 3 } 'right switcher'
+    Save-Window "right-$Theme"
     $pinned=$ui
     Hit 12
     Await-Panel '日历'

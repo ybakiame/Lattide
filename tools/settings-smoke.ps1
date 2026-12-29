@@ -143,9 +143,31 @@ try{
         $root=[Windows.Automation.AutomationElement]::FromHandle($h)
         $before=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
         Invoke-WidgetControl 'nav-layout'
-        foreach($id in 'layout-tiling','layout-widths','layout-workspaces','layout-tabs'){
-            Show-SettingView $id
-        }
+        Show-SettingView 'layout-tiling'
+        Show-SettingView 'layout-widths'
+        if ((Get-WidgetControl 'preset-up-0').Current.IsEnabled -or (Get-WidgetControl 'preset-down-3').Current.IsEnabled) { throw 'Preset move boundary' }
+        Invoke-WidgetControl 'preset-edit-0'
+        Set-EditorText 'preset-input' '50'
+        if ((Get-WidgetControl 'preset-confirm').Current.IsEnabled) { throw 'Duplicate width allowed' }
+        Set-EditorText 'preset-input' '39'
+        Set-SettingSlider 'preset-width' 40
+        if ((Get-WidgetControl 'preset-input' Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne '40') { throw 'Width slider did not update input' }
+        Save-Window "layout-width-edit-$theme"
+        Invoke-WidgetControl 'preset-cancel'
+        if ((Get-WidgetControl 'preset-edit-0').Current.Name -notmatch '33%') { throw 'Cancel changed preset' }
+        Invoke-WidgetControl 'preset-add'
+        Set-EditorText 'preset-input' '45'
+        Save-Window "layout-width-add-$theme"
+        Invoke-WidgetControl 'preset-confirm'
+        Invoke-WidgetControl 'preset-up-4'
+        if ((Get-WidgetControl 'preset-edit-3').Current.Name -notmatch '45%') { throw 'Wrong preset order' }
+        Invoke-WidgetControl 'preset-remove-3'
+        Invoke-WidgetControl 'preset-edit-0'
+        Set-EditorText 'preset-input' '35'
+        Invoke-WidgetControl 'preset-confirm'
+        if ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before) { throw 'Preset editor wrote before Save' }
+        Show-SettingView 'layout-workspaces'
+        Show-SettingView 'layout-tabs'
         foreach($id in 'tabs-stacked','tabs-preview-one','tabs-preview-many','tabs-indicator','tabs-hidden','tabs-stacked','tabs-mica'){
             Invoke-WidgetControl $id
         }
@@ -251,21 +273,27 @@ try{
         Set-SettingSlider 'widget-radius' 8
         $original=(Get-WidgetControl 'widget-background').Current.Name
         Invoke-WidgetControl 'widget-background'
-        Invoke-WidgetControl 'color-picker-swatch-3'
+        Set-EditorText 'color-picker-hex' '123X'
+        if ((Get-WidgetControl 'color-picker-confirm').Current.IsEnabled) {throw 'Invalid color accepted'}
+        Set-EditorText 'color-picker-hex' ' #aB73ef '
+        if ((Find-StaticControl Text 'color-picker-value').Current.Name -ne '#AB73EF') {throw 'Hex preview failed'}
+        Save-Window "bar-clock-hex-$theme"
         Invoke-WidgetControl 'color-picker-cancel'
         Get-WidgetControl 'widget-done' | Out-Null
         if((Get-WidgetControl 'widget-background').Current.Name -ne $original){throw 'Cancelled widget color changed draft'}
         Invoke-WidgetControl 'widget-background'
         Invoke-WidgetControl 'color-picker-swatch-7'
+        if ((Get-WidgetControl 'color-picker-hex' Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne '#414855') {throw 'Preset did not update hex'}
+        Set-EditorText 'color-picker-hex' 'ac37be'
         Start-Sleep -Milliseconds 600
-        if((Find-StaticControl Text 'color-picker-value').Current.Name -ne '#414855'){throw 'Widget color preview'}
+        if((Find-StaticControl Text 'color-picker-value').Current.Name -ne '#AC37BE'){throw 'Widget color preview'}
         Save-Window "bar-clock-color-$theme"
         Invoke-WidgetControl 'color-picker-confirm'
-        if((Find-StaticControl Button 'widget-background').Current.Name -notmatch '#414855'){throw 'Widget color'}
+        if((Find-StaticControl Button 'widget-background').Current.Name -notmatch '#AC37BE'){throw 'Widget color'}
         Save-SettingView 'bar-clock'
         Invoke-WidgetControl 'widget-done'
         Invoke-WidgetControl 'bar-clock'
-        if((Get-WidgetControl 'widget-background').Current.Name -notmatch '#414855'){throw 'Color lost after dismissing dialog'}
+        if((Get-WidgetControl 'widget-background').Current.Name -notmatch '#AC37BE'){throw 'Color lost after dismissing dialog'}
         Invoke-WidgetControl 'widget-done'
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'widget_styles'){throw 'Preview wrote widget styles before save'}
         Write-Output "PASS $theme move, reorder and style clock"
@@ -273,11 +301,13 @@ try{
         Invoke-WidgetControl 'window-frame'
         Invoke-WidgetControl 'settings-save'
         $shell=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+        if($shell -notmatch '(?m)^width_presets\s*=\s*\[\s*35,\s*50,\s*67,\s*100\s*\]'){throw 'Missing saved width presets'}
+        Write-Output "PASS $theme column width list, slider, input, cancel, reorder and save"
         if($shell -notmatch 'active_border = "#A78BFA"' -or $shell -match '#FB7185'){throw 'saved colors'}
         if($shell -notmatch 'title_action = "sidebar"'){throw 'Missing title click behavior'}
         if($shell -notmatch '(?m)^widgets = \[[^\]]*"build"'){throw 'Missing build status widget'}
         if($shell -notmatch '(?m)^widgets = \[[^\]]*"volume"'){throw 'Missing right-side volume widget'}
-        if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#414855"'){throw 'Widget edits missing'}
+        if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#AC37BE"'){throw 'Widget edits missing'}
         if($shell -notmatch '(?s)\[panels\].*width = "wide"' -or $shell -notmatch 'accent_line = true' -or $shell -notmatch 'gap = 12'){throw 'Missing panel settings'}
         if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
@@ -290,6 +320,21 @@ try{
         Save-SettingView 'window-radius'
         Invoke-WidgetControl 'settings-reload'
         Invoke-WidgetControl 'nav-rules'
+        Show-SettingView 'rules-auto'
+        Invoke-WidgetControl 'auto-add'
+        Set-EditorText 'auto-name' 'Dev'
+        foreach ($member in 'alpha.exe','beta.exe') {
+            Set-EditorText 'auto-exe' $member
+            Invoke-WidgetControl 'auto-append'
+        }
+        Invoke-WidgetControl 'group-stack'
+        Invoke-WidgetControl 'member-up-1'
+        Save-SettingView 'auto-dialog'
+        Invoke-WidgetControl 'auto-confirm'
+        Save-SettingView 'auto-groups'
+        Invoke-WidgetControl 'auto-edit-0'
+        Invoke-WidgetControl 'member-first'
+        Invoke-WidgetControl 'auto-cancel'
         Show-SettingView 'rules-groups'
         Invoke-WidgetControl 'group-edit-0'
         Get-WidgetControl 'apps' Edit | Out-Null
@@ -314,11 +359,12 @@ try{
         Invoke-WidgetControl 'settings-save'
         $saved=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
         if($saved -notmatch '(?s)inactive_backdrop = "mica".*WindowsTerminal.exe.*active_backdrop = "mica"'){throw "save"}
+        if($saved -notmatch '(?s)\[\[window_groups\]\].*beta.exe.*alpha.exe' -or $saved -notmatch 'tabbed = false'){throw 'Automatic group missing'}
         Write-Output "PASS $theme settings and per-app save"
 
         # Exercise editors on unsaved templates. Never start or authorize code.
         Invoke-WidgetControl 'nav-bar'
-        foreach($id in 'bar-library','library-builtins','library-templates','custom-counter','custom-manage','custom-panel','node-style','custom-actions','custom-data','custom-script-tab'){
+        foreach($id in 'bar-library','library-builtins','library-templates','custom-counter','custom-manage','custom-panel','node-edit-1','node-style','node-confirm','custom-actions','custom-data','custom-script-tab'){
             Show-SettingView $id
         }
         Show-SettingView 'custom-script-help'

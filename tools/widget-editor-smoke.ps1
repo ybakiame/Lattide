@@ -12,7 +12,7 @@ if (!$Screenshots) {
 [void][IO.Directory]::CreateDirectory($Screenshots)
 $Screenshots = (Resolve-Path -LiteralPath $Screenshots).ProviderPath
 
-# Every operation is scoped to this test window or its own native file dialog.
+# Every operation is scoped to this test window, its popups or its native file dialog.
 # Do not send keystrokes to the foreground, use the clipboard or control the WM.
 Add-Type @'
 using System;
@@ -23,6 +23,7 @@ public static class TestDialog {
  [DllImport("user32.dll")] static extern bool EnumWindows(Callback cb, IntPtr param);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder s,int size);
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,Callback cb, IntPtr param);
  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
@@ -40,13 +41,15 @@ public static class TestDialog {
     if(edit==IntPtr.Zero || ok==IntPtr.Zero)return false;
     return SendMessage(edit,12,IntPtr.Zero,path)!=IntPtr.Zero && PostMessage(ok,245,IntPtr.Zero,IntPtr.Zero);
  }
- public static IntPtr Locate(uint owner){
+ public static IntPtr Locate(uint owner, string windowClass, IntPtr parent){
     IntPtr found=IntPtr.Zero;
     EnumWindows((h,param)=>{
       uint pid;GetWindowThreadProcessId(h,out pid);
       if(owner==pid && IsWindowVisible(h)){
         StringBuilder buf=new StringBuilder(128);GetClassName(h,buf,128);
-        if(buf.ToString()=="#32770"){found=h;return false;}
+        if(buf.ToString()==windowClass && (parent==IntPtr.Zero || GetWindow(h,4)==parent)){ // GW_OWNER
+            found=h;return false;
+        }
       }
       return true;
     },IntPtr.Zero);
@@ -55,6 +58,52 @@ public static class TestDialog {
 }
 '@
 
+function Select-PanelRow {
+    $combo = Get-WidgetControl 'node-type' ComboBox
+    $expand = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+
+    # NSH 0.11 folds render_item (including its test_id) into the ListItem.
+    # Wait for all KINDS from panel.rs before using their UIA reading order.
+    $kinds = 'text','heading','button','divider','progress','icon','row','column','list'
+    $listType = New-Object Windows.Automation.PropertyCondition(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::List)
+    $itemType = New-Object Windows.Automation.PropertyCondition(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+    $scope = [Windows.Automation.TreeScope]::Descendants
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 100
+        # A Select inside a modal can live in the same tree. Overlays extending
+        # beyond the window have a separate UIA root owned by the test HWND.
+        $popup = [TestDialog]::Locate($p.Id, 'NshPopup', $h)
+        $owner = if ($popup -eq [IntPtr]::Zero) { $root } else { [Windows.Automation.AutomationElement]::FromHandle($popup) }
+        $lists = $owner.FindAll($scope, $listType)
+        $options = $null
+        if ($lists.Count -eq 1) {
+            $options = $lists[0].FindAll($scope, $itemType)
+            if ($options.Count -eq $kinds.Count) { break }
+        }
+        if ($timer.Elapsed.TotalSeconds -gt 5) {
+            throw "node-type: popup=$popup, lists=$($lists.Count), expected $($kinds.Count) ListItems, found $($options.Count)"
+        }
+    } while ($true)
+    $selection = [Windows.Automation.SelectionItemPattern]::Pattern
+    if (!$options[0].GetCurrentPattern($selection).Current.IsSelected) { throw 'Expected a new text node' }
+    $row = $options[[Array]::IndexOf($kinds, 'row')]
+    $row.GetCurrentPattern($selection).Select()
+    $timer.Restart()
+    do {
+        Start-Sleep -Milliseconds 100
+        $combo = Find-WidgetControl $root 'node-type'
+        if ($combo) {
+            $state = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState
+            if ($state -eq [Windows.Automation.ExpandCollapseState]::Collapsed -and !(Find-WidgetControl $root 'node-text')) { return }
+        }
+    } while ($timer.Elapsed.TotalSeconds -lt 5)
+    throw 'node-type: expected the list to close and the text field to disappear after selecting row'
+}
+
 function Set-WidgetFile([string]$path) {
     # IFileDialog can expose the native Edit and Button only as UIA panes.
     # Use their fixed Win32 IDs and classes within the test process.
@@ -62,14 +111,14 @@ function Set-WidgetFile([string]$path) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 250
-        $handle=[TestDialog]::Locate($p.Id)
+        $handle=[TestDialog]::Locate($p.Id, '#32770', [IntPtr]::Zero)
         if ($handle -ne [IntPtr]::Zero -and [TestDialog]::SelectFile($handle,$path)) {
             do {
                 Start-Sleep -Milliseconds 150
                 if ($timer.Elapsed.TotalSeconds -gt 12) {
                     throw "File dialog incomplete, files in private folder: $((Get-ChildItem $temp).Name)"
                 }
-            } while ([TestDialog]::Locate($p.Id) -ne [IntPtr]::Zero -or ($saving -and !(Test-Path -LiteralPath $path)))
+            } while ([TestDialog]::Locate($p.Id, '#32770', [IntPtr]::Zero) -ne [IntPtr]::Zero -or ($saving -and !(Test-Path -LiteralPath $path)))
             Start-Sleep -Milliseconds 300
             return
         }
@@ -120,8 +169,27 @@ try {
             Invoke-WidgetControl 'custom-counter'
             Save-Window "counter-$theme"
             Invoke-WidgetControl 'custom-panel'
-            Invoke-WidgetControl 'node-add'
             Save-Window "editor-panel-$theme"
+            Invoke-WidgetControl 'node-menu-1'
+            Get-WidgetControl 'node-down' MenuItem | Out-Null
+            Save-Window "editor-panel-menu-$theme"
+            Invoke-WidgetControl 'node-edit' MenuItem
+            Invoke-WidgetControl 'node-style'
+            Invoke-WidgetControl 'node-background'
+            Set-EditorText 'color-picker-hex' 'd34b72'
+            Save-Window "editor-panel-picker-$theme"
+            Invoke-WidgetControl 'color-picker-confirm'
+            if((Get-WidgetControl 'node-background').Current.Name -notmatch '#D34B72'){throw 'Nested hex selection failed'}
+            Invoke-WidgetControl 'node-cancel'
+            Invoke-WidgetControl 'node-add'
+            Select-PanelRow
+            Invoke-WidgetControl 'node-confirm'
+            Invoke-WidgetControl 'node-menu-3'
+            Invoke-WidgetControl 'node-child' MenuItem
+            Save-Window "editor-panel-entry-$theme"
+            Invoke-WidgetControl 'node-confirm'
+            Get-WidgetControl 'node-edit-3.1' | Out-Null
+            Save-Window "editor-panel-tree-$theme"
             Invoke-WidgetControl 'custom-script-tab'
             $toggle = (Get-WidgetControl 'custom-script-enabled').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
             if ($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'Template ran without opt-in' }
@@ -134,6 +202,7 @@ try {
             Invoke-WidgetControl 'custom-export'
             Set-WidgetFile $share
             $package = [IO.File]::ReadAllText($share)
+            if ($package -notmatch '(?m)^kind\s*=\s*"row"\s*$' -or $package -notmatch '(?m)^\[\[widget\.panel\.children\]\]') { throw 'Expected a row with a child in widget export' }
             if ($package -match 'script_enabled\s*=\s*true|widget_sources' -or $package -notmatch 'state\.n' -or $package -notmatch '新条目') { throw 'Incorrect widget export' }
             Invoke-WidgetControl 'custom-duplicate'
             Test-WidgetCount 2 1

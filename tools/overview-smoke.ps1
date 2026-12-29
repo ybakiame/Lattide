@@ -94,7 +94,7 @@ try {
     }
     $popup=Get-Rect $h
     if($popup.y -lt $bounds.y2 -or $popup.y -gt $bounds.y2+40){throw "Panel not below title y=$($popup.y) bar=$($bounds.y2)"}
-    if(!(Has-OverviewControl Button 'switcher-pin') -or (Has-OverviewControl Button 'window-second')){throw 'Expected one workspace window'}
+    if(!(Has-OverviewControl Button 'switcher-right') -or (Has-OverviewControl Button 'window-second')){throw 'Expected one workspace window'}
     if((Find-StaticControl Text 'group-first').Current.Name -notmatch 'Chat'){throw 'Wrong workspace'}
     Save-Window "switcher-$env:LATTIDE_APPEARANCE"
     Invoke-Row 'sort-program'
@@ -108,7 +108,7 @@ try {
     if(!(Has-OverviewControl Text 'group-error')){throw 'Accepted incomplete group'}
     Invoke-Row 'group-cancel'
     Invoke-Row 'sort-layout'
-    Invoke-Row 'switcher-pin'
+    Invoke-Row 'switcher-right'
     Wait-Condition { (Get-Rect $h).x -gt $popup.x } 'pin to right edge'
     & $ctl workspace 1
     Wait-Condition { Has-OverviewControl Button 'window-second' } 'follow workspace'
@@ -124,8 +124,15 @@ try {
     & $ctl workspace 2
     Wait-Condition { !(Has-OverviewControl Button 'window-second') } 'back to workspace two'
     Focus-Panel
-    Invoke-Row 'switcher-unpin'
-    Wait-Condition { [Math]::Abs((Get-Rect $h).x-$popup.x) -lt 8 } 'reattach to title'
+    Invoke-Row 'switcher-left'
+    Wait-Condition { (Get-Rect $h).x -lt $popup.x } 'pin to left edge'
+    Save-Window "switcher-left-$env:LATTIDE_APPEARANCE"
+    Invoke-Row 'switcher-center'
+    Wait-Condition {
+        $r=Get-Rect $h
+        !$ui.HasExited -and $r.y -gt $popup.y -and [Math]::Abs(($r.x+$r.x2)-($bounds.x+$bounds.x2)) -lt 12
+    } 'center without dismissing'
+    Save-Window "switcher-center-$env:LATTIDE_APPEARANCE"
     [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
     if(!$ui.WaitForExit(4000)){throw 'Title toggle did not close'}
     Write-Output 'PASS anchored picker, pin, workspace updates, retained selection and toggle'
@@ -186,7 +193,7 @@ try {
     Start-Sleep -Milliseconds 550
     [void][Shot]::SendMessage($bar,0x202,[IntPtr]::Zero,[IntPtr]$mid)
     Wait-Overview
-    Find-StaticControl Button 'switcher-unpin' |Out-Null
+    Find-StaticControl Button 'switcher-left' |Out-Null
     [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$base.Replace('bar = true','bar = false'))
     Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -eq [IntPtr]::Zero } "hide sidebar owner"
     if(!$ui.WaitForExit(3500)){throw 'Sidebar kept a stale bar'}
@@ -211,7 +218,7 @@ try {
     Wait-Condition { (Find-StaticControl Text "group-first").Current.Name -eq "Demo" } "group reload"
     Invoke-Row 'overview-manage'
     Save-Window "group-editor-$env:LATTIDE_APPEARANCE"
-    Invoke-Row 'member-down'
+    Invoke-Row 'member-down-0'
     Invoke-Row 'group-tabs'
     Invoke-Row 'group-save'
     $updated=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)

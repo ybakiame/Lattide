@@ -11,6 +11,9 @@ function Get-EditorScroll {
     # A long rule list can also scroll underneath the modal.
     $owner = Find-WidgetControl $root 'rule-dialog'
     if (!$owner) { $owner = Find-WidgetControl $root 'widget-dialog' }
+    if (!$owner) { $owner = Find-WidgetControl $root 'node-dialog' }
+    if (!$owner) { $owner = Find-WidgetControl $root 'auto-dialog' }
+    if (!$owner) { $owner = Find-WidgetControl $root 'preset-dialog' }
     if (!$owner) { $owner = $root }
     foreach ($pane in $owner.FindAll([Windows.Automation.TreeScope]::Descendants, $paneCondition)) {
         $scroll = $null
@@ -53,6 +56,12 @@ function Get-WidgetControl([string]$id, [string]$type = 'Button') {
         throw "Missing $type $id"
     }
     return $control
+}
+
+function Set-EditorText([string]$id, [string]$value) {
+    $inputBox = Get-WidgetControl $id Edit
+    $inputBox.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+    Start-Sleep -Milliseconds 300
 }
 
 function Invoke-WidgetControl([string]$id, [string]$type = 'Button') {
