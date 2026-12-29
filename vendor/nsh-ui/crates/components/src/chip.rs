@@ -1,5 +1,9 @@
 //! Compact filters and add actions.
-use crate::{Palette, feedback, icon::glyph};
+use crate::{
+    Palette, feedback,
+    icon::glyph,
+    scale::{ControlSize, space},
+};
 use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 
@@ -49,7 +53,7 @@ impl<P> Chip<P> {
         self
     }
     pub fn trailing_icon(mut self, path: &str) -> Self {
-        self.icon = Some(glyph(path, 14.));
+        self.icon = Some(glyph(path, ControlSize::Compact.icon()));
         self
     }
     pub fn spoken(mut self, name: impl Fn() -> SharedString + 'static) -> Self {
@@ -88,10 +92,9 @@ impl<P: Palette> IntoElement for Chip<P> {
             .flex_row()
             .items_center()
             .justify_center()
-            .gap_1p5()
-            .px_2p5()
-            .py_0p5()
-            .min_h(px(26.))
+            .gap(px(space::SM))
+            .px(|| px(ControlSize::Compact.padding()))
+            .min_h(|| ControlSize::Compact.height())
             .accessibility_label(move || {
                 Some(self.spoken.as_ref().map_or_else(|| label.get(), |f| f()))
             })
@@ -121,7 +124,7 @@ impl<P: Palette> IntoElement for Chip<P> {
                     p().text
                 }
             })
-            .child(text(move || label.get()).text_size(crate::scaled_text(12.)))
+            .child(crate::scale::Type::Label.apply(move || label.get()))
             .children(self.icon)
             .into_element()
     }

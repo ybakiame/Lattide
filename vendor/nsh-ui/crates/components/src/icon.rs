@@ -1,4 +1,6 @@
 //! Decorative Lucide outlines. Give the parent action its accessible name.
+#[cfg(feature = "lucide")]
+use crate::scale::ControlSize;
 use nsh_core::{element::ImageSrc, prelude::*};
 
 pub mod icons;
@@ -23,9 +25,8 @@ pub fn action(
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     crate::button::surface_button(palette)
-        .height(32.)
-        .padding(7., 0.)
-        .gap(5.)
+        .control_size(ControlSize::Compact)
+        .gap(crate::scale::space::SM)
         .test_id(id)
         .spoken(move || label.into())
         .fill(move || palette().background.opacity(0.))
@@ -33,20 +34,21 @@ pub fn action(
         .child(
             view()
                 .text_color(move || palette().muted)
-                .child(symbol(glyph, 16.)),
+                .child(symbol(glyph, ControlSize::Compact.icon())),
         )
         .child(
-            text(label)
-                .text_size(crate::scaled_text(13.))
+            crate::scale::Type::Label
+                .apply(label)
                 .text_color(move || palette().text),
         )
         .on_press(press)
 }
 
+/// Match the 2-unit stroke of nsh-icon-lucide on its native 24-unit grid.
 /// Wrap trusted SVG children or a bare path in the shared outline style.
 pub fn lucide_svg(body: &str) -> String {
     let mut svg = String::from(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>",
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>",
     );
     if body.trim_start().starts_with('<') {
         svg.push_str(body);
@@ -94,7 +96,7 @@ mod tests {
                 "viewBox='0 0 24 24'",
                 "fill='none'",
                 "stroke='currentColor'",
-                "stroke-width='1.6'",
+                "stroke-width='2'",
                 "stroke-linecap='round'",
                 "stroke-linejoin='round'",
             ] {

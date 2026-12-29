@@ -1,4 +1,5 @@
 //! Shared OKLCH editor. The host supplies the popover, draft and save policy.
+use crate::scale::{self, ControlSize};
 use nsh_base::{ColorChannel, ColorFieldElement, ColorFormat, ColorPickerElement, ColorSpace};
 use nsh_core::{element::StyleRefinement, prelude::*};
 
@@ -143,7 +144,7 @@ pub fn swatch(
         .border_color(move || colors().raised)
         .selected_style(move |s| s.border_color(colors().muted))
         .hover(move |s| s.border_color(move || colors().border))
-        .focus_visible(move |s| s.ring(px(2.0)).ring_color(focus()))
+        .focus_visible(move |s| s.ring(px(scale::RING)).ring_color(focus()))
 }
 
 /// Localized labels and named RGB presets for the compact editor.
@@ -226,18 +227,18 @@ pub fn color_button(
         .flex_row()
         .items_center()
         .gap_2()
-        .px_3()
-        .h(px(36.))
-        .rounded(px(8.))
-        .bg(move || palette().inset)
+        .px(|| px(ControlSize::Regular.padding()))
+        .h(|| ControlSize::Regular.height())
+        .rounded(|| ControlSize::Regular.radius())
+        .bg(move || crate::chrome::field_fill(palette()))
         .border_1()
         .border_color(move || palette().border)
-        .hover(move |s| s.bg(move || palette().hover(palette().inset)))
-        .focus_visible(move |s| s.ring(px(2.)).ring_color(palette().primary))
+        .hover(move |s| s.bg(move || palette().hover(crate::chrome::field_fill(palette()))))
+        .focus_visible(move |s| crate::chrome::focus_ring(s, palette))
         .child(sample(false))
         .child(
-            text(value)
-                .text_size(crate::scaled_text(14.))
+            crate::scale::Type::Data
+                .apply(value)
                 .text_color(move || palette().text),
         );
 
@@ -258,7 +259,7 @@ pub fn color_button(
                 }
             }
         })
-        .popup_style(move |s| crate::chrome::popup_surface(s, palette, || px(12.).into()).p_3())
+        .popup_style(move |s| crate::chrome::popup_surface(s, palette, scale::overlay_radius).p_3())
         .trigger(trigger)
         .child(
             picker()
@@ -281,16 +282,16 @@ pub fn color_button(
                         .items_center()
                         .gap_2()
                         .child(
-                            text(title)
+                            crate::scale::Type::Section
+                                .apply(title)
                                 .flex_1()
-                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(move || palette().text),
                         )
                         .child(sample(true))
                         .child(
-                            text(move || format!("#{:06X}", chosen()))
+                            crate::scale::Type::Data
+                                .apply(move || format!("#{:06X}", chosen()))
                                 .test_id("color-picker-value")
-                                .text_size(crate::scaled_text(14.))
                                 .text_color(move || palette().text),
                         ),
                 )
@@ -298,7 +299,7 @@ pub fn color_button(
                     labels.channel,
                     colors,
                     || px(8.).into(),
-                    crate::scaled_text(13.),
+                    crate::scaled_text(ControlSize::Compact.font()),
                     (42., 24.),
                 ))
                 .child(
@@ -352,9 +353,9 @@ pub fn color_button(
                         ),
                 )
                 .child(when(invalid, move || {
-                    text((labels.channel)(Label::InvalidHex))
+                    crate::scale::Type::Supporting
+                        .apply((labels.channel)(Label::InvalidHex))
                         .test_id("color-picker-error")
-                        .text_size(crate::scaled_text(13.))
                         .text_color(move || palette().error)
                 })),
         )

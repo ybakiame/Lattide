@@ -1,12 +1,26 @@
 //! A controlled board of equal-width lanes. The host owns item order and
 //! supplies keyboard alternatives to dragging via the selected item's actions.
-use crate::{Palette, button::surface_button, scaled_text};
+use crate::{
+    Palette,
+    button::surface_button,
+    scale::{self, ControlSize, space},
+};
 use nsh_core::prelude::*;
 use nsh_core::{TouchEvent, TouchPhase};
 use std::hash::Hash;
 
-const ROW: f32 = 44.;
-const HEADER: f32 = 32.;
+// The drop calculation and marker must use the same live dimensions as the rows.
+#[derive(Clone, Copy)]
+struct LaneMetrics {
+    row: f32,
+    header: f32,
+}
+fn lane_metrics() -> LaneMetrics {
+    LaneMetrics {
+        row: ControlSize::Regular.height_points() + space::SM,
+        header: scale::metrics().header,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Position {
@@ -15,15 +29,29 @@ pub struct Position {
     pub index: usize,
 }
 
-fn destination(lengths: &[usize], from: Position, width: f32, x: f32, y: f32) -> Option<Position> {
-    let rows = lengths.iter().copied().max()?.max(1);
-    if width <= 0. || x < 0. || y < -HEADER || y >= rows as f32 * ROW {
-        return None;
-    }
-    let lane = (x / width) as usize;
-    let count = *lengths.get(lane)?;
-    let row = (y / ROW).round().max(0.) as usize;
-    let index = row.min(count);
+// Translate from the dragged chip's center into the measured lane rectangles.
+// Unequal rows of lanes, empty lanes and spacing all use the rendered geometry.
+fn destination(
+    layout: LaneMetrics,
+    bounds: &[Bounds<Points>],
+    lengths: &[usize],
+    from: Position,
+    dx: f32,
+    dy: f32,
+) -> Option<Position> {
+    let origin = bounds.get(from.lane)?;
+    let x = origin.origin.x.0 + origin.size.width.0 / 2. + dx;
+    let y = origin.origin.y.0 + layout.header + (from.index as f32 + 0.5) * layout.row + dy;
+    let lane = bounds.iter().position(|b| {
+        x >= b.origin.x.0
+            && x < b.origin.x.0 + b.size.width.0
+            && y >= b.origin.y.0
+            && y < b.origin.y.0 + b.size.height.0
+    })?;
+    let row = ((y - bounds[lane].origin.y.0 - layout.header) / layout.row)
+        .round()
+        .max(0.) as usize;
+    let index = row.min(*lengths.get(lane)?);
     Some(Position {
         lane,
         index: index - usize::from(lane == from.lane && index > from.index),
@@ -87,16 +115,34 @@ pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usi
 ) -> impl IntoElement {
     let target = signal(None::<Position>);
     let width = signal(0f32);
+    let bounds = stored([Bounds::<Points>::default(); N]);
+    let columns = computed(move || {
+        let min = scale::lane_min_width();
+        if N > 2 && width.get() > 0. && width.get() < min * N as f32 {
+            2
+        } else {
+            N.max(1)
+        }
+    });
     let mut board = view()
         .flex_row()
-        .py_2()
-        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0 / N.max(1) as f32));
+        .flex_wrap()
+        .items_stretch()
+        .py(px(space::SM))
+        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0));
     for (lane, header) in headers.into_iter().enumerate() {
         let over = move || target.get().is_some_and(|p| p.lane == lane);
         let col = view()
-            .flex_1()
+            .w(move || relative(1. / columns.get() as f32))
+            .flex_shrink_0()
             .min_w_0()
-            .rounded_lg()
+            .min_h(|| {
+                let layout = lane_metrics();
+                px(layout.header + layout.row)
+            })
+            .style_when(move || lane >= columns.get(), |s| s.mt(px(space::SM)))
+            .on_layout(move |b: &Bounds<Points>| bounds.with(|lanes| lanes[lane] = *b))
+            .rounded(scale::container_radius)
             .bg(move || {
                 if over() {
                     palette().tinted(palette().primary)
@@ -105,18 +151,17 @@ pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usi
                 }
             })
             .child(
-                view().h(px(HEADER)).items_center().justify_center().child(
-                    text(header)
-                        .text_size(scaled_text(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || {
-                            if over() {
-                                palette().primary
-                            } else {
-                                palette().muted
-                            }
-                        }),
-                ),
+                view()
+                    .h(|| px(lane_metrics().header))
+                    .items_center()
+                    .justify_center()
+                    .child(crate::scale::Type::Label.apply(header).text_color(move || {
+                        if over() {
+                            palette().primary
+                        } else {
+                            palette().muted
+                        }
+                    })),
             )
             .child(each(
                 move || lanes()[lane].clone(),
@@ -130,9 +175,10 @@ pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usi
                     let chip = surface_button(palette)
                         .test_id(id)
                         .spoken(move || format!("{header} · {}", label()).into())
+                        .hint(label)
                         .selected(active)
-                        .height(36.)
-                        .padding(4., 0.)
+                        .control_size(ControlSize::Regular)
+                        .padding(space::SM, 0.)
                         .fill(move || {
                             if active() {
                                 palette().primary
@@ -147,25 +193,22 @@ pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usi
                                 palette().hairline
                             }
                         })
-                        .border_width(|| 1.)
-                        .child(
-                            view().flex_1().min_w_0().items_center().child(
-                                text(label)
-                                    .truncate()
-                                    .text_size(scaled_text(14.))
-                                    .text_color(move || {
-                                        if active() {
-                                            palette().on_primary
-                                        } else {
-                                            palette().text
-                                        }
-                                    }),
+                        .border_width(|| scale::LINE)
+                        .child(view().flex_1().min_w_0().items_center().child(
+                            crate::scale::Type::Data.apply(label).truncate().text_color(
+                                move || {
+                                    if active() {
+                                        palette().on_primary
+                                    } else {
+                                        palette().text
+                                    }
+                                },
                             ),
-                        )
+                        ))
                         .on_press(move || selected.set(key));
                     view()
-                        .h(px(ROW))
-                        .px(px(4.))
+                        .h(|| px(lane_metrics().row))
+                        .px(px(space::XS))
                         .justify_center()
                         .on_touch(move |event: &TouchEvent| {
                             if event.phase == TouchPhase::Cancel || event.points.len() != 1 {
@@ -190,18 +233,14 @@ pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usi
                                 target.set(None);
                                 return;
                             }
-                            let w = width.get();
                             let from = Position {
                                 lane,
                                 index: index.get(),
                             };
-                            let position = destination(
-                                &lanes().each_ref().map(Vec::len),
-                                from,
-                                w,
-                                (lane as f32 + 0.5) * w + dx,
-                                (from.index as f32 + 0.5) * ROW + dy,
-                            );
+                            let lengths = lanes().each_ref().map(Vec::len);
+                            let position = bounds.with(|rects| {
+                                destination(lane_metrics(), rects, &lengths, from, dx, dy)
+                            });
                             if event.phase == TouchPhase::End {
                                 target.set(None);
                                 if let Some(p) = position.filter(|p| *p != from) {
@@ -226,10 +265,14 @@ pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usi
         board = board.child(col.child(when(over, move || {
             view()
                 .absolute()
-                .left(px(5.))
-                .right(px(5.))
-                .h(px(2.))
-                .top(move || px(HEADER - 1. + ROW * target.get().map_or(0, |p| p.index) as f32))
+                .left(px(space::XS + scale::LINE))
+                .right(px(space::XS + scale::LINE))
+                .h(px(scale::RING))
+                .top(move || {
+                    let layout = lane_metrics();
+                    px(layout.header - scale::LINE
+                        + layout.row * target.get().map_or(0, |p| p.index) as f32)
+                })
                 .bg(move || palette().primary)
                 .pointer_events(PointerEvents::None)
         })));
@@ -240,11 +283,33 @@ pub fn interactive_board<P: Palette, K: Copy + Eq + Hash + 'static, const N: usi
 #[test]
 fn drop_across_empty_lane_and_reorder() {
     let from = Position { lane: 0, index: 0 };
-    let at = |x, y| destination(&[3, 0, 1], from, 100., x, y);
-    assert_eq!(at(160., 50.), Some(Position { lane: 1, index: 0 }));
-    assert_eq!(at(50., 70.), Some(Position { lane: 0, index: 1 }));
-    assert_eq!(at(250., -10.), Some(Position { lane: 2, index: 0 }));
-    assert_eq!(at(250., 92.), Some(Position { lane: 2, index: 1 }));
-    assert_eq!(at(300., 50.), None);
-    assert_eq!(at(50., 132.), None);
+    let rect = |x, y, height| Bounds {
+        origin: Point::new(px(x), px(y)),
+        size: Size::new(px(100.), px(height)),
+    };
+    let lanes = [
+        rect(0., 0., 164.),
+        rect(100., 0., 164.),
+        rect(0., 172., 76.),
+    ];
+    let at = |dx, dy| {
+        destination(
+            LaneMetrics {
+                row: 44.,
+                header: 32.,
+            },
+            &lanes,
+            &[3, 0, 1],
+            from,
+            dx,
+            dy,
+        )
+    };
+    assert_eq!(at(100., 0.), Some(Position { lane: 1, index: 0 }));
+    assert_eq!(at(0., 48.), Some(Position { lane: 0, index: 1 }));
+    assert_eq!(at(0., 136.), Some(Position { lane: 2, index: 0 }));
+    assert_eq!(at(0., 190.), Some(Position { lane: 2, index: 1 }));
+    assert_eq!(at(0., 114.), None);
+    assert_eq!(at(100., 170.), None);
+    assert_eq!(at(150., 0.), None);
 }

@@ -2,6 +2,7 @@
 use crate::{
     Palette, feedback,
     list::list_surface,
+    scale::Type,
     status::{StatusTone, status_dot},
 };
 use nsh_core::{
@@ -25,8 +26,8 @@ pub fn fact(
     value: impl IntoReactive<SharedString>,
 ) -> Fact {
     Fact {
-        label: text(label),
-        value: text(value),
+        label: Type::Label.apply(label),
+        value: Type::Heading.apply(value),
         detail: None,
         mono: false,
         status: None,
@@ -37,7 +38,7 @@ pub fn fact(
 }
 impl Fact {
     pub fn detail(mut self, value: impl IntoReactive<SharedString>) -> Self {
-        self.detail = Some(text(value));
+        self.detail = Some(Type::Supporting.apply(value));
         self
     }
     pub fn detail_mono(mut self) -> Self {
@@ -74,24 +75,14 @@ impl Fact {
             .gap_1()
             .px_4()
             .py_3()
-            .child(
-                self.label
-                    .text_size(crate::scaled_text(12.))
-                    .text_color(muted),
-            )
+            .child(self.label.text_color(muted))
             .child(
                 view()
                     .flex_row()
                     .items_center()
                     .gap_2()
                     .children(self.status.map(|tone| status_dot(tone, p, reduce_motion)))
-                    .child(
-                        self.value
-                            .text_size(crate::scaled_text(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .tabular_nums()
-                            .text_color(move || p().text),
-                    ),
+                    .child(self.value.tabular_nums().text_color(move || p().text)),
             );
         if let Some(detail) = self.detail {
             let detail = if self.mono {
@@ -99,7 +90,7 @@ impl Fact {
             } else {
                 detail
             };
-            cell = cell.child(detail.text_size(crate::scaled_text(12.)).text_color(muted));
+            cell = cell.child(detail.text_color(muted));
         }
         if let Some(press) = self.press {
             let mut button = feedback(p).flex_1().on_press(press);
@@ -149,7 +140,7 @@ impl<P: Palette> IntoElement for FactStrip<P> {
     fn into_element(self) -> AnyElement {
         let p = self.palette;
         let n = self.facts.len();
-        let cols = computed(move || columns(n, window().width.0));
+        let cols = computed(move || columns(n, crate::scale::content_width()));
         self.body
             .children(self.facts.into_iter().enumerate().map(move |(i, cell)| {
                 view()

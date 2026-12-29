@@ -1,4 +1,4 @@
-//! Style geometry and recommended palette when no explicit palette is set.
+//! Lanpath product geometry and automatic color choices.
 use crate::{
     Color, CustomPalette, ThemeId,
     assemble::{PaletteSpec, assemble_palette, charts_from},
@@ -7,6 +7,7 @@ use crate::{
     presets::preset_spec,
 };
 
+/// Lanpath product settings. Shared desktop settings use [`crate::VisualStyle`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Style {
     #[default]

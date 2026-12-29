@@ -22,13 +22,13 @@ pub struct CustomTheme {
 }
 
 impl Default for CustomTheme {
-    /// Graphite's light seeds, so a first custom theme starts from the default.
+    /// Start with the desktop hue and keep supporting color automatic.
     fn default() -> Self {
         Self {
-            accent: 0x4446c9,
+            accent: super::SEA_SALT_DEEP,
             support: None,
-            background: 0xf6f6f7,
-            text: 0x18181c,
+            background: 0xf6f7f8,
+            text: 0x1d2933,
         }
     }
 }
@@ -116,12 +116,14 @@ impl CustomTheme {
         let accent = fit(rgb(accent_l, accent.c.min(0.25), accent.h), 4.5);
         // Status hues are fixed so meaning never depends on the seeds.
         let status = |light_l: f64, dark_l: f64, c: f64, h: f64| {
-            fit(rgb(if dark { dark_l } else { light_l }, c, h), 4.5)
+            // Leave room for the role's own translucent fill under small labels.
+            fit(rgb(if dark { dark_l } else { light_l }, c, h), 5.5)
         };
         let warning = status(0.5, 0.84, 0.12, 75.0);
         let error = status(0.5, 0.8, 0.15, 25.0);
         let success = status(0.48, 0.82, 0.11, 155.0);
-        let danger = status(0.5, 0.78, 0.17, 25.0);
+        // Danger commands use a stronger fill on hover and press.
+        let danger = fit(rgb(if dark { 0.78 } else { 0.5 }, 0.17, 25.0), 6.5);
         Colors {
             background,
             sidebar,

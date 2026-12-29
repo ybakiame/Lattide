@@ -1,4 +1,5 @@
 //! Shared desktop motion. Each host resolves its effective preference.
+pub const PRESS_MS: f32 = 60.;
 pub const INSTANT_MS: f32 = 120.0;
 pub const FAST_MS: f32 = 180.0;
 pub const BASE_MS: f32 = 240.0;
@@ -21,7 +22,7 @@ mod tests {
 
     #[test]
     fn reduced_motion_removes_transitions_and_press_transforms() {
-        for ms in [INSTANT_MS, FAST_MS, BASE_MS, SLOW_MS] {
+        for ms in [PRESS_MS, INSTANT_MS, FAST_MS, BASE_MS, SLOW_MS] {
             assert_eq!(duration(ms, false), ms);
             assert_eq!(duration(ms, true), 0.0);
         }

@@ -1,5 +1,8 @@
 //! Bounded lists and page sections. Use the native virtual list for large collections.
-use crate::{Palette, chrome, feedback};
+mod result;
+pub use result::{ResultRow, detail, result_row};
+
+use crate::{Palette, chrome, feedback, scale};
 use nsh_core::{element::View, prelude::*};
 
 pub fn panel_surface(
@@ -90,12 +93,11 @@ pub fn list_group_header(
         .py_2()
         .bg(move || p().inset.opacity(0.45))
         .child(
-            text(label)
+            scale::Type::Label
+                .apply(label)
                 .flex_1()
                 .min_w_0()
                 .role(AccessibilityRole::Header)
-                .text_size(crate::scaled_text(12.))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || p().muted),
         )
         .children(trailing)
@@ -195,9 +197,9 @@ impl<P: Palette> IntoElement for ListRow<P> {
             .w_full()
             .min_w_0()
             .flex_row()
-            .gap_3()
-            .px_4()
-            .py(px(if compact { 8. } else { 12. }));
+            .gap(scale::gap)
+            .px(scale::field_gap)
+            .py(move || px(scale::metrics().gap - if compact { scale::space::XS } else { 0. }));
         content = if start {
             content.items_start()
         } else {
@@ -243,13 +245,12 @@ pub fn section(p: impl Palette, title: impl Into<SharedString>) -> Section {
 pub fn section_fn(p: impl Palette, title: impl Fn() -> SharedString + 'static) -> Section {
     Section {
         heading: view().flex_row().items_center().gap_3().child(
-            text(title)
+            scale::Type::Section
+                .apply(title)
                 .flex_1()
                 .min_w_0()
                 .role(AccessibilityRole::Header)
-                .text_size(crate::scaled_text(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || p().muted),
+                .text_color(move || p().text),
         ),
         children: vec![],
     }
@@ -273,4 +274,41 @@ impl IntoElement for Section {
             .children(self.children)
             .into_element()
     }
+}
+
+/// First load only. During a refresh leave existing rows mounted instead.
+pub fn loading(p: impl Palette, message: impl Into<SharedString>) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(scale::space::SM))
+        .text_color(move || p().muted)
+        .role(AccessibilityRole::Status)
+        .accessibility_state(nsh_core::AccessibilityState {
+            busy: true,
+            ..Default::default()
+        })
+        .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+        .child(crate::icon::spinner(scale::space::LG, reduce_motion))
+        .child(scale::Type::Body.apply(message.into()))
+}
+
+/// Use a specific explanation and one way out, e.g. reset the active filters.
+pub fn empty(
+    p: impl Palette,
+    reason: impl IntoReactive<SharedString>,
+    recovery: impl IntoElement,
+) -> impl IntoElement {
+    view()
+        .items_center()
+        .gap(scale::gap)
+        .child(
+            scale::Type::Body
+                .apply(reason)
+                .role(AccessibilityRole::Status)
+                .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                .text_color(move || p().muted),
+        )
+        .child(recovery)
 }

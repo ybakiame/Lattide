@@ -20,6 +20,8 @@ impl Color {
     }
 }
 
+/// Lanpath product palettes for its cross-platform resolver.
+/// For the shared desktop theme chooser use [`operator::ThemeId`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ThemeId {
     Lanpath,
@@ -71,8 +73,9 @@ pub mod operator;
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualStyle {
     #[default]
-    Precept,
-    Styled(Style),
+    Standard,
+    Soft,
+    Minimal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,16 +87,13 @@ pub struct Radii {
 }
 
 impl VisualStyle {
-    pub const ALL: [Self; 4] = [
-        Self::Precept,
-        Self::Styled(Style::Lanpath),
-        Self::Styled(Style::Midnight),
-        Self::Styled(Style::Minimal),
-    ];
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Soft, Self::Minimal];
+
     pub fn id(self) -> &'static str {
         match self {
-            Self::Precept => "precept",
-            Self::Styled(style) => style.id_name(),
+            Self::Standard => "standard",
+            Self::Soft => "soft",
+            Self::Minimal => "minimal",
         }
     }
     pub fn from_id(id: &str) -> Option<Self> {
@@ -101,11 +101,9 @@ impl VisualStyle {
     }
     pub fn radii(self) -> Radii {
         let [control, small, container, overlay] = match self {
-            Self::Precept => [6., 4., 10., 12.],
-            Self::Styled(style) => {
-                let [control, small, container] = style.radii();
-                [control, small, container, container]
-            }
+            Self::Standard => [6., 4., 10., 12.],
+            Self::Soft => [10., 8., 14., 16.],
+            Self::Minimal => [3., 2., 4., 6.],
         };
         Radii {
             control,

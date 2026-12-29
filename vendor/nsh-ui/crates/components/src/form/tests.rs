@@ -150,3 +150,25 @@ fn color_changes_only_on_confirmation() {
     }
     app.wait_for("id:form-5 >> text:#386ABA").unwrap();
 }
+
+#[test]
+fn long_editors_share_a_track_and_stack_while_retaining_input() -> Result<(), String> {
+    let mut app = start();
+    let width = |app: &Headless, id: &str| -> Result<_, String> {
+        let layout = app.screen().layout(id)?.unwrap();
+        assert!(!layout.clipped, "{id}");
+        Ok(layout.bounds.size.width.0)
+    };
+    app.set_viewport(Size::new(px(760.), px(920.)))?;
+    app.type_text("id:form-2", "B")?;
+    for id in ["id:form-2", "id:form-3", "id:form-4"] {
+        assert_eq!(width(&app, id)?, crate::scale::FIELD, "{id}");
+    }
+    app.set_viewport(Size::new(px(390.), px(920.)))?;
+    let full = width(&app, "id:form-2")?;
+    assert!(full > crate::scale::FIELD);
+    assert_eq!(width(&app, "id:form-3")?, full);
+    assert_eq!(width(&app, "id:form-4")?, full);
+    assert_eq!(app.screen().input_text("id:form-2")?, Some("AB"));
+    Ok(())
+}

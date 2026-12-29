@@ -4,6 +4,7 @@ use crate::{
     Palette,
     icon::{self, icons},
     motion,
+    scale::{self, ControlSize, space},
 };
 use nsh_core::{
     desktop::{MainWindowOptions, WindowControl, WindowFrameStyle, WindowMode},
@@ -12,6 +13,7 @@ use nsh_core::{
 };
 
 pub const HEIGHT: f32 = 36.;
+const CAPTION_WIDTH: f32 = 44.;
 
 pub fn frameless(mut options: MainWindowOptions) -> MainWindowOptions {
     options.attributes.frame = Some(WindowFrameStyle::None);
@@ -54,7 +56,7 @@ fn caption(
     nsh_base::button()
         .test_id(id)
         .accessibility_label(move || Some(label.into()))
-        .w(px(44.))
+        .w(px(CAPTION_WIDTH))
         .h_full()
         .p_0()
         .flex_shrink_0()
@@ -82,7 +84,7 @@ fn caption(
             })
             .text_color(ink)
         })
-        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || p().primary))
+        .focus_visible(move |s| s.ring(px(scale::RING)).ring_color(move || p().primary))
         // Native pointer presses use non-client hit testing. Keyboard and
         // accessibility invocations reach the semantic button instead.
         .on_press(move || match control {
@@ -105,7 +107,7 @@ fn caption(
                 .window_control(control)
                 .items_center()
                 .justify_center()
-                .child(icon::glyph(path, 16.)),
+                .child(icon::glyph(path, ControlSize::Regular.icon())),
         )
 }
 
@@ -114,6 +116,18 @@ fn caption(
 pub fn title_bar(
     p: impl Palette,
     labels: Labels,
+    title: impl IntoElement,
+    actions: impl IntoElement,
+) -> impl IntoElement {
+    with_navigation(p, labels, view(), title, actions)
+}
+
+/// A leading group of commands separate from the draggable title. The host
+/// sets a single frameless window and supplies any trailing application actions.
+pub fn with_navigation(
+    p: impl Palette,
+    labels: Labels,
+    navigation: impl IntoElement,
     title: impl IntoElement,
     actions: impl IntoElement,
 ) -> impl IntoElement {
@@ -126,18 +140,29 @@ pub fn title_bar(
     view()
         .test_id("window.title")
         .flex_row()
-        .h(px(HEIGHT))
+        .h(|| px(HEIGHT.max(ControlSize::Compact.height_points() + space::SM)))
         .flex_shrink_0()
         .bg(move || p().background)
+        .border_b(px(scale::LINE))
+        .border_color(move || p().hairline)
         .child(
             view()
+                .window_drag(false)
+                .flex_shrink_0()
+                .justify_center()
+                .child(navigation),
+        )
+        .child(
+            view()
+                .test_id("window.drag")
                 .window_drag(true)
                 .h_full()
                 .flex_1()
                 .min_w_0()
                 .flex_row()
                 .items_center()
-                .pl_5()
+                .pl(px(space::MD))
+                .overflow_hidden()
                 .child(title),
         )
         .child(

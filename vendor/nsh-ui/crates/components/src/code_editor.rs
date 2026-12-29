@@ -6,7 +6,12 @@ mod style;
 pub use completion::CodeCompletion;
 pub use style::sync_syntax_palette;
 
-use crate::{Palette, TextScale, feedback, input::input, scaled_text};
+use crate::{
+    Palette, chrome, feedback,
+    icon::{glyph, icons},
+    input::input,
+    scale::{self, ControlSize, Type},
+};
 use nsh_base::{
     Editor, EditorApi, EditorCommand, EditorDiagnostic, EditorDiagnosticSeverity, EditorPosition,
     EditorRange, EditorSearch, EditorSearchResult, EditorSelection,
@@ -194,8 +199,8 @@ impl<P: Palette> CodeEditor<P> {
             .highlighting(true)
             .soft_wrap(true)
             .tab_size(2u32)
-            .font_size(move || px((13. * global::<TextScale>().get().0).round()))
-            .line_height(move || px((20. * global::<TextScale>().get().0).round()))
+            .font_size(move || px(Type::Supporting.editor_metrics().0))
+            .line_height(move || px(Type::Supporting.editor_metrics().1))
             .completion(controls.can_complete)
             .completion_trigger_characters(triggers)
             .on_completion_request(move |req: &EditorCompletionRequest| {
@@ -231,8 +236,8 @@ impl<P: Palette> CodeEditor<P> {
             .bg(move || p().panel)
             .border_1()
             .border_color(move || p().border)
-            .rounded_lg()
-            .focus_within(move |s| s.ring(px(2.)).ring_color(move || p().primary))
+            .rounded(scale::container_radius)
+            .focus_within(move |s| chrome::focus_ring(s, p))
             .h(px(height))
             .value(move || SharedString::from(value()))
             .on_change(move |v: &SharedString| change(v));
@@ -328,21 +333,18 @@ impl Controls {
                 });
             }
         });
-        let tool = move |key: &str, name: String, caption: String| {
+        let tool = move |key: &str, name: String, content: AnyElement| {
             feedback(p)
                 .test_id(&format!("{id}-{key}"))
                 .accessibility_label(name)
-                .h(px(38.))
-                .min_w(px(32.))
+                .h(|| ControlSize::Regular.height())
+                .min_w(|| ControlSize::Regular.height())
                 .px_2()
-                .rounded_lg()
+                .rounded(|| ControlSize::Regular.radius())
                 .items_center()
                 .justify_center()
-                .child(
-                    text(caption)
-                        .text_color(move || p().text)
-                        .text_size(scaled_text(13.)),
-                )
+                .text_color(move || p().text)
+                .child(content)
         };
         let mut toolbar = view()
             .flex_row()
@@ -364,31 +366,46 @@ impl Controls {
                 ),
             )
             .child(
-                text(move || {
-                    if query.with(String::is_empty) {
-                        return String::new();
-                    }
-                    matches.with(|r| format!("{}/{}", r.current.map_or(0, |n| n + 1), r.count))
-                })
-                .text_size(scaled_text(13.))
-                .text_color(move || p().muted),
+                Type::Supporting
+                    .apply(move || {
+                        if query.with(String::is_empty) {
+                            return String::new();
+                        }
+                        matches.with(|r| format!("{}/{}", r.current.map_or(0, |n| n + 1), r.count))
+                    })
+                    .tabular_nums()
+                    .text_color(move || p().muted),
             )
             .child(
-                tool("previous", labels.previous.into(), "↑".into())
-                    .disabled(move || matches.with(|result| result.count == 0))
-                    .disabled_style(|s| s.opacity(0.45))
-                    .on_press(move || find(EditorCommand::FindPrevious)),
+                tool(
+                    "previous",
+                    labels.previous.into(),
+                    glyph(icons::CHEVRON_UP, ControlSize::Regular.icon()),
+                )
+                .disabled(move || matches.with(|result| result.count == 0))
+                .disabled_style(|s| s.opacity(scale::DISABLED))
+                .on_press(move || find(EditorCommand::FindPrevious)),
             )
             .child(
-                tool("next", labels.next.into(), "↓".into())
-                    .disabled(move || matches.with(|result| result.count == 0))
-                    .disabled_style(|s| s.opacity(0.45))
-                    .on_press(move || find(EditorCommand::FindNext)),
+                tool(
+                    "next",
+                    labels.next.into(),
+                    glyph(icons::CHEVRON_DOWN, ControlSize::Regular.icon()),
+                )
+                .disabled(move || matches.with(|result| result.count == 0))
+                .disabled_style(|s| s.opacity(scale::DISABLED))
+                .on_press(move || find(EditorCommand::FindNext)),
             );
         if can_complete {
             let hint = format!("{}  {}", labels.complete, key_label("ctrl+space"));
-            toolbar = toolbar
-                .child(tool("complete", hint.clone(), hint).on_press(move || self.complete()));
+            toolbar = toolbar.child(
+                tool(
+                    "complete",
+                    hint.clone(),
+                    Type::Label.apply(hint).into_element(),
+                )
+                .on_press(move || self.complete()),
+            );
         }
         toolbar
     }
@@ -420,7 +437,7 @@ impl Controls {
             .accessibility_label(title.clone())
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(|| ControlSize::Compact.radius())
             .items_start()
             .on_press(move || {
                 if let Some(api) = self.editor.api::<EditorApi>() {
@@ -430,8 +447,8 @@ impl Controls {
                 }
             })
             .child(
-                text(title)
-                    .text_size(scaled_text(13.))
+                Type::Supporting
+                    .apply(title)
                     .text_color(move || if warning { p().warning } else { p().error }),
             )
             .into_element()

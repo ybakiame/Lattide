@@ -112,29 +112,89 @@ pub fn badge_fn(
     palette: impl Fn() -> SurfacePalette + Copy + 'static,
     radius: impl Fn() -> Length + 'static,
 ) -> AnyElement {
+    live_badge(label, move || tone, palette, radius).into_element()
+}
+
+pub(crate) fn live_badge(
+    label: impl Fn() -> SharedString + 'static,
+    tone: impl Fn() -> BadgeTone + Copy + 'static,
+    palette: impl crate::Palette,
+    radius: impl Fn() -> Length + 'static,
+) -> nsh_core::element::View {
     view()
         .flex_shrink_0()
         .rounded(radius)
         .px_2()
         .py_0p5()
-        .bg(move || tone.colors(palette()).0)
+        .bg(move || tone().colors(palette()).0)
         .child(
-            text(label)
-                .text_size(crate::scaled_text(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || tone.colors(palette()).1),
+            crate::scale::Type::Caption
+                .apply(label)
+                .text_color(move || tone().colors(palette()).1),
         )
-        .into_element()
+}
+
+/// A persistent feedback line next to the operation it describes. Keep it
+/// outside scrolling content. Use one optional recovery action (e.g. undo)
+/// and one short group of commands. Only the message is announced.
+pub fn action_bar(
+    p: impl crate::Palette,
+    message: impl IntoReactive<SharedString>,
+    tone: impl Fn() -> BadgeTone + Copy + 'static,
+    recovery: impl IntoElement,
+    commands: impl IntoElement,
+) -> impl IntoElement {
+    use crate::scale::{self, ControlSize, Type, space};
+    view()
+        .flex_shrink_0()
+        .flex_row()
+        .items_center()
+        .gap(px(space::SM))
+        .border_t(px(scale::LINE))
+        .border_color(move || p().hairline)
+        .pt(scale::gap)
+        .style_when(scale::narrow, |s| s.flex_col().items_stretch())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::SM))
+                .min_w_0()
+                .min_h(|| ControlSize::Compact.height())
+                .style_when(|| !scale::narrow(), |s| s.flex_1())
+                .child(
+                    Type::Supporting
+                        .apply(message)
+                        .role(AccessibilityRole::Status)
+                        .accessibility_live_region(move || {
+                            if tone() == BadgeTone::Danger {
+                                nsh_core::LiveRegion::Assertive
+                            } else {
+                                nsh_core::LiveRegion::Polite
+                            }
+                        })
+                        .text_color(move || tone().colors(p()).1)
+                        .min_w_0()
+                        .flex_1(),
+                )
+                .child(recovery),
+        )
+        .child(
+            view()
+                .flex_row()
+                .justify_end()
+                .flex_shrink_0()
+                .child(commands),
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nsh_ui_palette::operator::ThemeId;
 
     #[test]
     fn shape_and_role_are_independent() {
-        let p = crate::operator_palette(&ThemeId::Harbor.colors(&Default::default(), false, false));
+        let p = crate::default_palette();
         use StatusTone::*;
         for (tone, hollow, color) in [
             (Live, false, p.success),

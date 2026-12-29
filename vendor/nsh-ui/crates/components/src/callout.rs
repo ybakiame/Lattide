@@ -1,5 +1,5 @@
 //! Inline contextual messages. The icon is decorative.
-use crate::{Palette, icon::glyph};
+use crate::{Palette, icon::glyph, scale::Type};
 use nsh_core::{element::View, prelude::*};
 
 /// Callouts and badges share the same semantic roles.
@@ -29,10 +29,7 @@ pub fn callout<P: Palette>(
             .gap_3()
             .px_3()
             .py_2(),
-        title: text(title)
-            .text_size(crate::scaled_text(13.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .into_element(),
+        title: Type::Emphasis.apply(title).into_element(),
         tone: CalloutTone::Neutral,
         icon: None,
         description: None,
@@ -46,14 +43,14 @@ impl<P: Palette> Callout<P> {
         self
     }
     pub fn icon(mut self, path: &str) -> Self {
-        self.icon = Some(glyph(path, 16.));
+        self.icon = Some(glyph(path, crate::scale::ControlSize::Regular.icon()));
         self
     }
     pub fn description(mut self, description: impl IntoReactive<SharedString>) -> Self {
         let p = self.palette;
         self.description = Some(
-            text(description)
-                .text_size(crate::scaled_text(12.))
+            Type::Supporting
+                .apply(description)
                 .text_color(move || p().muted)
                 .into_element(),
         );

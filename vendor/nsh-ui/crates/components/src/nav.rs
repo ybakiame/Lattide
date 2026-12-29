@@ -1,4 +1,7 @@
 //! Sidebar group headings, counts and a measured selection indicator.
+mod desktop;
+pub use desktop::{Desktop, DesktopLabels, Destination, History, desktop};
+
 use crate::{
     Palette, feedback,
     icon::{glyph, icons},
@@ -26,10 +29,8 @@ pub fn nav_count_pill(p: impl Palette, count: impl Fn() -> usize + 'static) -> A
         .items_center()
         .bg(move || p().primary)
         .child(
-            text(move || count_label(count()))
-                .tabular_nums()
-                .text_size(crate::scaled_text(12.))
-                .font_weight(FontWeight::SEMIBOLD)
+            crate::scale::Type::Caption
+                .apply(move || count_label(count()))
                 .text_color(move || p().on_primary),
         )
         .into_element()
@@ -87,9 +88,10 @@ impl<P: Palette> NavGroupHeader<P> {
     pub fn completed(self, show: impl Fn() -> bool + 'static) -> Self {
         let p = self.palette;
         self.trailing(when(show, move || {
-            view()
-                .text_color(move || p().success)
-                .child(glyph(icons::CHECK, 14.))
+            view().text_color(move || p().success).child(glyph(
+                icons::CHECK,
+                crate::scale::ControlSize::Compact.icon(),
+            ))
         }))
     }
     pub fn warning(self, show: impl Fn() -> bool + 'static) -> Self {
@@ -112,11 +114,10 @@ impl<P: Palette> IntoElement for NavGroupHeader<P> {
             .py_1p5()
             .text_color(move || p().muted)
             .child(
-                text(move || label.get())
+                crate::scale::Type::Label
+                    .apply(move || label.get())
                     .min_w_0()
-                    .flex_1()
-                    .text_size(crate::scaled_text(12.))
-                    .font_weight(FontWeight::SEMIBOLD),
+                    .flex_1(),
             )
             .children(self.trailing);
         if let Some(Disclosure { expanded, toggle }) = self.disclosure {
@@ -136,7 +137,10 @@ impl<P: Palette> IntoElement for NavGroupHeader<P> {
                             .transition_transform()
                             .duration(|| motion::duration(motion::FAST_MS, reduce_motion()))
                             .rotate(move || deg(if open.get() { 90. } else { 0. }))
-                            .child(glyph(icons::CHEVRON_RIGHT, 14.)),
+                            .child(glyph(
+                                icons::CHEVRON_RIGHT,
+                                crate::scale::ControlSize::Compact.icon(),
+                            )),
                     ),
                 )
                 .into_element()

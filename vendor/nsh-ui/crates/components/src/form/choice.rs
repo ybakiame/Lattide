@@ -1,4 +1,8 @@
-use crate::{Palette, icon, motion, scaled_text};
+use crate::{
+    Palette, chrome, icon, motion,
+    scale::{self, ControlSize},
+    scaled_text,
+};
 use nsh_base::{SelectEntry, SelectItem};
 use nsh_core::prelude::*;
 
@@ -10,6 +14,9 @@ pub struct Choice {
     placeholder: SharedString,
     icon: Option<fn(&str) -> AnyElement>,
     by_value: bool,
+    size: ControlSize,
+    full_width: bool,
+    disabled: Box<dyn Fn() -> bool>,
 }
 
 impl Choice {
@@ -21,7 +28,23 @@ impl Choice {
             placeholder: SharedString::default(),
             icon: None,
             by_value: false,
+            size: ControlSize::default(),
+            full_width: false,
+            disabled: Box::new(|| false),
         }
+    }
+
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn full_width(mut self) -> Self {
+        self.full_width = true;
+        self
+    }
+    pub fn disabled(mut self, disabled: impl Fn() -> bool + 'static) -> Self {
+        self.disabled = Box::new(disabled);
+        self
     }
 
     /// The text to show when no item is selected.
@@ -57,7 +80,19 @@ impl Choice {
             placeholder,
             icon,
             by_value,
+            size,
+            full_width,
+            disabled,
         } = self;
+        let open = signal(false);
+        let trigger_ref = element_ref();
+        let disabled = computed(disabled);
+        // NSH closes a disabled select without emitting OpenChange.
+        effect(move || {
+            if disabled.get() {
+                open.set(false);
+            }
+        });
         let items = computed(items);
         let title = move || {
             let key = current();
@@ -69,28 +104,55 @@ impl Choice {
             })
         };
         let mut trigger = view()
+            .element_ref(&trigger_ref)
             .test_id(&id)
-            .h(px(38.))
-            .w(px(228.))
-            .px_3()
+            .h(move || size.height())
+            .px(move || px(size.padding()))
             .gap_2()
             .flex_row()
             .items_center()
-            .rounded_lg()
-            .border_1()
-            .border_color(move || p().border)
-            .text_color(move || p().text)
-            .bg(move || p().inset)
+            .rounded(move || size.radius())
+            .border(px(scale::LINE))
+            .border_color(move || if open.get() { p().primary } else { p().border })
+            .text_color(move || if disabled.get() { p().muted } else { p().text })
+            .bg(move || {
+                if open.get() {
+                    p().raised
+                } else {
+                    chrome::field_fill(p())
+                }
+            })
             .transition_colors()
+            .ease_out()
             .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
-            .hover(move |s| s.bg(move || p().hover(p().inset)))
-            .active(move |s| s.bg(move || p().press(p().inset)))
-            .focus_visible(move |s| s.ring(px(2.)).ring_color(move || p().primary));
+            .hover(move |s| {
+                s.border_color(move || p().primary)
+                    .bg(move || p().hover(chrome::field_fill(p())))
+            })
+            .active(move |s| s.bg(move || p().press(chrome::field_fill(p()))))
+            .focus_visible(move |s| chrome::field_focus(s, move || p().primary))
+            .disabled_style(move |s| chrome::disabled_field(s, p));
+        trigger = if full_width {
+            trigger.w_full()
+        } else {
+            trigger.w(px(scale::FIELD))
+        };
         if let Some(icon) = icon {
             trigger = trigger.child(dynamic(move || icon(&current())));
         }
         nsh_base::select()
             .accessibility_label(label)
+            .on_open_change(move |event: &nsh_base::SelectEvent| {
+                if let nsh_base::SelectEvent::OpenChange(shown, _) = event {
+                    open.set(*shown);
+                    // Keep active-descendant navigation on the combobox even
+                    // after opening by mouse from a keyboard-focused button.
+                    if *shown {
+                        trigger_ref.focus();
+                    }
+                }
+            })
+            .disabled(move || disabled.get())
             .items(move || items.get())
             .value(move || Some(SharedString::from(current())))
             .on_change(move |v: &Option<SharedString>| {
@@ -98,16 +160,11 @@ impl Choice {
                     change(v);
                 }
             })
-            .offset(px(4.))
-            .popup_style(move |s| {
-                s.p_1()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(move || p().border)
-                    .bg(move || p().panel)
-                    .shadow_md()
-            })
-            .item_class("rounded-md focus:bg-accent selected:font-semibold disabled:opacity-50")
+            .offset(px(scale::space::XS))
+            .margin(px(scale::space::SM))
+            .popup_style(move |s| chrome::popup_surface(s.p_1(), p, move || size.radius()))
+            .item_style(move |s| s.rounded(|| ControlSize::Compact.radius()))
+            .item_class("group disabled:opacity-50")
             .render_item(move |entry: &SelectEntry| {
                 let item_id = if by_value {
                     format!("{id}-{}", entry.value)
@@ -115,34 +172,60 @@ impl Choice {
                     format!("{id}-option-{}", entry.index)
                 };
                 view()
-                    .px_3()
-                    .py_2()
+                    .px(move || px(size.padding()))
+                    .min_h(move || size.height())
+                    .py(px(scale::space::XS))
                     .gap_2()
                     .flex_row()
                     .items_center()
                     .text_color(move || p().text)
                     .test_id(&item_id)
+                    // Keyboard/pointer highlight follows the native option. The check
+                    // stays on the saved choice until the user confirms.
+                    .child(
+                        view()
+                            .absolute()
+                            .inset_0()
+                            .rounded(|| ControlSize::Compact.radius())
+                            .bg(move || p().tinted(p().primary))
+                            .app_class("opacity-0 group-focus:opacity-100")
+                            .pointer_events(PointerEvents::None)
+                            .accessibility_elements_hidden(true),
+                    )
                     .children(icon.map(|render| render(&entry.value)))
                     .child(
                         text(entry.title.clone())
                             .min_w_0()
-                            .flex_shrink(1.)
+                            .flex_1()
                             .truncate()
-                            .text_size(scaled_text(14.)),
+                            .text_size(scaled_text(size.font()))
+                            .line_height(size.typography().line_height()),
+                    )
+                    .child(
+                        view()
+                            .text_color(move || p().primary)
+                            .app_class("opacity-0 group-selected:opacity-100")
+                            .child(icon::glyph(icon::icons::CHECK, size.icon())),
                     )
             })
             .trigger(
                 trigger
                     .child(
-                        view()
-                            .flex_1()
-                            .min_w_0()
-                            .child(text(title).truncate().text_size(scaled_text(14.))),
+                        view().flex_1().min_w_0().child(
+                            text(title)
+                                .truncate()
+                                .text_size(scaled_text(size.font()))
+                                .line_height(size.typography().line_height()),
+                        ),
                     )
                     .child(
                         view()
-                            .text_color(move || p().muted)
-                            .child(icon::glyph(icon::icons::CHEVRON_DOWN, 16.)),
+                            .text_color(move || if open.get() { p().primary } else { p().muted })
+                            .rotate(move || deg(if open.get() { 180. } else { 0. }))
+                            .transition_transform()
+                            .ease_out()
+                            .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+                            .child(icon::glyph(icon::icons::CHEVRON_DOWN, size.icon())),
                     ),
             )
     }

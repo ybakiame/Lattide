@@ -124,6 +124,12 @@ fn styles_and_operator_palettes_have_independent_stable_ids() {
         VisualStyle,
         operator::{CustomTheme, ThemeId, oklch::ratio},
     };
+    assert_eq!(
+        VisualStyle::ALL.map(VisualStyle::id),
+        ["standard", "soft", "minimal"]
+    );
+    assert_eq!(VisualStyle::default(), VisualStyle::Standard);
+    assert_eq!(VisualStyle::from_id("lanpath"), None);
     for style in VisualStyle::ALL {
         assert_eq!(VisualStyle::from_id(style.id()), Some(style));
         let shape = style.radii();
@@ -165,5 +171,47 @@ fn automatic_support_tracks_primary_and_survives_storage() {
         custom.support = Some(0x14b8a6);
         assert_ne!(auto, custom.supporting_surface(dark));
         assert_ne!(base.inset, custom.colors(dark).inset);
+    }
+}
+
+#[test]
+fn desktop_picker_is_separate_from_the_lanpath_product() {
+    use nsh_ui_palette::operator::ThemeId as Desktop;
+    assert_eq!(Desktop::default(), Desktop::SeaSalt);
+    assert_eq!(
+        Desktop::ALL.map(Desktop::id),
+        ["sea-salt", "graphite", "teal", "linen", "ink", "custom"]
+    );
+    assert_eq!(&Desktop::ALL[..Desktop::PRESETS.len()], Desktop::PRESETS);
+    assert_eq!(Desktop::from_id("lanpath"), None);
+    assert_eq!(ThemeId::Lanpath.id_name(), "lanpath");
+}
+
+#[test]
+fn desktop_presets_keep_readable_independent_action_and_status_colors() {
+    use nsh_ui_palette::operator::{
+        ThemeId,
+        oklch::{least, ratio},
+    };
+    for (id, accents) in [
+        (ThemeId::SeaSalt, [0x426783, 0x98b4c8]),
+        (ThemeId::Graphite, [0x635891, 0xb9afe0]),
+        (ThemeId::Teal, [0x286b66, 0x87bfb6]),
+        (ThemeId::Linen, [0x695c43, 0xcdb994]),
+        (ThemeId::Ink, [0x414240, 0xc3c3c0]),
+    ] {
+        for dark in [false, true] {
+            let p = id.colors(&Default::default(), dark, false);
+            assert_eq!(p.accent, accents[usize::from(dark)]);
+            assert!(ratio(p.accent, p.on_accent) >= 4.5);
+            assert!(ratio(p.danger, p.danger_foreground) >= 4.5);
+            assert!(
+                least(
+                    p.text,
+                    &[p.background, p.panel, p.sidebar, p.raised, p.inset]
+                ) >= 7.
+            );
+            assert!(![p.success, p.warning, p.error, p.danger].contains(&p.accent));
+        }
     }
 }

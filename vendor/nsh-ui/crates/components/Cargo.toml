@@ -24,5 +24,6 @@ nsh-base = { version = "=0.11.0", default-features = false }
 nsh-ui-palette = { path = "../palette" }
 
 [dev-dependencies]
+url = "2.5"
 nsh-engine = { version = "=0.11.0", default-features = false }
 nsh-testing = { version = "=0.11.0", default-features = false }

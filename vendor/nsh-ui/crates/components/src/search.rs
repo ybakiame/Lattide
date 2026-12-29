@@ -2,7 +2,6 @@
 use crate::{
     Palette,
     button::{SurfaceButton, surface_button},
-    scaled_text,
 };
 use nsh_core::{element::View, prelude::*};
 
@@ -43,11 +42,11 @@ pub fn footer(
                 .items_center()
                 .gap_2()
                 .child(
-                    text(hint)
+                    crate::scale::Type::Supporting
+                        .apply(hint)
                         .flex_1()
                         .min_w_0()
-                        .text_color(move || palette().muted)
-                        .text_size(scaled_text(13.5)),
+                        .text_color(move || palette().muted),
                 )
                 .child(actions),
         )
@@ -81,7 +80,7 @@ pub fn result_row<P: Palette>(
 ) -> SurfaceButton<P> {
     let mut row = surface_button(palette)
         .selected(cursor)
-        .height(46.)
+        .control_size(crate::scale::ControlSize::Regular)
         .fill(move || {
             let p = palette();
             if cursor() {
@@ -106,12 +105,11 @@ pub fn result_row<P: Palette>(
         row = row.child(icon);
     }
     row.child(
-        text(title)
+        crate::scale::Type::Emphasis
+            .apply(title)
             .flex_1()
             .min_w_0()
             .truncate()
-            .font_weight(FontWeight::MEDIUM)
-            .text_size(scaled_text(15.5))
             .text_color(move || {
                 let p = palette();
                 if cursor() { p.on_primary } else { p.text }
@@ -126,8 +124,8 @@ pub fn detail(
     cursor: impl Fn() -> bool + 'static,
     marked: impl Fn() -> bool + 'static,
 ) -> impl IntoElement {
-    text(text_value)
-        .text_size(scaled_text(13.5))
+    crate::scale::Type::Supporting
+        .apply(text_value)
         .text_color(move || {
             let p = palette();
             if cursor() {

@@ -1,5 +1,8 @@
 //! Token-driven single-line text and search inputs built on `nsh_base::input`.
-use crate::Palette;
+use crate::{
+    Palette, chrome, motion,
+    scale::{self, ControlSize},
+};
 use nsh_core::prelude::*;
 use std::rc::Rc;
 
@@ -13,11 +16,15 @@ pub struct Input<P> {
     placeholder: Option<String>,
     test_id: Option<SharedString>,
     value: Option<ValueFn>,
+    focus_ref: Option<ElementRef>,
     invalid: StateFn,
+    description: Option<Box<dyn Fn() -> SharedString>>,
     auto_focus: bool,
+    select_on_focus: bool,
     auto_correct: bool,
     monospace: bool,
-    large: bool,
+    size: ControlSize,
+    disabled: StateFn,
     width: Option<f32>,
     on_change: Option<ChangeFn>,
     on_submit: Option<ChangeFn>,
@@ -30,11 +37,15 @@ pub fn input<P: Palette>(palette: P, label: impl Into<SharedString>) -> Input<P>
         placeholder: None,
         test_id: None,
         value: None,
+        focus_ref: None,
         invalid: Rc::new(|| false),
+        description: None,
         auto_focus: false,
+        select_on_focus: false,
         auto_correct: true,
         monospace: false,
-        large: false,
+        size: ControlSize::default(),
+        disabled: Rc::new(|| false),
         width: None,
         on_change: None,
         on_submit: None,
@@ -46,6 +57,10 @@ impl<P> Input<P> {
         self.test_id = Some(id.into());
         self
     }
+    pub fn focus_ref(mut self, reference: ElementRef) -> Self {
+        self.focus_ref = Some(reference);
+        self
+    }
     pub fn placeholder(mut self, text: impl Into<String>) -> Self {
         self.placeholder = Some(text.into());
         self
@@ -54,12 +69,22 @@ impl<P> Input<P> {
         self.value = Some(Rc::new(value));
         self
     }
+    /// Mirror the visible help or validation message for assistive technology.
+    pub fn description(mut self, description: impl Fn() -> SharedString + 'static) -> Self {
+        self.description = Some(Box::new(description));
+        self
+    }
     pub fn invalid(mut self, invalid: impl Fn() -> bool + 'static) -> Self {
         self.invalid = Rc::new(invalid);
         self
     }
     pub fn auto_focus(mut self, enabled: bool) -> Self {
         self.auto_focus = enabled;
+        self
+    }
+    /// Opt in for short fields where replacing the full value is the usual edit.
+    pub fn select_on_focus(mut self, enabled: bool) -> Self {
+        self.select_on_focus = enabled;
         self
     }
     /// Disable spelling corrections for literal values such as process names.
@@ -72,7 +97,15 @@ impl<P> Input<P> {
         self
     }
     pub fn large(mut self) -> Self {
-        self.large = true;
+        self.size = ControlSize::Large;
+        self
+    }
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn disabled(mut self, disabled: impl Fn() -> bool + 'static) -> Self {
+        self.disabled = Rc::new(disabled);
         self
     }
     pub fn width(mut self, width: f32) -> Self {
@@ -94,29 +127,48 @@ impl<P: Palette> Input<P> {
         let p = self.palette;
         let label = self.label;
         let invalid = self.invalid;
+        let size = self.size;
+        let disabled = self.disabled;
+        let invalid = computed(move || invalid());
+        let blocked = computed(move || disabled());
+        let edge = move || {
+            if invalid.get() {
+                p().error
+            } else {
+                p().primary
+            }
+        };
         let mut el = nsh_base::input()
+            .disabled(move || blocked.get())
+            .accessibility_state(move || nsh_core::AccessibilityState {
+                invalid: invalid.get(),
+                ..Default::default()
+            })
             .label(move || label.clone())
             .auto_correct(self.auto_correct)
-            .bg(move || p().inset)
-            .border_1()
+            .placeholder_color(move || nsh_core::element::color(p().muted))
+            .caret_color(move || nsh_core::element::color(edge()))
+            .select_text_on_focus(self.select_on_focus)
+            .bg(move || chrome::field_fill(p()))
+            .border(px(scale::LINE))
             .border_color(move || {
                 let pal = p();
-                if invalid() { pal.error } else { pal.border }
+                if invalid.get() { pal.error } else { pal.border }
             })
-            .focus(move |s| s.ring(px(2.)).ring_color(move || p().primary))
-            .text_color(move || p().text);
-        if self.large {
-            el = el
-                .h(px(48.))
-                .px_4()
-                .rounded_xl()
-                .text_size(crate::scaled_text(16.));
-        } else {
-            el = el
-                .h(px(38.))
-                .px_3()
-                .rounded_lg()
-                .text_size(crate::scaled_text(14.5));
+            .transition_colors()
+            .ease_out()
+            .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
+            .text_color(move || p().text)
+            .hover(move |s| s.border_color(edge))
+            .active(move |s| s.bg(move || p().press(chrome::field_fill(p()))))
+            .focus(move |s| chrome::field_focus(s, edge).bg(move || p().raised))
+            .disabled_style(move |s| chrome::disabled_field(s, p))
+            .h(move || size.height())
+            .px(move || px(size.padding()))
+            .rounded(move || size.radius())
+            .text_size(crate::scaled_text(size.font()));
+        if let Some(description) = self.description {
+            el = el.accessibility_description(description);
         }
         if self.monospace {
             el = el.font_family("monospace");
@@ -130,6 +182,9 @@ impl<P: Palette> Input<P> {
         if let Some(id) = self.test_id {
             el = el.test_id(&id);
         }
+        if let Some(reference) = self.focus_ref {
+            el = el.element_ref(&reference);
+        }
         if let Some(placeholder) = self.placeholder {
             el = el.placeholder(placeholder);
         }
@@ -140,7 +195,11 @@ impl<P: Palette> Input<P> {
             el = el.on_change(move |s: &str| on_change(s));
         }
         if let Some(on_submit) = self.on_submit {
-            el = el.on_submit(move |s: &str| on_submit(s));
+            el = el.on_submit(move |s: &str| {
+                if !blocked.get() && !invalid.get() {
+                    on_submit(s);
+                }
+            });
         }
         el
     }

@@ -2,14 +2,64 @@
 use nsh_core::prelude::*;
 use nsh_ui_palette::{Style, VisualStyle};
 
+#[derive(Clone, Copy)]
+enum Mark {
+    Rail,
+    Dot,
+    Underline,
+    Fill,
+}
+
+/// Resolved sample geometry for either a shared or product-specific style.
+/// Accept the product type directly so its choices stay out of desktop settings.
+#[derive(Clone, Copy)]
+pub struct StyleSample {
+    small: f32,
+    control: f32,
+    mark: Mark,
+}
+
+impl From<VisualStyle> for StyleSample {
+    fn from(style: VisualStyle) -> Self {
+        let radii = style.radii();
+        let mark = match style {
+            VisualStyle::Standard => Mark::Rail,
+            VisualStyle::Soft => Mark::Dot,
+            VisualStyle::Minimal => Mark::Underline,
+        };
+        Self {
+            small: radii.small,
+            control: radii.control,
+            mark,
+        }
+    }
+}
+
+impl From<Style> for StyleSample {
+    fn from(style: Style) -> Self {
+        let [control, small, _] = style.radii();
+        let mark = match style {
+            Style::Lanpath => Mark::Fill,
+            Style::Midnight => Mark::Rail,
+            Style::Minimal => Mark::Underline,
+        };
+        Self {
+            small,
+            control,
+            mark,
+        }
+    }
+}
+
 pub fn miniature(
-    style: VisualStyle,
+    style: impl Into<StyleSample>,
     [background, sidebar, primary, muted]: [AdaptiveColor; 4],
 ) -> AnyElement {
+    let style = style.into();
     view()
         .w_full()
         .h(px(72.))
-        .rounded(px(style.radii().small))
+        .rounded(px(style.small))
         .overflow_hidden()
         .flex_row()
         .bg(background)
@@ -22,12 +72,13 @@ pub fn miniature(
                 .gap(px(5.))
                 .bg(sidebar)
                 .child(view().size(px(7.)).rounded(px(2.)).bg(primary))
-                .child(match style {
-                    VisualStyle::Styled(Style::Midnight) => view().w(px(3.)).h(px(10.)).bg(primary),
-                    VisualStyle::Styled(Style::Minimal) => view().w(px(16.)).h(px(2.)).bg(primary),
-                    _ => view()
+                .child(match style.mark {
+                    Mark::Dot => view().size(px(5.)).rounded_full().bg(primary),
+                    Mark::Rail => view().w(px(3.)).h(px(10.)).bg(primary),
+                    Mark::Underline => view().w(px(16.)).h(px(2.)).bg(primary),
+                    Mark::Fill => view()
                         .h(px(10.))
-                        .rounded(px(style.radii().control))
+                        .rounded(px(style.control))
                         .bg(primary.opacity(0.28)),
                 })
                 .children((0..4).map(move |n| {
@@ -56,7 +107,7 @@ pub fn miniature(
                 .child(
                     view()
                         .h(px(22.))
-                        .rounded(px(style.radii().small))
+                        .rounded(px(style.small))
                         .bg(primary.opacity(0.16)),
                 ),
         )
@@ -70,17 +121,12 @@ pub fn palette_card(
 ) -> AnyElement {
     view()
         .w_full()
-        .h(px(64.))
+        .min_h(px(64.))
         .p_2()
         .gap_2()
         .justify_between()
         .bg(background)
-        .child(
-            text("Aa")
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(14.))
-                .text_color(ink),
-        )
+        .child(crate::scale::Type::Emphasis.apply("Aa").text_color(ink))
         .child(
             view()
                 .flex_row()
@@ -130,28 +176,35 @@ pub fn swatch(
         .into_element()
 }
 
-pub fn navigation_mark(style: VisualStyle, color: AdaptiveColor) -> AnyElement {
+pub fn navigation_mark(style: impl Into<StyleSample>, color: AdaptiveColor) -> AnyElement {
     let bar = view()
         .absolute()
         .rounded_full()
         .bg(color)
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true);
-    match style {
-        VisualStyle::Styled(Style::Midnight) => bar
+    match style.into().mark {
+        Mark::Fill => view().absolute().size(px(0.)).into_element(),
+        Mark::Rail => bar
             .test_id("nav-active-rail")
             .left(px(0.))
             .top(px(6.))
             .bottom(px(6.))
             .w(px(3.))
             .into_element(),
-        VisualStyle::Styled(Style::Minimal) => bar
+        Mark::Underline => bar
             .test_id("nav-active-underline")
             .left(px(40.))
             .bottom(px(2.))
             .w(px(22.))
             .h(px(2.))
             .into_element(),
-        _ => view().absolute().size(px(0.)).into_element(),
+        Mark::Dot => bar
+            .test_id("nav-active-dot")
+            .left(px(4.))
+            .top(relative(0.5))
+            .mt(px(-2.))
+            .size(px(4.))
+            .into_element(),
     }
 }

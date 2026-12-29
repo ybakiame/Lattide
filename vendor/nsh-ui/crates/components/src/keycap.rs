@@ -64,10 +64,9 @@ pub fn keycap_parts(
                 .border_color(move || colors().border)
                 .bg(move || colors().bg)
                 .child(
-                    text(part)
+                    crate::scale::Type::Label
+                        .apply(part)
                         .font_family("monospace")
-                        .text_size(crate::scaled_text(13.))
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(move || colors().text),
                 )
         }))
@@ -97,8 +96,7 @@ pub fn shortcut_row<P: crate::Palette>(
             .into()
         })
         .selected(selected)
-        .height(38.)
-        .padding(14., 0.)
+        .control_size(crate::scale::ControlSize::Regular)
         .justify_between()
         .fill(move || {
             let p = palette();
@@ -117,11 +115,11 @@ pub fn shortcut_row<P: crate::Palette>(
             }
         })
         .child(
-            text(title)
+            crate::scale::Type::Emphasis
+                .apply(title)
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .text_size(crate::scaled_text(14.5))
                 .text_color(move || palette().text),
         )
         .child(dynamic(move || match keys() {
@@ -137,8 +135,8 @@ pub fn shortcut_row<P: crate::Palette>(
                 },
                 || px(5.).into(),
             ),
-            None => text(unassigned.clone())
-                .text_size(crate::scaled_text(13.5))
+            None => crate::scale::Type::Supporting
+                .apply(unassigned.clone())
                 .text_color(move || palette().error)
                 .into_element(),
         }))

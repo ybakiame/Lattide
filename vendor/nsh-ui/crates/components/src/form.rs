@@ -1,16 +1,21 @@
 //! Controlled settings declared at runtime. The host provides a validated,
 //! ordered schema, live values, and the policy for updates and resetting.
 mod choice;
+mod draft;
+mod layout;
 pub use choice::Choice;
+pub use draft::{Draft, SaveState};
+pub use layout::{FieldNote, aligned_row, disclosure};
 
 use crate::{
     Palette,
     input::input,
     picker::{ColorLabels, color_button},
+    scale,
     setting::{numeric_row_named, setting_row},
     switch::switch,
 };
-use nsh_base::SelectItem;
+pub use nsh_base::SelectItem;
 use nsh_core::prelude::*;
 
 /// The value exchanged with the host. Colors and choices use text.
@@ -87,6 +92,10 @@ pub fn rows(
             Value::Text(s) => s,
             _ => String::new(),
         };
+        let wide = matches!(
+            control,
+            Control::Text | Control::Select(_) | Control::Icons(..)
+        );
         let field = match control {
             Control::Boolean => {
                 let spoken = label.clone();
@@ -117,7 +126,6 @@ pub fn rows(
             }
             Control::Text => input(p, label.clone())
                 .test_id(id)
-                .width(228.)
                 .auto_correct(false)
                 .value(text_value)
                 .on_change(move |s| change(Value::Text(s.into())))
@@ -140,6 +148,7 @@ pub fn rows(
                     _ => unreachable!(),
                 };
                 choice
+                    .full_width()
                     .render(
                         p,
                         move || items.clone(),
@@ -149,7 +158,14 @@ pub fn rows(
                     .into_element()
             }
         };
-        setting_row(p, label, field).divided(true).into_element()
+        if wide {
+            setting_row(p, label, field)
+                .field_width(scale::FIELD)
+                .divided(true)
+                .into_element()
+        } else {
+            setting_row(p, label, field).divided(true).into_element()
+        }
     }))
 }
 

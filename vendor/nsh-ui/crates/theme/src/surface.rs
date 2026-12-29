@@ -4,12 +4,16 @@ use super::{AdaptiveColor, SegmentColors, mix};
 pub mod wash {
     pub const HOVER: f32 = 0.06;
     pub const PRESS: f32 = 0.12;
+    // Accent and foreground are closer than background and foreground.
+    pub const PRIMARY_HOVER: f32 = 0.15;
+    pub const PRIMARY_PRESS: f32 = 0.30;
 }
 
 /// Opacity of a semantic fill over its surrounding surface.
 pub mod tint {
     pub const REST: f32 = 0.14;
-    pub const HOVER: f32 = 0.22;
+    // Foreground and fill share a hue on semantic actions.
+    pub const HOVER: f32 = 0.18;
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -41,6 +45,14 @@ impl SurfacePalette {
         mix(base, self.text, wash::PRESS)
     }
 
+    pub fn primary_hover(self) -> AdaptiveColor {
+        mix(self.primary, self.text, wash::PRIMARY_HOVER)
+    }
+
+    pub fn primary_press(self) -> AdaptiveColor {
+        mix(self.primary, self.text, wash::PRIMARY_PRESS)
+    }
+
     pub fn tinted(self, role: AdaptiveColor) -> AdaptiveColor {
         role.opacity(tint::REST)
     }
@@ -55,6 +67,11 @@ impl SurfacePalette {
             surface: self.panel,
         }
     }
+}
+
+/// Dim the host behind a modal in either appearance.
+pub fn scrim() -> AdaptiveColor {
+    AdaptiveColor::rgb(0, 0).opacity(0.36)
 }
 
 #[cfg(test)]
@@ -96,7 +113,7 @@ mod tests {
                 && press.dark.l < ink.dark.l
         );
         assert!(p.tinted(p.primary) == p.primary.opacity(0.14));
-        assert!(p.tinted_hover(p.primary) == p.primary.opacity(0.22));
+        assert!(p.tinted_hover(p.primary) == p.primary.opacity(0.18));
         let colors = p.segment_colors();
         assert!(colors.track == p.inset && colors.surface == p.panel);
     }

@@ -52,24 +52,29 @@ pub fn slider(
         thickness,
         duration,
     } = style;
+    let duration = move || motion::duration(duration(), nsh_core::prelude::reduce_motion());
+    let disabled = nsh_core::prelude::computed(disabled);
     nsh_base::slider()
         .value(move || Some(SliderValue::Single(value())))
         .min(min)
         .max(max)
         .step(step)
-        .disabled(disabled)
+        .disabled(move || disabled.get())
+        .disabled_style(|s| s.opacity(scale::DISABLED))
         .accessibility_label(move || Some(label()))
         .on_change(move |v: &SliderValue| preview(v.start()))
         .on_change_end(move |v: &SliderValue| commit(v.start()))
         .w_full()
-        .track_style(|s| s.w_full().h(px(24.0)).justify_center())
+        .track_style(|s| s.w_full().h(px(scale::space::XL)).justify_center())
         .indicator_style(move |s| {
             s.w_full()
-                .h(px(thickness))
+                // An inset border paints across the thumb on GTK. Draw the
+                // rail edge behind its contents without changing the hit area.
+                .h(px((thickness - 2. * scale::LINE).max(scale::LINE)))
                 .rounded_full()
                 .bg(move || colors().track)
-                .border_1()
-                .border_color(move || colors().border)
+                .ring(px(scale::LINE))
+                .ring_color(move || colors().border)
         })
         .range_style(move |s| s.h_full().rounded_full().bg(move || colors().primary))
         .thumb_style(move |s| {
@@ -78,12 +83,22 @@ pub fn slider(
                 .bg(move || colors().thumb)
                 .border_2()
                 .border_color(move || colors().primary)
-                .shadow_sm()
                 .transition_transform()
+                .ease_out()
                 .duration(duration)
-                .ring_color(move || colors().primary.opacity(0.55))
+                .ring_color(move || colors().primary)
+                .ring_offset(px(scale::RING))
+                .ring_offset_color(move || colors().thumb)
         })
-        .thumb_class("focus-visible:ring-2")
+        // A press anywhere on the rail drives the same native dragging state.
+        .thumb_class(move || {
+            if disabled.get() { return None; }
+            Some(if duration() == 0. {
+                "focus-visible:ring-2 group-hover:ring-1 data-dragging:ring-2"
+            } else {
+                "focus-visible:ring-2 group-hover:scale-110 data-dragging:scale-125 data-dragging:ring-1"
+            }.into())
+        })
 }
 
 pub struct SliderStyle<C, D> {
@@ -109,13 +124,15 @@ pub mod markdown;
 pub mod nav;
 mod palette_bridge;
 pub mod picker;
+pub mod scale;
 pub mod search;
 pub mod setting;
 pub mod status;
 pub mod switch;
+pub mod table;
 pub mod title_bar;
 
-pub use palette_bridge::{operator_palette, operator_palette_pair, slider_colors};
+pub use palette_bridge::{default_palette, operator_palette, operator_palette_pair, slider_colors};
 
 /// Host text scale relative to the default typography.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,5 +164,5 @@ fn feedback(p: impl Palette) -> nsh_base::ButtonElement {
         .duration(|| motion::duration(motion::INSTANT_MS, reduce_motion()))
         .hover(move |s| s.bg(move || p().text.opacity(wash::HOVER)))
         .active(move |s| s.bg(move || p().text.opacity(wash::PRESS)))
-        .focus_visible(move |s| s.ring(px(2.)).ring_color(move || p().primary.opacity(0.55)))
+        .focus_visible(move |s| chrome::focus_ring(s, p))
 }
