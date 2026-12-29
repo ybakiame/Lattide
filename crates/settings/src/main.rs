@@ -90,7 +90,7 @@ fn main() -> impl std::process::Termination {
     } else if mode() == "--overview" {
         ("Lattide · 窗口概览", (800, 660), 600)
     } else if mode() == "--center" {
-        ("Lattide · 控制中心", (580, 792), 470)
+        ("Lattide · 控制中心", (580, 630), 470)
     } else if mode() == "--shortcuts" {
         ("Lattide · 快捷键总览", (980, 820), 840)
     } else {

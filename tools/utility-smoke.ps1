@@ -163,7 +163,11 @@ try {
     if(!$pinned.WaitForExit(3000)){throw 'sidebar toggle'}
     Hit ($width-12)
     Await-Panel '控制中心'
-    Check-Output
+    Find-StaticControl Button 'center-settings' | Out-Null
+    foreach($id in 'volume-status','volume-slider','volume-level'){
+        $byId=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+        if($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$byId)){throw "Unexpected $id in control center"}
+    }
     Save-Window "control-$Theme"
     if((Get-Columns) -ne $original){throw 'layout changed'}
     Write-Output 'PASS panel replacement, Escape, toggle, moved/removed volume, control center and layout'

@@ -236,11 +236,6 @@ pub fn center() -> impl IntoElement {
                             .child(view().px_5().pb_4().flex_row().child(workspaces)),
                     )
                     .child(
-                        section("系统音量")
-                            .description("系统默认输出设备")
-                            .child(crate::popup::volume::controls(false)),
-                    )
-                    .child(
                         section("当前窗口")
                             .description(move || label.get())
                             .child(width_controls(presets, column, run)),

@@ -109,7 +109,7 @@ pub fn utility(dock: Dock) -> AnyElement {
     dock.follow(signal(DockPosition::Anchor), || true, || f32::INFINITY);
     let body = match dock.kind {
         Panel::Calendar => calendar::month().into_element(),
-        Panel::Volume => volume::controls(true).into_element(),
+        Panel::Volume => volume::controls().into_element(),
         Panel::Switcher | Panel::Custom(..) => unreachable!(),
     };
     view()

@@ -19,7 +19,7 @@ impl Default for WheelStep {
     }
 }
 
-pub(crate) fn controls(keys: bool) -> impl IntoElement {
+pub(super) fn controls() -> impl IntoElement {
     let audio = stored(Audio::connect());
     let output = signal(Output::Loading);
     let refresh = move || {
@@ -30,7 +30,7 @@ pub(crate) fn controls(keys: bool) -> impl IntoElement {
     };
     set_interval(Duration::from_millis(80), refresh);
     body(
-        keys,
+        true,
         output,
         || global::<WheelStep>().get_untracked().0,
         move |level| {
