@@ -14,7 +14,7 @@ pub use custom::{
 };
 mod window_groups;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};
-pub use window_groups::WindowGroup;
+pub use window_groups::{WindowGroup, validate as validate_window_groups};
 mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout};
 mod panels;

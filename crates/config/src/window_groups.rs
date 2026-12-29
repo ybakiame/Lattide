@@ -21,6 +21,18 @@ impl Default for WindowGroup {
 }
 
 impl WindowGroup {
+    pub fn validate_member(app: &str) -> Result<String, String> {
+        let key = app.to_ascii_lowercase();
+        if key.len() <= 4
+            || !key.ends_with(".exe")
+            || app.trim() != app
+            || app.chars().any(char::is_control)
+            || app.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        {
+            return Err(format!("请输入有效的程序文件名 {app}"));
+        }
+        Ok(key)
+    }
     pub fn position(&self, exe: &str) -> Option<usize> {
         self.apps
             .iter()
@@ -28,7 +40,7 @@ impl WindowGroup {
     }
 }
 
-pub(super) fn validate(groups: &[WindowGroup]) -> Result<(), String> {
+pub fn validate(groups: &[WindowGroup]) -> Result<(), String> {
     let mut names = HashSet::new();
     let mut members = HashSet::new();
     for group in groups {
@@ -44,15 +56,7 @@ pub(super) fn validate(groups: &[WindowGroup]) -> Result<(), String> {
             return Err("请至少选择两个不同的程序".into());
         }
         for app in &group.apps {
-            let key = app.to_ascii_lowercase();
-            if key.len() <= 4
-                || !key.ends_with(".exe")
-                || app.trim() != app
-                || app.chars().any(char::is_control)
-                || app.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
-            {
-                return Err(format!("请输入有效的程序文件名 {app}"));
-            }
+            let key = WindowGroup::validate_member(app)?;
             if !members.insert(key) {
                 return Err(format!("{app} 已在编组中"));
             }
