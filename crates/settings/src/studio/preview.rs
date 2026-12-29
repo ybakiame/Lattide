@@ -56,7 +56,13 @@ impl Preview {
             this.busy.set(true);
             pending.replace(Some((Instant::now(), p, run)));
         });
+        let settings = use_context::<crate::SettingsHistory>();
         set_interval(Duration::from_millis(75), move || {
+            if settings.is_some_and(|s| {
+                s.0.with_untracked(|h| h.current() != crate::pages::Page::Bar)
+            }) {
+                return;
+            }
             if pending.with(|v| {
                 v.as_ref()
                     .is_some_and(|(t, _, _)| t.elapsed() < Duration::from_millis(300))

@@ -1,5 +1,6 @@
 pub(crate) mod layout;
 mod tabs;
+mod workspaces;
 use crate::{preview, rules, ui::*};
 use lattide_config::{Backdrop, CaptionCompat, Config};
 use nsh_core::prelude::*;
@@ -14,34 +15,43 @@ enum LayoutTab {
 
 pub fn layout_page(draft: Signal<Config>) -> impl IntoElement {
     use LayoutTab::*;
-    settings_page(
-        "布局",
-        signal(Tiling),
-        [
-            (Tiling, "layout-tiling", "平铺"),
-            (Widths, "layout-widths", "列宽"),
-            (Workspaces, "layout-workspaces", "工作区"),
-            (Tabs, "layout-tabs", "列标签"),
-        ],
-        move |tab| match tab {
-            Tiling => tiling(draft).into_element(),
-            Widths => view()
-                .gap_4()
-                .child(section("新窗口").child(numeric_row_named(
-                    palette,
-                    "column-width",
-                    "默认列宽",
-                    (20., 100., 1.),
-                    "%",
-                    move || draft.with(|c| c.column_width as f64),
-                    move |n| draft.update(|c| c.column_width = n as u8),
-                )))
-                .child(layout::presets(draft))
-                .into_element(),
-            Workspaces => layout::workspaces(draft).into_element(),
-            Tabs => tabs::settings(draft).into_element(),
-        },
-    )
+    let active = signal(Tiling);
+    let spaces = workspaces::Workspaces::new(draft);
+    settings_frame()
+        .child(settings_header(
+            "布局",
+            active,
+            [
+                (Tiling, "layout-tiling", "平铺"),
+                (Widths, "layout-widths", "列宽"),
+                (Workspaces, "layout-workspaces", "工作区"),
+                (Tabs, "layout-tabs", "列标签"),
+            ],
+        ))
+        .child(dynamic(move || {
+            let tab = active.get();
+            untracked(|| {
+                settings_scroll(match tab {
+                    Tiling => tiling(draft).into_element(),
+                    Widths => view()
+                        .gap_4()
+                        .child(section("新窗口").child(numeric_row_named(
+                            palette,
+                            "column-width",
+                            "默认列宽",
+                            (20., 100., 1.),
+                            "%",
+                            move || draft.with(|c| c.column_width as f64),
+                            move |n| draft.update(|c| c.column_width = n as u8),
+                        )))
+                        .child(layout::presets(draft))
+                        .into_element(),
+                    Workspaces => return spaces.page().into_element(),
+                    Tabs => tabs::settings(draft).into_element(),
+                })
+                .into_element()
+            })
+        }))
 }
 
 fn tiling(draft: Signal<Config>) -> impl IntoElement {
@@ -234,6 +244,7 @@ fn visuals(draft: Signal<Config>, index: rules::Scope, part: Visual) -> impl Int
                 ))
                 .child(control),
         )
+        .stack_when_narrow()
         .divided(true)
     };
     let surface = move || {
@@ -251,8 +262,16 @@ fn visuals(draft: Signal<Config>, index: rules::Scope, part: Visual) -> impl Int
                     .help("关闭后仍可平铺窗口")
                     .divided(true),
             )
-            .child(setting_row(palette, "聚焦材质", choices(true)).divided(true))
-            .child(setting_row(palette, "失焦材质", choices(false)).divided(true))
+            .child(
+                setting_row(palette, "聚焦材质", choices(true))
+                    .stack_when_narrow()
+                    .divided(true),
+            )
+            .child(
+                setting_row(palette, "失焦材质", choices(false))
+                    .stack_when_narrow()
+                    .divided(true),
+            )
             .child(effect!(
                 "opacity-active",
                 "聚焦不透明度",
@@ -331,6 +350,7 @@ fn visuals(draft: Signal<Config>, index: rules::Scope, part: Visual) -> impl Int
                             .child(choice("caption-compat-on", "开启", Some(true)))
                             .child(choice("caption-compat-off", "关闭", Some(false))),
                     )
+                    .stack_when_narrow()
                     .help(move || {
                         draft.with(
                             |c| match index.style_ref(c).and_then(|s| s.caption_compat) {
@@ -376,21 +396,34 @@ fn visuals(draft: Signal<Config>, index: rules::Scope, part: Visual) -> impl Int
             ))
     };
     let duration = move || {
-        section("窗口过渡").child(effect!(
-            "animation-ms",
-            "过渡时长",
-            0.,
-            1000.,
-            5.,
-            " ms",
-            animation_ms
-        ))
+        section("默认过渡时长").child(
+            view()
+                .px(::ui::scale::field_gap)
+                .pb(::ui::scale::gap)
+                .child(
+                    ::ui::setting::NumericField::new(
+                        "animation-ms",
+                        "默认过渡时长",
+                        (0., 1000., 5.),
+                        " ms",
+                    )
+                    .render(
+                        palette,
+                        move || scoped().animation_ms as f64,
+                        move |n| assign!(animation_ms, n as u16),
+                    ),
+                ),
+        )
     };
     let form = view().gap_4();
     let with_preview = || form.child(preview::preview(draft, index, preview_border));
     match part {
         Visual::Animation => view()
             .gap_4()
+            .child(
+                setting_row(palette, "窗口动效", motion_switch(draft, "window-motion"))
+                    .help("开启后遵循系统动画设置。"),
+            )
             .child(duration())
             .child(layout::timing(draft)),
         Visual::Material => with_preview().child(surface()),
@@ -478,7 +511,7 @@ mod tests {
         let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<RulesHarness>());
         cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
         cfg.environment.os = nsh_core::platform::Os::Windows;
-        cfg.viewport = Size::new(px(530.), px(2600.));
+        cfg.viewport = Size::new(px(900.), px(2600.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         let wait = Duration::from_secs(3);
         app.wait_for_within("id:center-overflow", wait).unwrap();
@@ -491,14 +524,20 @@ mod tests {
             "id:preset-up-4",
             "id:layout-workspaces",
             "id:dynamic-workspaces",
+            "id:workspace-edit-0",
+            "id:workspace-layout",
             "id:workspace-layout-paged",
+            "id:workspace-layout",
             "id:workspace-layout-inherit",
+            "id:workspace-layout",
             "id:workspace-layout-scroll",
+            "id:workspace-layout",
             "id:workspace-layout-adaptive",
         ] {
             app.press(selector).unwrap();
         }
         app.type_text("id:workspace-name", "Editing").unwrap();
+        app.press("id:workspace-confirm").unwrap();
         for selector in [
             "id:nav-windows",
             "id:window-animation",

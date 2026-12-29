@@ -16,7 +16,7 @@ mod window_groups;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};
 pub use window_groups::{WindowGroup, validate as validate_window_groups};
 mod layout;
-pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout};
+pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout, validate_workspace_name};
 mod panels;
 pub mod shortcuts;
 pub use panels::{PanelSettings, PanelWidth};
@@ -30,24 +30,39 @@ use std::{
     path::{Path, PathBuf},
 };
 pub use tabs::{TabMode, TabSettings};
-pub use theme::{Appearance, Rgb, ThemeColors};
+pub use theme::{Appearance, Interface, Rgb, ThemeColors};
 pub const DEFAULT: &str = include_str!("../../../lattide.toml");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Theme {
     #[default]
-    Minamo,
-    Yunagi,
+    SeaSalt,
+    Graphite,
+    Teal,
+    Linen,
+    Ink,
+    Custom,
 }
 impl Theme {
-    pub fn allows_motion(self) -> bool {
-        self == Self::Minamo
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::SeaSalt => "sea-salt",
+            Self::Graphite => "graphite",
+            Self::Teal => "teal",
+            Self::Linen => "linen",
+            Self::Ink => "ink",
+            Self::Custom => "custom",
+        }
     }
     pub fn border_colors(self) -> (&'static str, &'static str) {
         match self {
-            Self::Minamo => ("#76DACC", "#414855"),
-            Self::Yunagi => ("#B7B9DF", "#3E4052"),
+            Self::SeaSalt => ("#98B4C8", "#414D58"),
+            Self::Graphite => ("#B9AFE0", "#494654"),
+            Self::Teal => ("#87BFB6", "#414F4E"),
+            Self::Linen => ("#CDB994", "#504A40"),
+            Self::Ink => ("#C3C3C0", "#484847"),
+            Self::Custom => ("#98B4C8", "#414D58"),
         }
     }
 }
@@ -68,6 +83,8 @@ pub struct Config {
     pub theme: Theme,
     #[serde(default)]
     pub theme_colors: ThemeColors,
+    #[serde(default)]
+    pub interface: Interface,
     #[serde(skip)]
     border_overrides: [bool; 2],
     pub gap: i32,
@@ -84,6 +101,8 @@ pub struct Config {
     pub workspace_names: [String; 9],
     #[serde(default, deserialize_with = "layout::workspace_layouts")]
     pub workspace_layouts: Vec<Option<WorkspaceLayout>>,
+    #[serde(default = "enabled")]
+    pub window_motion: bool,
     pub scroll_ms: Option<u16>,
     pub focus_ms: Option<u16>,
     pub resize_ms: Option<u16>,
@@ -274,6 +293,7 @@ impl Config {
         c.effects.validate()?;
         c.tabs.validate()?;
         c.panels.validate()?;
+        c.interface.validate()?;
         shortcuts::resolve(&c.shortcuts)?;
         c.validate_rules()?;
         Ok(c)
@@ -330,6 +350,7 @@ impl Config {
                 old.dynamic_workspaces,
             ),
             ("lock_tiled_size", self.lock_tiled_size, old.lock_tiled_size),
+            ("window_motion", self.window_motion, old.window_motion),
             ("page_columns", self.page_columns, old.page_columns),
             ("key_echo", self.key_echo, old.key_echo),
             ("bar_media", self.bar_media, old.bar_media),
@@ -344,10 +365,7 @@ impl Config {
             }
         }
         if self.theme != old.theme {
-            d["theme"] = value(match self.theme {
-                Theme::Minamo => "minamo",
-                Theme::Yunagi => "yunagi",
-            });
+            d["theme"] = value(self.theme.id());
         }
         if self.bar != old.bar {
             d["bar"] = value(self.bar);
@@ -410,6 +428,7 @@ impl Config {
                 t.remove(name);
             }
         }
+        edit_section(&mut d, "interface", &old.interface, &self.interface)?;
         edit_section(&mut d, "panels", &old.panels, &self.panels)?;
         edit_section(&mut d, "tabs", &old.tabs, &self.tabs)?;
         if self.shortcuts != old.shortcuts {
@@ -792,28 +811,30 @@ scroll_ms = 219 # custom
 corner_radius = 14
 ";
     let mut config = Config::parse(source).unwrap();
-    assert_eq!(config.theme, Theme::Minamo);
-    assert!(config.theme.allows_motion());
-    assert_eq!(config.effects.active_border, "#76DACC");
-    assert_eq!(config.effects.inactive_border, "#414855");
-    config.set_theme(Theme::Yunagi);
-    assert!(!config.theme.allows_motion());
-    assert_eq!(config.effects.active_border, "#B7B9DF");
-    assert_eq!(config.effects.inactive_border, "#3E4052");
+    assert_eq!(config.theme, Theme::SeaSalt);
+    assert!(config.window_motion);
+    assert_eq!(config.effects.active_border, "#98B4C8");
+    assert_eq!(config.effects.inactive_border, "#414D58");
+    config.set_theme(Theme::Graphite);
+    assert!(config.window_motion);
+    config.window_motion = false;
+    assert_eq!(config.effects.active_border, "#B9AFE0");
+    assert_eq!(config.effects.inactive_border, "#494654");
     let updated = config.edit(source).unwrap();
     assert!(updated.contains("219 # custom"));
     assert!(!updated.contains("active_border"));
     assert_eq!(Config::parse(&updated).unwrap(), config);
-    config.set_theme(Theme::Minamo);
-    assert_eq!(config.effects.active_border, "#76DACC");
+    config.set_theme(Theme::Teal);
+    assert!(!config.window_motion);
+    assert_eq!(config.effects.active_border, "#87BFB6");
     assert_eq!(
         Config::parse(&config.edit(&updated).unwrap()).unwrap(),
         config
     );
     config.set_border(true, Some("#123456".into()));
-    config.set_theme(Theme::Yunagi);
+    config.set_theme(Theme::Graphite);
     assert_eq!(config.effects.active_border, "#123456");
     let custom = config.edit(&updated).unwrap();
     assert_eq!(Config::parse(&custom).unwrap(), config);
-    assert!(Config::parse(&updated.replace("yunagi", "unknown")).is_err());
+    assert!(Config::parse(&updated.replace("graphite", "unknown")).is_err());
 }

@@ -465,19 +465,20 @@ fn dialog(item: Instance, edit: Edit, close: impl Fn() + Copy + 'static) -> impl
         )
         .child(tool("node-cancel", "取消", close))
         .child(named_button("确认", "node-confirm", || true, apply));
-    editor_dialog(
+    track_dialog();
+    ::ui::chrome::editor_dialog(
+        palette,
         "node-dialog",
         if edit.append {
             "添加条目"
         } else {
             "编辑条目"
-        }
-        .into(),
-        view(),
-        settings_scroll(body),
+        },
+        body,
         footer,
         close,
     )
+    .size(::ui::chrome::EditorSize::Wide)
 }
 
 fn fields(tree: Tree, color: Signal<Option<(bool, u32)>>) -> impl IntoElement {
@@ -526,21 +527,21 @@ fn fields(tree: Tree, color: Signal<Option<(bool, u32)>>) -> impl IntoElement {
                     move || style.get(),
                     move || style.update(|v| *v = !*v),
                 ))
-                .child(setting_row(palette, "类型", select_kind).divided(true))
+                .child(
+                    setting_row(palette, "类型", select_kind)
+                        .stack_when_narrow()
+                        .divided(true),
+                )
                 .child(when(
                     move || matches!(kind(), Text | Heading | Button | Progress),
                     move || {
-                        setting_row(
-                            palette,
+                        form_field(
+                            "node-text",
                             "显示文字",
-                            field(
-                                "node-text",
-                                "显示文字",
-                                move || tree.read(|n| n.text.clone()),
-                                move |v| tree.edit(|n| n.text = v.into()),
-                            ),
+                            None,
+                            move || tree.read(|n| n.text.clone()),
+                            move |v| tree.edit(|n| n.text = v.into()),
                         )
-                        .divided(true)
                     },
                 ))
                 .child(when(
@@ -563,6 +564,7 @@ fn fields(tree: Tree, color: Signal<Option<(bool, u32)>>) -> impl IntoElement {
                                     move |v| tree.edit(|n| n.text = v.into()),
                                 ),
                         )
+                        .stack_when_narrow()
                         .divided(true)
                     },
                 ))

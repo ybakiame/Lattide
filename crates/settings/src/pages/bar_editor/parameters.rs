@@ -149,7 +149,13 @@ default = 'star'
                 let mut other = CustomWidget::new(WidgetId::parse("basic").unwrap());
                 other.name = "无参数".into();
                 c.custom_widgets.push(other);
-                editor(signal(c), signal(Custom(id)), signal(BarTab::Layout), || {})
+                editor(
+                    signal(c),
+                    signal(Custom(id)),
+                    signal(BarTab::Layout),
+                    crate::SettingsHistory(signal(::ui::nav::History::with_details(Page::Bar))),
+                    || {},
+                )
             })
             .into_element()
     }

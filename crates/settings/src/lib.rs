@@ -10,7 +10,14 @@ mod window_page;
 pub mod windows;
 pub use shortcuts::overview;
 mod ui;
-use ::ui::scaled_text;
+use ::ui::{
+    button::{ButtonVariant, button, button_fn},
+    chrome,
+    icon::icons,
+    nav::{self, DesktopLabels, History},
+    scale::{self, space},
+    status::{self, BadgeTone},
+};
 use lattide_config::{Config, open, save};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
@@ -59,32 +66,40 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let source = signal(input.unwrap_or_default());
     let error = signal(initial.as_ref().err().cloned().unwrap_or_default());
     let draft = signal(initial.unwrap_or_else(|_| Config::parse(lattide_config::DEFAULT).unwrap()));
-    effect(move || set_theme(draft.with(|c| c.appearance())));
-    let saved = signal(draft.get());
+    let appearance = computed(move || draft.with(|c| (c.appearance(), c.interface.clone())));
+    effect(move || {
+        appearance.get();
+        draft.with_untracked(|c| apply_interface(c, true));
+    });
+    // Reload also invalidates undo history when the disk snapshot did not change.
+    let saved = signal_with(draft.get(), SignalEquals::Never);
     let undo_theme = signal(None);
     let status = signal(SharedString::from(""));
-    let path = std::rc::Rc::new(path);
-    let reload = path.clone();
-    let save_path = path.clone();
+    let path = stored(path);
+    let history = signal(History::with_details(pages::Page::Layout));
+    provide_context(SettingsHistory(history));
+    provide_context(Baseline(saved));
     // A separate Studio may save the same document. Do not discard an open
     // draft; the ordinary conflict check will protect that case on save.
     // A rule dialog holds a private copy until the user confirms. Keep
     // the underlying revision stable while either editor is open.
     let editing = signal(false);
     provide_context(EditorOpen(editing));
-    let watched = path.clone();
+
     let stamp = stored(None);
     set_interval(std::time::Duration::from_secs(1), move || {
         if editing.get_untracked() {
             return;
         }
-        let Ok(meta) = watched.metadata() else { return };
+        let Ok(meta) = path.with(|p| p.metadata()) else {
+            return;
+        };
         let key = Some((meta.modified().ok(), meta.len()));
         if stamp.get() == key || draft.with_untracked(|c| saved.with_untracked(|v| c != v)) {
             return;
         }
         stamp.replace(key);
-        if let Ok(input) = std::fs::read_to_string(&*watched)
+        if let Ok(input) = path.with(|p| std::fs::read_to_string(p))
             && source.with_untracked(|s| s != &input)
             && let Ok(c) = Config::parse(&input)
         {
@@ -95,7 +110,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
             status.set("配置已同步".into());
         }
     });
-    let compact = || window().width.0 < 736.;
+
     let quit_action = move || {
         if lattide_control::status().is_some()
             && let Err(e) = lattide_control::quit()
@@ -112,120 +127,208 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
             error.set(e.to_string())
         }
     };
-    let actions = view()
-        .flex_row()
-        .items_center()
-        .gap_2p5()
-        .child(named_button(
-            "重新加载",
-            "settings-reload",
-            || false,
-            move || match open(&reload).and_then(|s| Ok((Config::parse(&s)?, s))) {
-                Ok((c, s)) => {
-                    source.set(s);
-                    draft.set(c.clone());
-                    saved.set(c);
-                    undo_theme.set(None);
-                    error.set(String::new());
-                    status.set("已加载".into());
-                }
-                Err(e) => error.set(e),
-            },
-        ))
-        .child(labelled_button(
-            "保存",
-            "settings-save",
-            "保存",
-            || true,
-            move || match save_preferences(&save_path, source, draft) {
-                Ok(s) => {
-                    source.set(s);
-                    saved.set(draft.get());
-                    status.set("已保存".into());
-                    error.set(String::new());
-                }
-                Err(e) => error.set(e),
-            },
-        ));
-    let page = signal(pages::Page::Layout);
+    let dirty = move || draft.with(|c| saved.with(|v| c != v));
+    let confirm = signal(None::<bool>);
+    let failed = signal(false);
+    let reload = move || match path
+        .with(|p| open(p))
+        .and_then(|s| Ok((Config::parse(&s)?, s)))
+    {
+        Ok((c, s)) => {
+            source.set(s);
+            draft.set(c.clone());
+            saved.set(c);
+            undo_theme.set(None);
+            error.set(String::new());
+            failed.set(false);
+            status.set("已加载".into());
+        }
+        Err(e) => error.set(e),
+    };
+    let save_all = move || {
+        if editing.get() || confirm.get().is_some() {
+            return;
+        }
+        match path.with(|p| save_preferences(p, source, draft)) {
+            Ok(s) => {
+                source.set(s);
+                saved.set(draft.get());
+                undo_theme.set(None);
+                status.set("已保存".into());
+                failed.set(false);
+                error.set(String::new());
+            }
+            Err(e) => {
+                failed.set(true);
+                error.set(e);
+            }
+        }
+    };
+    on_key("mod+s", move |_| {
+        if dirty() {
+            save_all()
+        }
+    });
     let desktop = signal(pages::DesktopTab::Theme);
     let open_panels = move || {
         desktop.set(pages::DesktopTab::Panels);
-        page.set(pages::Page::Desktop);
+        history.update(|h| h.visit(pages::Page::Desktop));
     };
-    let status_line = text(move || -> SharedString {
-        if !error.get().is_empty() {
-            return error.get().into();
-        }
-        if draft.with(|c| saved.with(|v| c != v)) {
-            return "有未保存的修改".into();
-        }
-        if !status.get().is_empty() {
-            return status.get();
-        }
-        "保存后应用到桌面".into()
-    })
-    .text_color(move || {
-        let p = palette();
-        if error.get().is_empty() {
-            p.muted
-        } else {
-            p.error
-        }
-    })
-    .text_size(scaled_text(13.5));
-
-    let quit = move || danger_button("settings-quit", "退出 Lattide", quit_action);
-
-    let footer = view()
-        .flex_shrink_0()
-        .border_t_1()
-        .border_color(move || palette().hairline)
-        .bg(move || palette().background)
-        .px_6()
-        .py_3p5()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .child(when(compact, quit))
-        .child(view().flex_1().min_w_0().child(status_line))
-        .child(actions);
-
-    let body = view()
-        .flex_1()
-        .min_h_0()
-        .style_when(move || !compact(), |s| s.flex_row())
-        .child(when(
-            move || !compact(),
-            move || pages::sidebar(page, open_keys, quit()),
-        ))
-        .child(when(compact, move || pages::navigation(page, open_keys)))
-        .child(
-            view()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(dynamic(move || {
-                    let target = page.get();
-                    untracked(|| match target {
-                        pages::Page::Layout => window_page::layout_page(draft).into_element(),
-                        pages::Page::Windows => window_page::effects_page(draft).into_element(),
-                        pages::Page::Rules => rules::page(draft).into_element(),
-                        pages::Page::Desktop => {
-                            pages::desktop(draft, saved, undo_theme, desktop).into_element()
+    let footer = move || {
+        let reload_ref = element_ref();
+        let actions = view()
+            .flex_row()
+            .items_center()
+            .gap(px(space::SM))
+            .child(
+                button(palette, "重新加载")
+                    .test_id("settings-reload")
+                    .focus_ref(reload_ref)
+                    .on_press(move || {
+                        if dirty() {
+                            confirm.set(Some(false))
+                        } else {
+                            reload()
                         }
-                        pages::Page::Bar => pages::bar(draft, open_panels).into_element(),
-                    })
-                }))
-                .child(footer),
-        );
-
-    view()
-        .size_full()
-        .bg(move || palette().background)
-        .child(title_bar("桌面设置"))
-        .child(body)
+                    }),
+            )
+            .child(
+                button_fn(palette, move || {
+                    if failed.get() {
+                        "重试保存"
+                    } else {
+                        "保存"
+                    }
+                    .into()
+                })
+                .test_id("settings-save")
+                .variant(ButtonVariant::Primary)
+                .on_press(save_all),
+            );
+        let message = move || -> SharedString {
+            if !error.with(String::is_empty) {
+                return error.get().into();
+            }
+            if dirty() {
+                return "有未保存的修改".into();
+            }
+            if !status.get().is_empty() {
+                return status.get();
+            }
+            "保存后应用到桌面".into()
+        };
+        let tone = move || {
+            if !error.with(String::is_empty) {
+                BadgeTone::Danger
+            } else if dirty() {
+                BadgeTone::Info
+            } else {
+                BadgeTone::Neutral
+            }
+        };
+        chrome::page_column()
+            .flex_shrink_0()
+            .py(scale::gap)
+            .child(status::action_bar(palette, message, tone, view(), actions))
+            .child(when(
+                move || confirm.get().is_some(),
+                move || {
+                    track_dialog();
+                    let quit = confirm.get_untracked() == Some(true);
+                    let cancel = move || {
+                        confirm.set(None);
+                        if !quit {
+                            reload_ref.focus()
+                        }
+                    };
+                    chrome::danger_dialog(
+                        palette,
+                        chrome::Confirmation {
+                            id: if quit {
+                                "settings-exit"
+                            } else {
+                                "settings-discard"
+                            },
+                            title: if quit {
+                                "退出 Lattide？"
+                            } else {
+                                "放弃未保存的修改？"
+                            }
+                            .into(),
+                            consequence: if quit {
+                                "窗口管理将停止，未保存的设置将丢失。"
+                            } else {
+                                "重新加载会用磁盘配置替换所有页面的草稿，此操作无法撤销。"
+                            }
+                            .into(),
+                            cancel: "继续编辑".into(),
+                            confirm: if quit {
+                                "退出 Lattide"
+                            } else {
+                                "放弃并加载"
+                            }
+                            .into(),
+                        },
+                        cancel,
+                        move || {
+                            cancel();
+                            if quit { quit_action() } else { reload() }
+                        },
+                    )
+                },
+            ))
+    };
+    nav::desktop(
+        palette,
+        "Lattide",
+        DesktopLabels::ZH_CN,
+        pages::DESTINATIONS,
+        history,
+        move |page| {
+            (history.with(|h| h.current() != page)
+                && draft.with(|a| saved.with(|b| page.changed(a, b))))
+            .then_some("未保存")
+        },
+        move |page| {
+            let body = match page {
+                pages::Page::Layout => window_page::layout_page(draft).into_element(),
+                pages::Page::Windows => window_page::effects_page(draft).into_element(),
+                pages::Page::Rules => rules::page(draft).into_element(),
+                pages::Page::Desktop => {
+                    pages::desktop(draft, saved, undo_theme, desktop).into_element()
+                }
+                pages::Page::Bar => pages::bar(draft, open_panels).into_element(),
+            };
+            chrome::page_frame(palette)
+                .child(body)
+                .child(when(move || history.with(|h| h.current() == page), footer))
+                .into_element()
+        },
+    )
+    .command("nav-shortcuts", "快捷键", icons::COMMAND, open_keys)
+    .command("settings-quit", "退出 Lattide", icons::X, move || {
+        // Let the compact menu restore focus to its trigger before the dialog opens.
+        nsh_core::element::request_animation_frame(move |_| confirm.set(Some(true)));
+    })
 }
+
+#[derive(Clone, Copy)]
+struct SettingsHistory(Signal<History<pages::Page, lattide_config::WidgetId>>);
+
+impl SettingsHistory {
+    fn edit_widget(self, id: lattide_config::WidgetId) {
+        self.0.update(|h| {
+            // Switching instances replaces the open editor, keeping its entry point.
+            if h.detail().is_some() {
+                h.back();
+            }
+            h.visit_detail(id, "编辑组件");
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Baseline(Signal<Config>);
 
 #[cfg(test)]
 mod tests {
@@ -319,13 +422,15 @@ mod tests {
         divided_note(&app, "id:custom-external", "id:permissions-empty");
         app.press("id:nav-desktop").unwrap();
         divided_note(&app, "id:theme-background", "id:theme-border-status");
-        app.press("id:theme-yunagi").unwrap();
-        app.wait_for("Minamo → Yunagi").unwrap();
+        app.press("id:theme-preset").unwrap();
+        app.press("id:theme-preset-option-1").unwrap();
+        app.wait_for("海盐蓝 → 石墨紫").unwrap();
         app.press("id:theme-undo").unwrap();
-        app.wait_for("Minamo · 与已保存的主题一致").unwrap();
-        app.press("id:theme-yunagi").unwrap();
+        app.wait_for("海盐蓝 · 与已保存的主题一致").unwrap();
+        app.press("id:theme-preset").unwrap();
+        app.press("id:theme-preset-option-1").unwrap();
         app.press("id:theme-restore").unwrap();
-        app.wait_for("Minamo · 与已保存的主题一致").unwrap();
+        app.wait_for("海盐蓝 · 与已保存的主题一致").unwrap();
         app.press("id:desktop-launcher").unwrap();
         above(&app, "id:sample-terminal", "点击示例只预览选中效果。");
         above(&app, "点击示例只预览选中效果。", "id:launcher-icons");
@@ -338,9 +443,9 @@ mod tests {
         cfg.environment.os = nsh_core::platform::Os::Windows;
         cfg.viewport = Size::new(px(530.), px(440.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
-        app.wait_for("id:nav-layout").unwrap();
+        app.wait_for("id:nav.menu").unwrap();
         app.press("id:page-columns").unwrap();
-        for width in [530., 736., 1050.] {
+        for width in [390., 530., 736., 1050.] {
             app.set_viewport(Size::new(px(width), px(440.))).unwrap();
             for (page, tabs) in [
                 (
@@ -374,16 +479,23 @@ mod tests {
                     &["desktop-theme", "desktop-panels", "desktop-launcher"][..],
                 ),
             ] {
-                app.press(&format!("id:{page}")).unwrap();
-                for id in [
-                    page,
-                    "nav-shortcuts",
-                    "settings-save",
-                    "settings-reload",
-                    "settings-quit",
-                ]
-                .into_iter()
-                .chain(tabs.iter().copied())
+                let link = if width < 688. {
+                    app.press("id:nav.menu").unwrap();
+                    app.press(&format!("id:menu.{page}")).unwrap();
+                    "nav.menu"
+                } else {
+                    app.press(&format!("id:{page}")).unwrap();
+                    page
+                };
+                for id in [link, "settings-save", "settings-reload"]
+                    .into_iter()
+                    .chain(
+                        (width >= 688.)
+                            .then_some(["nav-shortcuts", "settings-quit"])
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .chain(tabs.iter().copied())
                 {
                     let selector = format!("id:{id}");
                     assert_eq!(app.screen().count(&selector).unwrap(), 1, "{id}");
@@ -406,25 +518,153 @@ mod tests {
         app.set_viewport(Size::new(px(840.), px(860.))).unwrap();
         for id in [
             "nav-bar",
+            "bar-layout",
             "bar-clock",
             "widget-panels",
             "panel-wide",
             "desktop-theme",
-            "theme-yunagi",
+            "desktop-motion",
             "nav-windows",
             "window-animation",
         ] {
             app.press(&format!("id:{id}")).unwrap();
         }
-        app.wait_for("夕凪主题关闭窗口过渡，设置的时长仍会保留")
-            .unwrap();
+        app.wait_for("窗口动效已关闭，已设置的时长会保留").unwrap();
         app.press("id:settings-reload").unwrap();
+        app.wait_for("id:settings-discard >> id:confirm").unwrap();
+        app.press("id:settings-discard >> id:confirm").unwrap();
         app.wait_for("已加载").unwrap();
-        app.wait_for_gone(
-            "夕凪主题关闭窗口过渡，设置的时长仍会保留",
-            Duration::from_secs(2),
-        )
-        .unwrap();
+        app.wait_for_gone("窗口动效已关闭，已设置的时长会保留", Duration::from_secs(2))
+            .unwrap();
+    }
+
+    fn desktop_harness() -> nsh_testing::Headless {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<NavigationHarness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(1024.), px(820.));
+        nsh_testing::Headless::start(cfg).unwrap()
+    }
+
+    #[test]
+    fn exit_cancel_returns_to_the_visible_navigation_control() -> Result<(), String> {
+        for narrow in [false, true] {
+            let mut app = desktop_harness();
+            app.first_render()?;
+            if narrow {
+                app.set_viewport(Size::new(px(390.), px(760.)))?;
+                app.wait_for("id:nav.menu")?;
+                app.press_key("tab")?;
+                app.press_key("up")?;
+                app.wait_for("id:menu.nav-shortcuts")?;
+                app.press_key("enter")?;
+            } else {
+                app.wait_for("id:settings-quit")?;
+                // Tab onto the command. A pointer press doesn't give it keyboard focus.
+                // Sidebar toggle, caption buttons, destinations, then the two commands.
+                for _ in 0..(1 + 3 + pages::DESTINATIONS.len() + 2) {
+                    app.press_key("tab")?;
+                }
+                app.press_key("enter")?;
+            }
+            app.wait_for_within("id:settings-exit >> id:cancel", Duration::from_secs(1))?;
+            assert_eq!(
+                app.screen()
+                    .accessibility(Some("id:settings-exit"))?
+                    .unwrap()
+                    .role,
+                Some(AccessibilityRole::AlertDialog)
+            );
+            app.press_key("escape")?;
+            app.wait_for_gone("id:settings-exit", Duration::from_secs(1))?;
+            app.press_key("enter")?;
+            if narrow {
+                app.wait_for_within("id:menu.settings-quit", Duration::from_secs(1))?;
+            } else {
+                app.wait_for_within("id:settings-exit >> id:cancel", Duration::from_secs(1))?;
+                app.press("id:settings-exit >> id:cancel")?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_validation_history_and_undo_are_draft_only() -> Result<(), String> {
+        let mut app = desktop_harness();
+        app.wait_for("id:nav-bar")?;
+        app.press("id:nav-bar")?;
+        app.press("id:bar-library")?;
+        app.type_text("id:library-search", "CPU")?;
+        app.press("id:nav-layout")?;
+        app.press("id:layout-workspaces")?;
+        app.press("id:workspace-custom")?;
+        app.press("id:workspace-show-all")?;
+        app.press("id:workspace-edit-0")?;
+        app.wait_for("id:workspace-name")?;
+        assert!(!app.screen().enabled("id:workspace-confirm")?);
+        app.type_text("id:workspace-name", &"字".repeat(25))?;
+        assert!(!app.screen().enabled("id:workspace-confirm")?);
+        app.press_key("alt+left")?;
+        app.press_key("escape")?;
+        app.wait_for("id:workspace-edit-0")?;
+        app.press_key("enter")?;
+        app.wait_for("id:workspace-name")?;
+        app.type_text("id:workspace-name", "开发")?;
+        app.press("id:workspace-confirm")?;
+        app.press_key("alt+left")?;
+        app.wait_for("id:library-cpu")?;
+        assert!(!app.shows("id:library-clock"));
+        app.press("id:nav.forward")?;
+        app.wait_for("id:workspace-undo")?;
+        app.press("id:workspace-undo")?;
+        app.wait_for("保存后应用到桌面")?;
+        app.press("id:workspace-edit-1")?;
+        app.type_text("id:workspace-name", "撤销测试")?;
+        app.press("id:workspace-confirm")?;
+        app.press("id:settings-reload")?;
+        app.wait_for("id:settings-discard >> id:cancel")?;
+        app.press_key("enter")?;
+        app.wait_for("id:workspace-undo")?;
+        app.press("id:settings-reload")?;
+        app.wait_for("id:settings-discard >> id:confirm")?;
+        app.press("id:settings-discard >> id:confirm")?;
+        app.wait_for("已加载")?;
+        assert!(!app.shows("id:workspace-undo"));
+        Ok(())
+    }
+
+    #[test]
+    fn interface_preferences_survive_save_and_drive_narrow_reflow() -> Result<(), String> {
+        let mut app = desktop_harness();
+        app.wait_for("id:nav-desktop")?;
+        app.press("id:nav-desktop")?;
+        for label in ["海盐蓝", "柔和", "紧凑", "100%"] {
+            app.wait_for(label)?;
+        }
+        for (control, i) in [
+            ("theme-preset", 3),
+            ("interface-style", 2),
+            ("interface-density", 1),
+            ("interface-text", 2),
+        ] {
+            app.press(&format!("id:{control}"))?;
+            app.press(&format!("id:{control}-option-{i}"))?;
+        }
+        app.press_key("ctrl+s")?;
+        app.wait_for("已保存")?;
+        app.press("id:settings-reload")?;
+        app.wait_for("已加载")?;
+        for label in ["亚麻纸", "极简", "标准", "125%"] {
+            app.wait_for(label)?;
+        }
+        app.set_viewport(Size::new(px(390.), px(760.)))?;
+        app.press("id:nav.menu")?;
+        app.press("id:menu.nav-rules")?;
+        app.press("id:rule-edit-1")?;
+        app.wait_for("id:exe")?;
+        let field = app.screen().layout("id:exe")?.unwrap().bounds;
+        assert!(field.size.width.0 > 260. && field.origin.x.0 + field.size.width.0 <= 390.);
+        Ok(())
     }
 
     #[test]
@@ -435,7 +675,7 @@ mod tests {
         let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());
         cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
         cfg.environment.os = nsh_core::platform::Os::Windows;
-        cfg.viewport = Size::new(px(620.), px(1100.));
+        cfg.viewport = Size::new(px(900.), px(1100.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         let wait = Duration::from_secs(3);
         app.wait_for_within("id:nav-windows", wait).unwrap();
@@ -469,6 +709,7 @@ mod tests {
         app.press("id:settings-save").unwrap();
         app.wait_for_within("文件已更改，请重新加载", wait).unwrap();
         app.press("id:settings-reload").unwrap();
+
         app.wait_for_within("已加载", wait).unwrap();
         app.wait_for_within("圆角 8 px · 材质示意", wait).unwrap();
         app.press("id:caption-compat").unwrap();
@@ -601,8 +842,10 @@ mod tests {
         assert!(!app.shows("id:auto-edit-0"));
         app.set_viewport(Size::new(px(530.), px(440.))).unwrap();
         app.press("id:settings-reload").unwrap();
+        app.wait_for("id:settings-discard >> id:confirm").unwrap();
+        app.press("id:settings-discard >> id:confirm").unwrap();
         app.wait_for_within("已加载", wait).unwrap();
-        app.press_key("shift+tab").unwrap();
+        app.press_key("tab").unwrap();
         app.press_key("enter").unwrap();
         app.wait_for_within("已保存", wait).unwrap();
     }

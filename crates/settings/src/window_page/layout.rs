@@ -1,6 +1,6 @@
 //! Controls shared between global layout and per-window placement.
 use crate::{rules::Scope, ui::*};
-use lattide_config::{Center, Config, Placement, Style, WorkspaceLayout};
+use lattide_config::{Center, Config, Placement, Style};
 use nsh_core::prelude::*;
 
 pub(crate) fn choice(
@@ -50,6 +50,7 @@ pub(super) fn centering(draft: Signal<Config>) -> impl IntoElement {
                     .child(mode("center-overflow", "按需", Center::OnOverflow))
                     .child(mode("center-always", "始终", Center::Always)),
             )
+            .stack_when_narrow()
             .help(move || {
                 if draft.with(|c| c.page_columns) {
                     "按页排列时优先保持整页对齐"
@@ -265,68 +266,64 @@ fn preset_dialog(
             duration: || motion::duration(motion::FAST_MS, reduce_motion()),
         },
     );
-    let body = scroll().flex_1().child(
-        view()
-            .px_5()
-            .py_3()
-            .gap_3()
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        text("预设宽度")
-                            .text_size(scaled_text(15.))
-                            .text_color(move || palette().text),
-                    )
-                    .child(view().flex_1().px_2().child(width_bar(move || width.get())))
-                    .child(
-                        ::ui::input::input(palette, "预设宽度百分比")
-                            .test_id("preset-input")
-                            .auto_correct(false)
-                            .width(84.)
-                            .value(move || input.get())
-                            .invalid(invalid)
-                            .on_change(move |s| {
-                                input.set(s.to_owned());
-                                if let Ok(n @ 20..=100) = s.trim().parse::<u8>() {
-                                    width.set(n);
-                                }
-                            })
-                            .on_submit(move |_| confirm()),
-                    )
-                    .child(
-                        text("%")
-                            .text_size(scaled_text(15.))
-                            .text_color(move || palette().muted),
-                    ),
-            )
-            .child(
-                view()
-                    .role(AccessibilityRole::Group)
-                    .test_id("preset-width")
-                    .child(slider),
-            )
-            .child(
-                text(move || {
-                    if invalid() {
-                        error.get()
-                    } else {
-                        "范围 20%–100%"
-                    }
-                })
-                .test_id("preset-hint")
-                .text_size(scaled_text(13.5))
-                .text_color(move || {
-                    if invalid() {
-                        palette().error
-                    } else {
-                        palette().muted
-                    }
-                }),
-            ),
-    );
+    let body = view()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    text("预设宽度")
+                        .text_size(scaled_text(15.))
+                        .text_color(move || palette().text),
+                )
+                .child(view().flex_1().px_2().child(width_bar(move || width.get())))
+                .child(
+                    ::ui::input::input(palette, "预设宽度百分比")
+                        .test_id("preset-input")
+                        .auto_correct(false)
+                        .width(84.)
+                        .value(move || input.get())
+                        .invalid(invalid)
+                        .on_change(move |s| {
+                            input.set(s.to_owned());
+                            if let Ok(n @ 20..=100) = s.trim().parse::<u8>() {
+                                width.set(n);
+                            }
+                        })
+                        .on_submit(move |_| confirm()),
+                )
+                .child(
+                    text("%")
+                        .text_size(scaled_text(15.))
+                        .text_color(move || palette().muted),
+                ),
+        )
+        .child(
+            view()
+                .role(AccessibilityRole::Group)
+                .test_id("preset-width")
+                .child(slider),
+        )
+        .child(
+            text(move || {
+                if invalid() {
+                    error.get()
+                } else {
+                    "范围 20%–100%"
+                }
+            })
+            .test_id("preset-hint")
+            .text_size(scaled_text(13.5))
+            .text_color(move || {
+                if invalid() {
+                    palette().error
+                } else {
+                    palette().muted
+                }
+            }),
+        );
     let actions = view()
         .flex_row()
         .gap_2()
@@ -344,101 +341,8 @@ fn preset_dialog(
     } else {
         format!("编辑第 {} 档", i + 1)
     };
-    sized_editor_dialog(
-        "preset-dialog",
-        title,
-        view(),
-        body,
-        actions,
-        close,
-        (460., 272.),
-    )
-}
-
-pub(super) fn workspaces(draft: Signal<Config>) -> impl IntoElement {
-    let index = signal(0usize);
-    let name = field(
-        "workspace-name",
-        "工作区名称",
-        move || draft.with(|c| c.workspace_names[index.get()].clone()),
-        move |s| draft.update(|c| c.workspace_names[index.get()] = s.into()),
-    );
-    let mode = move |id, label, layout| {
-        choice(
-            id,
-            label,
-            move || {
-                draft.with(|c| c.workspace_layouts.get(index.get()).copied().flatten() == layout)
-            },
-            move || draft.update(|c| c.set_workspace_layout(index.get(), layout)),
-        )
-    };
-    let modes = option_group(palette)
-        .child(mode("workspace-layout-inherit", "跟随全局", None))
-        .child(mode(
-            "workspace-layout-scroll",
-            "连续",
-            Some(WorkspaceLayout::Scroll),
-        ))
-        .child(mode(
-            "workspace-layout-paged",
-            "翻页",
-            Some(WorkspaceLayout::Paged),
-        ))
-        .child(mode(
-            "workspace-layout-adaptive",
-            "智能填充",
-            Some(WorkspaceLayout::Adaptive),
-        ));
-    section("工作区")
-        .child(
-            setting_row(
-                palette,
-                "动态显示工作区",
-                switch(
-                    palette,
-                    || "动态显示工作区".into(),
-                    move || draft.with(|c| c.dynamic_workspaces),
-                    || false,
-                    move |v| draft.update(|c| c.dynamic_workspaces = v),
-                )
-                .test_id("dynamic-workspaces"),
-            )
-            .help("保留当前、已命名和使用中的工作区，末尾预留一个空位")
-            .divided(true),
-        )
-        .child(slider(
-            "workspace-index",
-            "工作区编号",
-            (1., 9., 1.),
-            "",
-            move || index.get() as u16 + 1,
-            move |v| index.set(v as usize - 1),
-        ))
-        .child(
-            setting_row(
-                palette,
-                move || format!("工作区 {} 名称", index.get() + 1),
-                name,
-            )
-            .help("留空显示编号，最多 24 个字符")
-            .divided(true),
-        )
-        .child(
-            setting_row(
-                palette,
-                move || format!("工作区 {} 布局", index.get() + 1),
-                modes,
-            )
-            .help(move || {
-                draft.with(|c| match c.workspace_layout(index.get()) {
-                    WorkspaceLayout::Scroll => "按列连续滚动",
-                    WorkspaceLayout::Paged => "按列宽分页显示",
-                    WorkspaceLayout::Adaptive => "单列铺满，三列时右侧上下排列",
-                })
-            })
-            .divided(true),
-        )
+    track_dialog();
+    ::ui::chrome::editor_dialog(palette, "preset-dialog", title, body, actions, close)
 }
 
 pub(super) fn timing(draft: Signal<Config>) -> impl IntoElement {
@@ -457,23 +361,32 @@ pub(super) fn timing(draft: Signal<Config>) -> impl IntoElement {
             move |v| draft.update(|c| write(c, v.then_some(c.effects.animation_ms))),
         )
         .test_id(id);
+        let inherited = move || draft.with(|c| read(c).unwrap_or(c.effects.animation_ms));
         view()
             .child(setting_row(palette, label, toggle).divided(true))
-            .child(when(has, move || {
-                slider(
-                    sid,
-                    caption,
-                    (0., 1000., 5.),
-                    " ms",
-                    move || draft.with(|c| read(c).unwrap_or(c.effects.animation_ms)),
-                    move |ms| draft.update(|c| write(c, Some(ms))),
-                )
-            }))
+            .child(
+                view()
+                    .px(::ui::scale::field_gap)
+                    .pb(::ui::scale::gap)
+                    .child(
+                        ::ui::setting::NumericField::new(sid, caption, (0., 1000., 5.), " ms")
+                            .disabled(move || !has())
+                            .render(
+                                palette,
+                                move || f64::from(inherited()),
+                                move |ms| {
+                                    if has() {
+                                        draft.update(|c| write(c, Some(ms as u16)))
+                                    }
+                                },
+                            ),
+                    ),
+            )
     };
     section("独立动画时长")
         .description(move || {
-            if draft.with(|c| c.theme == lattide_config::Theme::Yunagi) {
-                "夕凪主题关闭窗口过渡，设置的时长仍会保留"
+            if !draft.with(|c| c.window_motion) {
+                "窗口动效已关闭，已设置的时长会保留"
             } else {
                 "未单独设置时沿用上方的过渡时长"
             }
@@ -598,6 +511,7 @@ pub(crate) fn opening(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
                             .child(position("open-tab", "标签页", Some(Placement::Tab))),
                     ),
             )
+            .stack_when_narrow()
             .help("堆叠和标签页沿用目标列宽")
             .divided(true),
         )
@@ -610,6 +524,7 @@ pub(crate) fn opening(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
                     .child(focus("focus-yes", "聚焦", Some(true)))
                     .child(focus("focus-no", "后台", Some(false))),
             )
+            .stack_when_narrow()
             .divided(true),
         )
 }

@@ -142,6 +142,7 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
             setting_row(palette, label, control).divided(true)
         };
     let modes = option_group(palette)
+        .flex_wrap()
         .child(mode("tabs-tabbed", "横向标题", TabMode::Tabbed))
         .child(mode("tabs-stacked", "堆叠标题", TabMode::Stacked))
         .child(mode("tabs-indicator", "指示条", TabMode::Indicator))
@@ -176,9 +177,14 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
             };
             format!("按 {key} 切换列模式。Ctrl 拖动标题栏可堆叠，加按 Shift 合为标签。")
         })
-        .child(setting_row(palette, "标签样式", modes).divided(true))
+        .child(
+            setting_row(palette, "标签样式", modes)
+                .stack_when_narrow()
+                .divided(true),
+        )
         .child(
             setting_row(palette, "样式预览", samples)
+                .stack_when_narrow()
                 .help("左键切换，拖动换序或拖出拆列，中键关闭")
                 .divided(true),
         )
@@ -228,8 +234,10 @@ pub(super) fn settings(draft: Signal<Config>) -> impl IntoElement {
                 ))
         }))
         .child(
-            view()
-                .style_when(move || !visible(), |s| s.hidden())
-                .child(setting_row(palette, "标签材质", materials).divided(true)),
+            view().style_when(move || !visible(), |s| s.hidden()).child(
+                setting_row(palette, "标签材质", materials)
+                    .stack_when_narrow()
+                    .divided(true),
+            ),
         )
 }

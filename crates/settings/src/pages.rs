@@ -8,7 +8,7 @@ use ::ui::{icon, scaled_text};
 use lattide_config::Config;
 use nsh_core::prelude::*;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Layout,
     Windows,
@@ -17,81 +17,108 @@ pub enum Page {
     Desktop,
 }
 
+use ::ui::nav::Destination;
 use icon::icons;
-const DESTINATIONS: [(Page, &str, &str, &str); 5] = [
-    (Page::Layout, "nav-layout", "布局", icons::COLUMNS),
-    (Page::Windows, "nav-windows", "窗口", icons::LAYERS),
-    (Page::Rules, "nav-rules", "规则", icons::LIST),
-    (Page::Bar, "nav-bar", "状态栏", icons::SLIDERS),
-    (Page::Desktop, "nav-desktop", "桌面", icons::PALETTE),
+pub const DESTINATIONS: &[Destination<Page>] = &[
+    Destination {
+        key: Page::Layout,
+        id: "nav-layout",
+        group: "窗口管理",
+        label: "布局",
+        icon: icons::COLUMNS,
+    },
+    Destination {
+        key: Page::Windows,
+        id: "nav-windows",
+        group: "窗口管理",
+        label: "窗口",
+        icon: icons::LAYERS,
+    },
+    Destination {
+        key: Page::Rules,
+        id: "nav-rules",
+        group: "窗口管理",
+        label: "规则",
+        icon: icons::LIST,
+    },
+    Destination {
+        key: Page::Bar,
+        id: "nav-bar",
+        group: "桌面环境",
+        label: "状态栏",
+        icon: icons::SLIDERS,
+    },
+    Destination {
+        key: Page::Desktop,
+        id: "nav-desktop",
+        group: "桌面环境",
+        label: "桌面",
+        icon: icons::PALETTE,
+    },
 ];
 
-pub fn sidebar(
-    page: Signal<Page>,
-    keys: impl Fn() + 'static,
-    footer: impl IntoElement,
-) -> impl IntoElement {
-    use ::ui::button::nav_button_named;
-    view()
-        .w(px(188.))
-        .flex_shrink_0()
-        .bg(move || palette().sidebar)
-        .border_r_1()
-        .border_color(move || palette().hairline)
-        .px_3()
-        .py_4()
-        .gap_3()
-        .child(
-            view()
-                .gap_1()
-                .children(DESTINATIONS.map(|(target, id, label, glyph)| {
-                    nav_button_named(
-                        palette,
-                        id,
-                        label,
-                        glyph,
-                        move || page.get() == target,
-                        move || page.set(target),
-                    )
-                })),
-        )
-        .child(::ui::chrome::hairline_h(palette))
-        .child(nav_button_named(
-            palette,
-            "nav-shortcuts",
-            "快捷键",
-            icons::COMMAND,
-            || false,
-            keys,
-        ))
-        .child(view().flex_1())
-        .child(footer)
-}
-
-pub fn navigation(page: Signal<Page>, keys: impl Fn() + 'static) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .px_4()
-        .py_2()
-        .gap_2()
-        .flex_shrink_0()
-        .border_b_1()
-        .border_color(move || palette().hairline)
-        .bg(move || palette().sidebar)
-        .child(
-            option_group(palette).children(DESTINATIONS.map(|(target, id, label, _)| {
-                option_button(
-                    palette,
-                    id,
-                    label,
-                    move || page.get() == target,
-                    move || page.set(target),
-                )
-            })),
-        )
-        .child(view().flex_1())
-        .child(named_button("快捷键", "nav-shortcuts", || false, keys))
+impl Page {
+    pub fn changed(self, a: &Config, b: &Config) -> bool {
+        macro_rules! changed { ($($key:ident),+) => { $(a.$key != b.$key)||+ } }
+        match self {
+            Self::Layout => changed!(
+                gap,
+                column_width,
+                center,
+                center_single,
+                width_presets,
+                dynamic_workspaces,
+                workspace_names,
+                workspace_layouts,
+                page_columns,
+                lock_tiled_size,
+                tabs
+            ),
+            Self::Windows => {
+                // Theme-derived borders are owned by Desktop until explicitly overridden.
+                let mut effects = a.effects.clone();
+                let flags = a.border_overrides();
+                if !flags[0] {
+                    effects.active_border.clone_from(&b.effects.active_border);
+                }
+                if !flags[1] {
+                    effects
+                        .inactive_border
+                        .clone_from(&b.effects.inactive_border);
+                }
+                effects != b.effects
+                    || flags != b.border_overrides()
+                    || changed!(window_motion, scroll_ms, focus_ms, resize_ms)
+            }
+            Self::Rules => changed!(groups, window_groups, rules),
+            Self::Bar => changed!(
+                widgets_left,
+                widgets_middle,
+                widgets,
+                build_source,
+                external_enabled,
+                widget_sources,
+                custom_widgets,
+                builtin_settings,
+                widget_styles,
+                title_action,
+                bar,
+                key_echo,
+                bar_media,
+                bar_floating,
+                bar_margin,
+                bar_radius
+            ),
+            Self::Desktop => changed!(
+                window_motion,
+                theme,
+                theme_colors,
+                interface,
+                panels,
+                launcher_icons
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -216,9 +243,24 @@ fn desktop_preview(draft: Signal<Config>) -> impl IntoElement {
 enum BarTab {
     Layout,
     Library,
-    Details,
     Appearance,
     Permissions,
+}
+
+#[cfg(test)]
+fn test_bar(draft: Signal<Config>) -> impl IntoElement {
+    use ::ui::nav::{self, DesktopLabels, History};
+    let history = signal(History::with_details(Page::Bar));
+    provide_context(crate::SettingsHistory(history));
+    nav::desktop(
+        palette,
+        "Lattide",
+        DesktopLabels::ZH_CN,
+        DESTINATIONS,
+        history,
+        |_| None,
+        move |_| bar(draft, || {}).into_element(),
+    )
 }
 
 pub fn bar(draft: Signal<Config>, open_panels: impl Fn() + Copy + 'static) -> impl IntoElement {
@@ -226,21 +268,31 @@ pub fn bar(draft: Signal<Config>, open_panels: impl Fn() + Copy + 'static) -> im
     use lattide_config::Widget;
     let active = signal(Layout);
     let selected = signal(Widget::Clock);
-    let library = custom::Editor::new(draft, selected, active);
+    let history = use_context::<crate::SettingsHistory>().expect("settings navigation");
+    let library = custom::Editor::new(draft, selected, active, history);
+    let ids =
+        computed(move || draft.with(|c| c.custom_widgets.iter().map(|w| w.id).collect::<Vec<_>>()));
     effect(move || {
-        // A reload or deletion can invalidate both the board and the inspector.
-        if let Widget::Custom(id) = selected.get()
-            && draft.with(|c| c.custom(id).is_none())
+        let ids = ids.get();
+        history
+            .0
+            .update(|h| h.retain_details(|_, id| ids.contains(&id)));
+        if let Widget::Custom(id) = selected.get_untracked()
+            && !ids.contains(&id)
         {
             selected.set(Widget::Clock);
-            if active.get() == Details {
-                active.set(Library);
-            }
         }
     });
+    let detail = computed(move || history.0.with(|h| h.detail()));
+    effect(move || {
+        if let Some(id) = detail.get() {
+            selected.set(Widget::Custom(id));
+        }
+    });
+    let editing = computed(move || detail.get().is_some());
     settings_frame()
         .child(when(
-            move || active.get() != Details,
+            move || !editing.get(),
             move || {
                 settings_header(
                     "状态栏",
@@ -255,13 +307,14 @@ pub fn bar(draft: Signal<Config>, open_panels: impl Fn() + Copy + 'static) -> im
             },
         ))
         .child(dynamic(move || {
+            if editing.get() {
+                return untracked(|| library.details().into_element());
+            }
             let tab = active.get();
             untracked(|| {
                 let body = match tab {
-                    Details => return library.details().into_element(),
-                    Layout => {
-                        bar_editor::editor(draft, selected, active, open_panels).into_element()
-                    }
+                    Layout => bar_editor::editor(draft, selected, active, history, open_panels)
+                        .into_element(),
                     Library => library.catalog().into_element(),
                     Appearance => bar_appearance(draft).into_element(),
                     Permissions => custom::permissions(draft).into_element(),
@@ -433,7 +486,7 @@ mod widget_tests {
             .id("bar-harness")
             .content(|| {
                 let draft = signal(Config::parse(lattide_config::DEFAULT).unwrap());
-                bar(draft, || {})
+                test_bar(draft)
             })
             .into_element()
     }

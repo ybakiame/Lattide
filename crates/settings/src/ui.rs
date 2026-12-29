@@ -1,9 +1,11 @@
 use ::ui::{
     SurfacePalette,
-    button::{ButtonVariant, button as ui_button},
-    icon,
+    button::button as ui_button,
+    chrome, icon,
     input::input as ui_input,
-    operator_palette, operator_palette_pair, scaled_text,
+    operator_palette, operator_palette_pair,
+    scale::{self, space},
+    scaled_text,
 };
 pub use ::ui::{
     setting::{
@@ -46,7 +48,15 @@ fn resolve(theme: DesktopAppearance) -> ActiveTheme {
     )
 }
 
-pub fn set_theme(theme: DesktopAppearance) {
+pub fn apply_interface(config: &lattide_config::Config, settings: bool) {
+    use ::ui::scale::{Density, VisualStyle};
+    let prefs = &config.interface;
+    global::<VisualStyle>().set(VisualStyle::from_id(&prefs.style).unwrap_or(VisualStyle::Soft));
+    global::<Density>().set(Density::from_id(&prefs.density).unwrap_or(Density::Compact));
+    if settings {
+        global::<::ui::TextScale>().set(::ui::TextScale(f32::from(prefs.text_percent) / 100.));
+    }
+    let theme = config.appearance();
     let current = global::<ActiveTheme>();
     if untracked(|| current.get().0) != theme {
         current.set(resolve(theme));
@@ -77,7 +87,7 @@ pub fn watch_config(loaded: impl Fn(&lattide_config::Config) + 'static) {
             if step.get_untracked().0 != next {
                 step.set(crate::popup::volume::WheelStep(next));
             }
-            set_theme(c.appearance());
+            apply_interface(&c, false);
             let panels = global::<lattide_config::PanelSettings>();
             if panels.get_untracked() != c.panels {
                 panels.set(c.panels);
@@ -115,17 +125,6 @@ pub fn labelled_button(
         .on_press(press)
 }
 
-pub fn danger_button(
-    id: &'static str,
-    label: &'static str,
-    press: impl Fn() + 'static,
-) -> impl IntoElement {
-    ui_button(palette, label)
-        .variant(ButtonVariant::Danger)
-        .test_id(id)
-        .on_press(press)
-}
-
 pub fn preview_frame() -> nsh_core::element::View {
     view()
         .rounded_xl()
@@ -150,28 +149,17 @@ pub fn settings_page<T: Copy + PartialEq + 'static, const N: usize>(
 }
 
 pub fn settings_frame() -> nsh_core::element::View {
-    view()
-        .flex_1()
-        .min_h_0()
-        .max_w(px(800.))
-        .self_center()
-        .w_full()
+    view().flex_1().min_h_0().w_full().items_center()
 }
 
 pub fn settings_scroll(body: impl IntoElement) -> impl IntoElement {
-    scroll()
-        .flex_1()
-        .min_h_0()
-        .child(view().px_5().pt_1().pb_5().child(body))
-}
-
-pub fn settings_title(title: &'static str) -> impl IntoElement {
-    view().flex_1().min_w_0().child(
-        text(title)
-            .role(AccessibilityRole::Header)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(scaled_text(22.))
-            .text_color(move || palette().text),
+    scroll().flex_1().min_h_0().w_full().child(
+        view().w_full().items_center().child(
+            chrome::page_column()
+                .pt(px(space::XS))
+                .pb(scale::page_inset)
+                .child(body),
+        ),
     )
 }
 
@@ -180,25 +168,31 @@ pub fn settings_header<T: Copy + PartialEq + 'static, const N: usize>(
     active: Signal<T>,
     tabs: [(T, &'static str, &'static str); N],
 ) -> impl IntoElement {
-    let strip = option_group(palette).children(tabs.map(|(target, id, label)| {
-        option_button(
-            palette,
-            id,
-            label,
-            move || active.get() == target,
-            move || active.set(target),
-        )
-    }));
-    view()
+    let mut strip = chrome::segmented_bar(move || title.into(), palette, scale::radius);
+    for (target, id, label) in tabs {
+        strip = strip.child(
+            chrome::segmented_tab(
+                move || label.into(),
+                move || active.get() == target,
+                move || active.set(target),
+                palette,
+                scale::radius,
+            )
+            .test_id(id),
+        );
+    }
+    chrome::page_column()
         .flex_shrink_0()
-        .px_5()
-        .pt_4()
-        .pb_3()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .child(settings_title(title))
-        .child(strip)
+        .pt(scale::field_gap)
+        .pb(scale::gap)
+        .child(chrome::page_toolbar(palette, title, strip))
+}
+
+pub fn track_dialog() {
+    if let Some(EditorOpen(active)) = use_context::<EditorOpen>() {
+        active.set(true);
+        cleanup(move || active.set(false));
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -229,89 +223,6 @@ pub fn menu_action(
         .on_select(press)
 }
 
-/// Keep the heading and actions outside the editor's scroll viewport.
-pub fn editor_dialog(
-    id: &'static str,
-    title: String,
-    trailing: impl IntoElement,
-    body: impl IntoElement,
-    actions: impl IntoElement,
-    close: impl Fn() + Copy + 'static,
-) -> impl IntoElement {
-    sized_editor_dialog(id, title, trailing, body, actions, close, (680., 780.))
-}
-
-pub fn sized_editor_dialog(
-    id: &'static str,
-    title: String,
-    trailing: impl IntoElement,
-    body: impl IntoElement,
-    actions: impl IntoElement,
-    close: impl Fn() + Copy + 'static,
-    size: (f32, f32),
-) -> impl IntoElement {
-    if let Some(EditorOpen(active)) = use_context::<EditorOpen>() {
-        active.set(true);
-        cleanup(move || active.set(false));
-    }
-    let mut panel = view();
-    *panel.style() = ::ui::chrome::dialog_surface(Default::default(), palette, || px(16.).into());
-    let heading = view()
-        .flex_row()
-        .items_center()
-        .flex_shrink_0()
-        .gap_3()
-        .px_5()
-        .py_4()
-        .child(
-            view().flex_1().min_w_0().child(
-                text(title.clone())
-                    .truncate()
-                    .role(AccessibilityRole::Header)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(scaled_text(19.))
-                    .text_color(move || palette().text),
-            ),
-        )
-        .child(trailing);
-    nsh_base::dialog()
-        .test_id(id)
-        .label(title)
-        .auto_focus(true)
-        .animation(|| {
-            if reduce_motion() {
-                nsh_core::ModalAnimation::None
-            } else {
-                nsh_core::ModalAnimation::Fade
-            }
-        })
-        .on_cancel(close)
-        .child(
-            view()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .bg(move || preview_shade().opacity(0.42))
-                .child(view().absolute().inset_0().on_press(close))
-                .child(
-                    panel
-                        .w(move || px((window().width.0 - 32.).min(size.0)))
-                        .h(move || px((window().height.0 - 40.).min(size.1)))
-                        .child(heading)
-                        .child(body)
-                        .child(
-                            view()
-                                .flex_shrink_0()
-                                .border_t_1()
-                                .border_color(move || palette().hairline)
-                                .px_5()
-                                .py_3()
-                                .child(actions),
-                        ),
-                ),
-        )
-}
-
 pub fn section(label: &'static str) -> ::ui::setting::SectionCard<fn() -> SurfacePalette> {
     section_card(palette, label)
 }
@@ -328,9 +239,38 @@ pub fn section_note(
         .py_3p5()
         .child(
             text(caption)
-                .text_size(scaled_text(13.5))
+                .text_size(scaled_text(13.))
                 .text_color(move || palette().muted),
         )
+}
+
+pub fn form_field(
+    id: &'static str,
+    label: &'static str,
+    help: Option<&'static str>,
+    value: impl Fn() -> String + 'static,
+    change: impl Fn(&str) + 'static,
+) -> impl IntoElement {
+    use ::ui::form::{FieldNote, aligned_row};
+    let mut control = ui_input(palette, label)
+        .auto_correct(false)
+        .test_id(id)
+        .value(value)
+        .on_change(change);
+    if let Some(note) = help {
+        control = control.description(move || note.into());
+    }
+    view()
+        .max_w(px(scale::FORM))
+        .px(scale::field_gap)
+        .pb(scale::field_gap)
+        .child(aligned_row(
+            palette,
+            label,
+            || None,
+            control,
+            move || help.map(|h| FieldNote::Help(h.into())),
+        ))
 }
 
 pub fn field(
@@ -586,6 +526,20 @@ pub fn javascript_editor(
     .labels(CodeLabels::ZH_CN)
     .completions(script_completions())
     .render(value, change)
+}
+
+pub(crate) fn motion_switch(
+    draft: Signal<lattide_config::Config>,
+    id: &'static str,
+) -> impl IntoElement {
+    switch(
+        palette,
+        || "窗口动效".into(),
+        move || draft.with(|c| c.window_motion),
+        || false,
+        move |v| draft.update(|c| c.window_motion = v),
+    )
+    .test_id(id)
 }
 
 #[cfg(test)]

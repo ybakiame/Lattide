@@ -13,7 +13,7 @@ pub mod layered;
 mod media;
 pub mod switcher;
 pub mod widget;
-use lattide_config::{Appearance, Config, Rgb, Theme, ThemeColors};
+use lattide_config::{Appearance, Config, Rgb};
 use lattide_control::Snapshot;
 use nsh_ui_palette::operator::{Colors, ThemeId};
 use std::path::{Path, PathBuf};
@@ -29,10 +29,7 @@ pub struct BarPalette {
 }
 
 pub fn panel_colors(theme: Appearance, dark: bool) -> Colors {
-    let id = match theme.preset {
-        Theme::Minamo => ThemeId::Teal,
-        Theme::Yunagi => ThemeId::Graphite,
-    };
+    let id = ThemeId::from_id(theme.preset.id()).expect("shared desktop palette");
     id.tinted(
         dark,
         false,
@@ -42,9 +39,6 @@ pub fn panel_colors(theme: Appearance, dark: bool) -> Colors {
 }
 
 pub fn bar_palette(theme: Appearance) -> BarPalette {
-    if theme.colors == ThemeColors::default() {
-        return preset_bar(theme.preset);
-    }
     // Keep OKLCH derivation out of the native repaint loop.
     thread_local! {
         static LAST: std::cell::Cell<Option<(Appearance, BarPalette)>> = const { std::cell::Cell::new(None) };
@@ -55,48 +49,17 @@ pub fn bar_palette(theme: Appearance) -> BarPalette {
         {
             return value;
         }
-        let value = if theme.colors.background.is_some() {
-            let p = panel_colors(theme, true);
-            BarPalette {
-                base: p.background,
-                tab_active: p.inset,
-                accent: p.accent,
-                text: p.text,
-                muted: p.muted,
-            }
-        } else {
-            let mut p = preset_bar(theme.preset);
-            if let Some(accent) = theme.colors.accent {
-                p.accent = nsh_ui_palette::operator::oklch::legible(
-                    accent.value(),
-                    &[p.base, p.tab_active],
-                    4.5,
-                    true,
-                );
-            }
-            p
+        let p = panel_colors(theme, true);
+        let value = BarPalette {
+            base: p.background,
+            tab_active: p.inset,
+            accent: p.accent,
+            text: p.text,
+            muted: p.muted,
         };
         cache.set(Some((theme, value)));
         value
     })
-}
-fn preset_bar(theme: Theme) -> BarPalette {
-    match theme {
-        Theme::Minamo => BarPalette {
-            base: 0x161b22,
-            tab_active: 0x24353c,
-            accent: 0x76dacc,
-            text: 0xeaf1f5,
-            muted: 0x88919c,
-        },
-        Theme::Yunagi => BarPalette {
-            base: 0x101117,
-            tab_active: 0x282937,
-            accent: 0xb7b9df,
-            text: 0xe5e6ed,
-            muted: 0x9295aa,
-        },
-    }
 }
 
 #[test]

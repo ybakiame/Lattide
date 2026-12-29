@@ -23,6 +23,18 @@ pub enum Placement {
     Tab,
 }
 
+pub fn validate_workspace_name(name: &str) -> Result<(), &'static str> {
+    if name.trim() != name {
+        Err("请去掉名称首尾的空格")
+    } else if name.chars().count() > 24 {
+        Err("名称不能超过 24 个字符")
+    } else if name.chars().any(char::is_control) {
+        Err("请移除名称中的控制字符")
+    } else {
+        Ok(())
+    }
+}
+
 /// A resolved mode never contains an inheritance marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceLayout {
@@ -206,12 +218,7 @@ impl Config {
             return Err("滚动、聚焦和缩放时长需为 0–1000 毫秒".into());
         }
         for name in &self.workspace_names {
-            if name.trim() != name
-                || name.chars().count() > 24
-                || name.chars().any(char::is_control)
-            {
-                return Err("工作区名称最多 24 个字符，不能含控制字符或首尾空格".into());
-            }
+            validate_workspace_name(name)?;
         }
         Ok(())
     }

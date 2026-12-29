@@ -1,7 +1,11 @@
 use super::*;
-use ::ui::button::surface_button;
+use ::ui::{
+    form::{Choice, SelectItem, aligned_row},
+    scale::{self, Density, VisualStyle},
+};
 use lattide_config::{Appearance, Rgb, Theme};
 use lattide_desktop_shell::bar_palette;
+use nsh_ui_palette::operator::ThemeId;
 
 #[derive(Clone, Copy)]
 struct Editor {
@@ -21,88 +25,6 @@ impl Editor {
     }
 }
 
-fn theme_card(
-    state: Editor,
-    id: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
-    theme: Theme,
-) -> impl IntoElement {
-    let selected = move || state.current().preset == theme;
-    let colors = lattide_desktop_shell::bar_palette(Appearance {
-        preset: theme,
-        ..Default::default()
-    });
-    let swatch = |rgb| AdaptiveColor::rgb(rgb, rgb);
-    surface_button(palette)
-        .test_id(id)
-        .spoken(move || format!("{title}，{subtitle}").into())
-        .selected(selected)
-        .flex_1()
-        .column()
-        .padding(16., 16.)
-        .radius(12.)
-        .border_width(move || if selected() { 2. } else { 1. })
-        .border_color(move || {
-            let p = palette();
-            if selected() { p.primary } else { p.hairline }
-        })
-        .fill(move || {
-            let p = palette();
-            if selected() {
-                p.tinted(p.primary)
-            } else {
-                p.inset.opacity(0.65)
-            }
-        })
-        .child(
-            view()
-                .w_full()
-                .gap_2()
-                .items_start()
-                .child(
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            view()
-                                .size(px(16.))
-                                .rounded_full()
-                                .bg(swatch(colors.accent))
-                                .border_1()
-                                .border_color(swatch(colors.base)),
-                        )
-                        .child(
-                            view()
-                                .size(px(16.))
-                                .rounded_full()
-                                .bg(swatch(colors.base))
-                                .border_1()
-                                .border_color(move || palette().border),
-                        )
-                        .child(
-                            text(title)
-                                .text_size(scaled_text(15.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || palette().text),
-                        ),
-                )
-                .child(
-                    text(subtitle)
-                        .text_size(scaled_text(13.5))
-                        .text_color(move || palette().muted),
-                ),
-        )
-        .on_press(move || {
-            state.apply(Appearance {
-                preset: theme,
-                ..Default::default()
-            })
-        })
-}
-
 fn with_color(mut a: Appearance, accent: bool, color: Rgb) -> Appearance {
     if accent {
         a.colors.accent = Some(color)
@@ -114,9 +36,136 @@ fn with_color(mut a: Appearance, accent: bool, color: Rgb) -> Appearance {
 
 fn name(preset: Theme) -> &'static str {
     match preset {
-        Theme::Minamo => "Minamo",
-        Theme::Yunagi => "Yunagi",
+        Theme::SeaSalt => "海盐蓝",
+        Theme::Graphite => "石墨紫",
+        Theme::Teal => "青瓷绿",
+        Theme::Linen => "亚麻纸",
+        Theme::Ink => "墨水灰",
+        Theme::Custom => "自定义",
     }
+}
+
+fn shared_preset(id: ThemeId) -> Theme {
+    match id {
+        ThemeId::SeaSalt => Theme::SeaSalt,
+        ThemeId::Graphite => Theme::Graphite,
+        ThemeId::Teal => Theme::Teal,
+        ThemeId::Linen => Theme::Linen,
+        ThemeId::Ink => Theme::Ink,
+        ThemeId::Custom => Theme::Custom,
+    }
+}
+
+fn interface(state: Editor) -> impl IntoElement {
+    let draft = state.draft;
+    let themes = || ThemeId::ALL.into_iter().map(shared_preset);
+    let row = |label, control: AnyElement| aligned_row(palette, label, || None, control, || None);
+    let picker = |id, label| Choice::new(id, label).full_width();
+    view()
+        .w_full()
+        .max_w(px(scale::FORM))
+        .gap(scale::field_gap)
+        .child(row(
+            "桌面配色",
+            picker("theme-preset", "桌面配色")
+                .render(
+                    palette,
+                    move || themes().map(|t| SelectItem::new(t.id(), name(t))).collect(),
+                    move || state.current().preset.id().into(),
+                    move |key| {
+                        if let Some(preset) = themes().find(|t| t.id() == key) {
+                            let colors = if preset == Theme::Custom {
+                                state.current().colors
+                            } else {
+                                Default::default()
+                            };
+                            state.apply(Appearance { preset, colors });
+                        }
+                    },
+                )
+                .into_element(),
+        ))
+        .child(row(
+            "视觉风格",
+            picker("interface-style", "视觉风格")
+                .render(
+                    palette,
+                    || {
+                        VisualStyle::ALL
+                            .map(|v| {
+                                SelectItem::new(
+                                    v.id(),
+                                    match v {
+                                        VisualStyle::Soft => "柔和",
+                                        VisualStyle::Minimal => "极简",
+                                        VisualStyle::Standard => "标准",
+                                    },
+                                )
+                            })
+                            .to_vec()
+                    },
+                    move || draft.with(|c| c.interface.style.clone()),
+                    move |key| draft.update(|c| c.interface.style = key.into()),
+                )
+                .into_element(),
+        ))
+        .child(row(
+            "界面密度",
+            picker("interface-density", "界面密度")
+                .render(
+                    palette,
+                    || {
+                        Density::ALL
+                            .map(|v| {
+                                SelectItem::new(
+                                    v.id(),
+                                    match v {
+                                        Density::Compact => "紧凑",
+                                        Density::Comfortable => "宽松",
+                                        Density::Standard => "标准",
+                                    },
+                                )
+                            })
+                            .to_vec()
+                    },
+                    move || draft.with(|c| c.interface.density.clone()),
+                    move |key| draft.update(|c| c.interface.density = key.into()),
+                )
+                .into_element(),
+        ))
+        .child(row(
+            "设置窗口文字",
+            picker("interface-text", "设置窗口文字")
+                .render(
+                    palette,
+                    || {
+                        [100, 110, 125]
+                            .map(|n| SelectItem::new(n.to_string(), format!("{n}%")))
+                            .to_vec()
+                    },
+                    move || draft.with(|c| c.interface.text_percent.to_string()),
+                    move |key| {
+                        if let Ok(n) = key.parse() {
+                            draft.update(|c| c.interface.text_percent = n)
+                        }
+                    },
+                )
+                .into_element(),
+        ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(scale::field_gap)
+                .min_h(|| scale::ControlSize::Regular.height())
+                .child(
+                    scale::Type::Label
+                        .apply("窗口动效")
+                        .w(px(scale::FORM_LABEL))
+                        .text_color(move || palette().text),
+                )
+                .child(motion_switch(draft, "desktop-motion")),
+        )
 }
 
 fn changes(old: Appearance, new: Appearance) -> String {
@@ -205,28 +254,10 @@ pub fn page(
     view()
         .gap_4()
         .child(super::desktop_preview(sample))
-        .child(
-            view()
-                .flex_row()
-                .gap_3()
-                .child(theme_card(
-                    state,
-                    "theme-minamo",
-                    "Minamo · 水面",
-                    "青绿点缀，保留窗口过渡",
-                    Theme::Minamo,
-                ))
-                .child(theme_card(
-                    state,
-                    "theme-yunagi",
-                    "Yunagi · 夕凪",
-                    "淡紫点缀，关闭窗口过渡",
-                    Theme::Yunagi,
-                )),
-        )
+        .child(interface(state))
         .child(
             section("主题配色")
-                .description("选择预设会重置强调色和底色，保留单独设置的窗口和组件颜色")
+                .description("选择固定配色会重置强调色和底色，保留窗口和组件单独指定的颜色。")
                 .child(row(true, "theme-accent", "强调色"))
                 .child(row(false, "theme-background", "底色"))
                 .child(section_note("theme-border-status", move || {

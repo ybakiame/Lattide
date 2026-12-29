@@ -90,10 +90,76 @@ impl Config {
     }
 }
 
+/// Presentation preferences for the NSH desktop surfaces. Keep the configuration crate renderer-free.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Interface {
+    pub style: String,
+    pub density: String,
+    pub text_percent: u8,
+}
+
+impl Default for Interface {
+    fn default() -> Self {
+        Self {
+            style: "soft".into(),
+            density: "compact".into(),
+            text_percent: 100,
+        }
+    }
+}
+
+impl Interface {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if !matches!(self.style.as_str(), "soft" | "standard" | "minimal") {
+            return Err("界面风格须为 soft、standard 或 minimal".into());
+        }
+        if !matches!(
+            self.density.as_str(),
+            "compact" | "standard" | "comfortable"
+        ) {
+            return Err("界面密度须为 compact、standard 或 comfortable".into());
+        }
+        if !matches!(self.text_percent, 100 | 110 | 125) {
+            return Err("设置文字比例须为 100、110 或 125".into());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{DEFAULT, Theme};
+    #[test]
+    fn interface_defaults_and_overrides_roundtrip() {
+        let source = "gap=10\ncolumn_width=50\nbar=true\n";
+        for src in [DEFAULT, source] {
+            let mut c = Config::parse(src).unwrap();
+            assert_eq!(c.theme, Theme::SeaSalt);
+            assert_eq!(c.interface.style, "soft");
+            assert_eq!(c.interface.density, "compact");
+            assert_eq!(c.interface.text_percent, 100);
+            c.interface.style = "minimal".into();
+            c.interface.density = "comfortable".into();
+            c.interface.text_percent = 125;
+            for theme in [
+                Theme::SeaSalt,
+                Theme::Ink,
+                Theme::Custom,
+                Theme::Linen,
+                Theme::Graphite,
+                Theme::Teal,
+            ] {
+                c.set_theme(theme);
+                assert_eq!(Config::parse(&c.edit(src).unwrap()).unwrap(), c);
+            }
+        }
+        for bad in ["style='unknown'", "density='invalid'", "text_percent=0"] {
+            assert!(Config::parse(&format!("{source}[interface]\n{bad}")).is_err());
+        }
+    }
+
     #[test]
     fn theme_colors_roundtrip_and_respect_border_overrides() {
         let source = DEFAULT
@@ -102,15 +168,15 @@ mod tests {
         let mut c = Config::parse(&source).unwrap();
         let original = c.clone();
         let a = Appearance {
-            preset: Theme::Yunagi,
+            preset: Theme::Graphite,
             colors: ThemeColors {
                 accent: Some(Rgb(0x1af486)),
                 background: Some(Rgb(0x193743)),
             },
         };
         c.set_appearance(a);
-        assert_eq!(c.effects.active_border, "#76DACC");
-        assert_eq!(c.effects.inactive_border, "#3E4052");
+        assert_eq!(c.effects.active_border, "#98B4C8");
+        assert_eq!(c.effects.inactive_border, "#494654");
         let text = c.edit(&source).unwrap();
         let mut restored = Config::parse(&text).unwrap();
         assert_eq!(restored, c);

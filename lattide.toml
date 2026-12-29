@@ -1,5 +1,5 @@
 # Lattide · 原生窗口管理
-theme = "minamo" # minamo / yunagi
+theme = "sea-salt" # sea-salt / graphite / teal / linen / ink / custom
 gap = 10
 column_width = 50
 lock_tiled_size = true
@@ -9,6 +9,7 @@ center_single = false
 dynamic_workspaces = false
 workspace_layouts = [] # 按编号选择 inherit / scroll / paged / adaptive
 workspace_names = [] # 按编号排列，空字符串保留数字，例如 ["开发", "", "聊天"]
+window_motion = true
 # scroll_ms = 175
 # resize_ms = 175
 # focus_ms = 175
@@ -26,6 +27,11 @@ bar_margin = 8
 bar_radius = 16
 launcher_icons = false
 
+[interface]
+style = "soft" # standard / soft / minimal
+density = "compact" # compact / standard / comfortable
+text_percent = 100 # 设置窗口文字比例，可选 100 / 110 / 125
+
 # Ctrl+Alt+T 默认切换列标签和普通堆叠。以下样式仅影响标签列。
 [tabs]
 mode = "tabbed" # tabbed / stacked / indicator / hidden
@@ -42,9 +48,9 @@ inactive = 86
 dim = 14
 corner_radius = 8
 backdrop = "acrylic"
-# 省略时跟随当前主题的默认描边色（Minamo: #76DACC / #414855，Yunagi: #B7B9DF / #3E4052）
-# active_border = "#76DACC"
-# inactive_border = "#414855"
+# 省略时跟随当前主题的默认描边色（海盐蓝为 #98B4C8 / #414D58）
+# active_border = "#98B4C8"
+# inactive_border = "#414D58"
 animation_ms = 175
 
 # active_backdrop 和 inactive_backdrop 分别覆盖聚焦和失焦材质。

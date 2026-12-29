@@ -242,12 +242,13 @@ pub(super) fn editor(
     draft: Signal<Config>,
     selected: Signal<Widget>,
     active: Signal<BarTab>,
+    history: crate::SettingsHistory,
     open_panels: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
     let state = Board {
         draft,
         selected,
-        active,
+        history,
         menu: signal(None),
         trigger: stored(None),
         open: signal(false),
@@ -349,7 +350,7 @@ pub(super) fn editor(
 struct Board {
     draft: Signal<Config>,
     selected: Signal<Widget>,
-    active: Signal<BarTab>,
+    history: crate::SettingsHistory,
     menu: Signal<Option<Widget>>,
     trigger: Stored<Option<ElementRef>>,
     open: Signal<bool>,
@@ -423,12 +424,12 @@ impl Board {
                 move || self.show(w),
             ));
         match w {
-            Custom(_) => {
+            Custom(id) => {
                 menu = menu.child(menu_action(
                     "widget-menu-edit",
                     "编辑组件…",
                     || false,
-                    move || self.active.set(BarTab::Details),
+                    move || self.history.edit_widget(id),
                 ))
             }
             Clock | Volume => {
@@ -489,7 +490,7 @@ impl Board {
         let Self {
             draft,
             selected,
-            active,
+            history,
             ..
         } = self;
         let close = move || {
@@ -646,14 +647,14 @@ impl Board {
         let selected_info = section("位置与操作")
             .description(move || draft.with(|c| super::custom::summary(c, selected.get())))
             .trailing(dynamic(move || match selected.get() {
-                Custom(_) => labelled_button(
+                Custom(id) => labelled_button(
                     "编辑组件",
                     "widget-edit",
                     "编辑组件内容",
                     || false,
                     move || {
                         close();
-                        active.set(BarTab::Details)
+                        history.edit_widget(id)
                     },
                 )
                 .into_element(),
@@ -680,6 +681,7 @@ impl Board {
                         .child(zone(2, "widget-right", "右区"))
                         .child(zone(3, "widget-hide", "隐藏")),
                 )
+                .stack_when_narrow()
                 .divided(true),
             )
             .child(
@@ -766,14 +768,9 @@ impl Board {
                 ),
             )
             .child(named_button("完成", "widget-done", || true, close));
-        editor_dialog(
-            "widget-dialog",
-            title,
-            view(),
-            settings_scroll(body),
-            footer,
-            close,
-        )
+        track_dialog();
+        ::ui::chrome::editor_dialog(palette, "widget-dialog", title, body, footer, close)
+            .size(::ui::chrome::EditorSize::Wide)
     }
 }
 
@@ -815,13 +812,22 @@ mod tests {
     use super::*;
     #[component]
     fn Harness() -> impl IntoElement {
+        board_window()
+    }
+    fn board_window() -> impl IntoElement {
         nsh_core::element::desktop::window()
             .id("editor")
             .content(|| {
                 let draft = signal(Config::parse(lattide_config::DEFAULT).unwrap());
                 view()
                     .child(text(move || draft.with(|c| format!("{:?}", c.bar_zones()))))
-                    .child(editor(draft, signal(Clock), signal(BarTab::Layout), || {}))
+                    .child(editor(
+                        draft,
+                        signal(Clock),
+                        signal(BarTab::Layout),
+                        crate::SettingsHistory(signal(::ui::nav::History::with_details(Page::Bar))),
+                        || {},
+                    ))
             })
             .into_element()
     }
@@ -950,6 +956,41 @@ mod tests {
         app.wait_for("#414855").unwrap();
         app.press("id:widget-done").unwrap();
     }
+    #[component]
+    fn LargeTextBoard() -> impl IntoElement {
+        global::<::ui::TextScale>().set(::ui::TextScale(1.25));
+        board_window()
+    }
+    #[test]
+    fn narrow_board_moves_across_rows_and_back_to_empty_center() -> Result<(), String> {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<LargeTextBoard>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(390.), px(760.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let title = "id:bar-title";
+        app.wait_for(title)?;
+        app.settle();
+        let bounds =
+            |app: &nsh_testing::Headless, id| app.screen().layout(id).unwrap().unwrap().bounds;
+        let origin = bounds(&app, title).origin;
+        let media = bounds(&app, "id:bar-media").origin;
+        assert!(media.y > origin.y);
+        app.drag(
+            title,
+            Point::new(media.x - origin.x, media.y - origin.y),
+            Default::default(),
+        )?;
+        app.wait_for("[[Launcher, Workspaces], [], [Media, Title, Center, Clock]]")?;
+        let moved = bounds(&app, title).origin;
+        app.drag(
+            title,
+            Point::new(origin.x - moved.x, origin.y - moved.y),
+            Default::default(),
+        )?;
+        app.wait_for("[[Launcher, Workspaces], [Title], [Media, Center, Clock]]")
+    }
+
     #[test]
     fn drag_drop_and_cancel() {
         let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());

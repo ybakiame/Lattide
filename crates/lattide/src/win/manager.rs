@@ -431,7 +431,7 @@ impl Manager {
                 .effects;
             e.enabled &= !self.paused;
             let mut cap = c.caps;
-            cap.motion = self.animate && self.config.theme.allows_motion();
+            cap.motion = self.animate && self.config.window_motion;
             let mut plan = e.plan(t.rect, self.last_fg == t.id, cap);
             // Let outgoing columns slide just beyond the edge they leave through.
             // Only park instantly when changing workspace or crossing a display boundary.

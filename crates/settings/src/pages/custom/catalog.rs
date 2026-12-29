@@ -127,62 +127,82 @@ impl Editor {
         let draft = self.draft;
         let name = move || draft.with(|c| bar_editor::name(c, w));
         let at = move || draft.with(|c| position(c, w));
-        let mut row = view()
+        let mut actions = view()
             .flex_row()
+            .gap(scale::gap)
             .items_center()
-            .px_5()
-            .py_3()
-            .gap_3()
-            .border_t_1()
-            .border_color(move || palette().hairline)
+            .justify_end()
             .child(
-                view()
-                    .text_color(move || palette().primary)
-                    .child(icon::symbol(glyph(w), 18.)),
-            )
-            .child(
-                view()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        text(name)
-                            .truncate()
-                            .text_size(scaled_text(15.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || palette().text),
-                    )
-                    .child(
-                        text(move || draft.with(|c| summary(c, w)))
-                            .text_size(scaled_text(13.5))
-                            .text_color(move || palette().muted),
-                    ),
+                Type::Caption
+                    .apply(move || at().unwrap_or("未添加"))
+                    .text_color(move || {
+                        if at().is_some() {
+                            palette().primary
+                        } else {
+                            palette().muted
+                        }
+                    }),
             );
         if let (Widget::Custom(id), Some(edit)) = (w, controls.edit) {
-            row = row.child(
+            actions = actions.child(
                 command(palette, "编辑")
+                    .size(scale::ControlSize::Compact)
+                    .variant(ButtonVariant::Ghost)
                     .test_id(edit)
-                    .spoken(format!("编辑{}", name()))
+                    .spoken_fn(move || format!("编辑{}", name()).into())
                     .on_press(move || {
                         self.select(id);
-                        self.active.set(BarTab::Details);
                     }),
             );
         }
-        row.child(dynamic(move || {
-            let zone = at();
-            let label = zone.map_or("添加".to_string(), |z| format!("{z} · 定位"));
-            let action = if zone.is_some() {
-                format!("在编排中定位{}", name())
-            } else {
-                format!("添加{}到右区", name())
-            };
-            command(palette, label)
-                .test_id(controls.library)
-                .spoken(action)
-                .on_press(move || self.locate(w))
-                .into_element()
-        }))
+        actions = actions.child(
+            ::ui::button::button_fn(palette, move || {
+                if at().is_some() { "定位" } else { "添加" }.into()
+            })
+            .size(scale::ControlSize::Compact)
+            .test_id(controls.library)
+            .spoken_fn(move || {
+                if at().is_some() {
+                    format!("在编排中定位{}", name())
+                } else {
+                    format!("添加{}到右区", name())
+                }
+                .into()
+            })
+            .on_press(move || self.locate(w)),
+        );
+        view()
+            .px(scale::field_gap)
+            .py(scale::gap)
+            .gap(scale::gap)
+            .border_t_1()
+            .border_color(move || palette().hairline)
+            .style_when(|| !scale::narrow(), |s| s.flex_row().items_center())
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(scale::gap)
+                    .style_when(|| !scale::narrow(), |s| s.flex_1().min_w_0())
+                    .child(
+                        view()
+                            .text_color(move || palette().muted)
+                            .child(icon::symbol(glyph(w), scale::NAV_ICON)),
+                    )
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                Type::Emphasis
+                                    .apply(name)
+                                    .text_color(move || palette().text),
+                            )
+                            .child(note(move || draft.with(|c| summary(c, w)))),
+                    ),
+            )
+            .child(actions)
     }
 
     fn templates(self) -> impl IntoElement {
@@ -273,7 +293,7 @@ impl Editor {
                 }))
                 .child(
                     view()
-                        .px_5()
+                        .px(scale::field_gap)
                         .pb_3()
                         .gap_3()
                         .child(
@@ -325,17 +345,33 @@ impl Editor {
                 .child(when(
                     move || filter.get() != Filter::Templates && list.with(Vec::is_empty),
                     move || {
-                        view().px_5().pb_4().child(
-                            text(move || {
+                        view().p(scale::field_gap).child(::ui::list::empty(
+                            palette,
+                            move || {
                                 if query.with(|s| s.trim().is_empty()) {
-                                    "还没有自己的组件。选择「新建」或导入 TOML。"
+                                    "还没有自己的组件。"
                                 } else {
-                                    "没有匹配的组件，请更换关键词或筛选范围。"
+                                    "没有匹配的组件。"
                                 }
+                            },
+                            ::ui::button::button_fn(palette, move || {
+                                if query.with(|s| s.trim().is_empty()) {
+                                    "从模板新建"
+                                } else {
+                                    "显示全部组件"
+                                }
+                                .into()
                             })
-                            .text_color(move || palette().muted)
-                            .text_size(scaled_text(14.)),
-                        )
+                            .test_id("library-recover")
+                            .on_press(move || {
+                                filter.set(if query.with(|s| s.trim().is_empty()) {
+                                    Filter::Templates
+                                } else {
+                                    Filter::All
+                                });
+                                query.set(String::new());
+                            }),
+                        ))
                     },
                 ))
                 .child(each(
@@ -368,8 +404,13 @@ mod tests {
                 let draft = signal(c);
                 view()
                     .size_full()
-                    .child(crate::pages::bar(draft, || {}))
                     .child(text(move || draft.with(|c| format!("{:?}", c.bar_zones()))))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_h_0()
+                            .child(crate::pages::test_bar(draft)),
+                    )
             })
             .into_element()
     }
@@ -418,13 +459,40 @@ mod tests {
         .unwrap();
     }
     #[test]
+    fn editor_history_keeps_the_query_and_forgets_deleted_instances() {
+        let mut app = start();
+        app.type_text("id:library-search", "pulse").unwrap();
+        app.press("id:library-edit-0").unwrap();
+        app.press("id:nav.back").unwrap();
+        app.wait_for_within("id:library-edit-0", WAIT).unwrap();
+        assert_eq!(
+            app.screen().input_text("id:library-search").unwrap(),
+            Some("pulse")
+        );
+        app.press_key("alt+right").unwrap();
+        app.wait_for_within("id:custom-manage", WAIT).unwrap();
+        app.press("id:custom-manage").unwrap();
+        app.press("id:custom-remove").unwrap();
+        app.press("id:custom-delete-dialog >> id:confirm").unwrap();
+        app.wait_for_within("id:library-recover", WAIT).unwrap();
+        assert!(!app.screen().enabled("id:nav.back").unwrap());
+        assert!(!app.screen().enabled("id:nav.forward").unwrap());
+    }
+
+    #[test]
     fn library_opens_existing_tsx_without_grant_or_auto_placement() {
         let mut app = start();
         app.press("id:library-mine").unwrap();
         app.wait_for_gone("id:library-clock", WAIT).unwrap();
         app.press("id:library-edit-0").unwrap();
         app.wait_for_within("id:tsx-run", WAIT).unwrap();
-        app.press("id:custom-place").unwrap();
+        app.press("id:nav.back").unwrap();
+        app.wait_for_within("id:library-edit-0", WAIT).unwrap();
+        app.wait_for_gone("id:library-clock", WAIT).unwrap();
+        app.press("id:nav.forward").unwrap();
+        app.wait_for_within("id:tsx-run", WAIT).unwrap();
+        app.press_key("alt+left").unwrap();
+        app.press("id:bar-layout").unwrap();
         app.wait_for_within(
             "[[Launcher, Workspaces], [Title], [Media, Center, Clock]]",
             WAIT,
@@ -433,5 +501,7 @@ mod tests {
         app.press("id:bar-custom-0").unwrap();
         app.press("id:widget-edit").unwrap();
         app.wait_for_within("id:custom-studio", WAIT).unwrap();
+        app.press("id:nav.back").unwrap();
+        app.wait_for_within("id:bar-custom-0", WAIT).unwrap();
     }
 }

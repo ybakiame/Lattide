@@ -82,10 +82,17 @@ fn visual_editor_roundtrip() {
     assert!(!copy.script_enabled);
     assert_eq!(copy.on_click, WidgetAction::Sidebar);
     assert!(c.source_enabled(copy.source.unwrap()));
+    press(&mut app, &["custom-permissions", "custom-external"]);
+    app.wait_for_within("已暂停", WAIT).unwrap();
+    press(&mut app, &["custom-revoke-0", "custom-external"]);
+    app.wait_for_within("待撤销", WAIT).unwrap();
+    assert!(disk().source_enabled(copy.source.unwrap()));
+    press(&mut app, &["custom-revoke-0"]);
+    app.wait_for_within("已授权", WAIT).unwrap();
+    assert!(!app.shows("有未保存的修改"));
     press(
         &mut app,
         &[
-            "custom-permissions",
             "custom-external",
             "custom-revoke-0",
             "bar-layout",
@@ -142,7 +149,8 @@ fn visual_editor_roundtrip() {
             "node-reset",
             "node-cancel",
             "custom-basic",
-            "custom-place",
+            "nav.back",
+            "bar-layout",
             "bar-custom-1",
             "widget-left",
             "widget-hide",
@@ -162,9 +170,9 @@ fn visual_editor_roundtrip() {
         &[
             "custom-manage",
             "custom-remove",
-            "custom-cancel",
+            "custom-delete-dialog >> id:cancel",
             "custom-remove",
-            "custom-confirm",
+            "custom-delete-dialog >> id:confirm",
             "settings-save",
         ],
     );
@@ -179,26 +187,28 @@ fn visual_editor_roundtrip() {
         ],
     );
     app.wait_for_within("系统概况", WAIT).unwrap();
-    press(&mut app, &["custom-place"]);
+    press(&mut app, &["nav.back"]);
     press(
         &mut app,
         &[
             "bar-library",
             "library-templates",
             "custom-add",
-            "custom-place",
+            "nav.back",
             "settings-reload",
+            "settings-discard >> id:confirm",
         ],
     );
     app.wait_for_within("已加载", WAIT).unwrap();
     press(
         &mut app,
         &[
+            "bar-layout",
             "bar-custom-0",
             "widget-edit",
             "custom-manage",
             "custom-remove",
-            "custom-confirm",
+            "custom-delete-dialog >> id:confirm",
             "settings-save",
         ],
     );
@@ -215,7 +225,7 @@ fn visual_editor_roundtrip() {
     );
     assert!(!disk().custom_widgets[0].script_enabled);
     std::fs::write(share, "version = 'not a valid package'").unwrap();
-    press(&mut app, &["custom-place", "bar-library", "custom-import"]);
+    press(&mut app, &["nav.back", "bar-library", "custom-import"]);
     app.wait_for_within("组件分享包格式错误，请检查字段和动作", WAIT)
         .unwrap();
     press(&mut app, &["settings-save"]);
@@ -262,7 +272,7 @@ fn Compact() -> impl IntoElement {
         .content(|| {
             let mut c = Config::parse(lattide_config::DEFAULT).unwrap();
             templates::create(&mut c, templates::Template::Monitor).unwrap();
-            super::super::bar(signal(c), || {})
+            super::super::test_bar(signal(c))
         })
         .into_element()
 }
@@ -313,14 +323,14 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
         "bar-library",
         "bar-appearance",
         "custom-export",
-        "custom-confirm",
+        "confirm",
     ] {
         app.wait_for_gone(&format!("id:{hidden}"), WAIT).unwrap();
     }
     press(&mut app, &["custom-manage"]);
     for id in [
         "custom-manage",
-        "custom-place",
+        "nav.back",
         "custom-select",
         "custom-script-tab",
         "custom-name",
@@ -355,7 +365,7 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     press(
         &mut app,
         &[
-            "custom-place",
+            "nav.back",
             "bar-library",
             "library-templates",
             "custom-add",
@@ -404,7 +414,7 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     press(
         &mut app,
         &[
-            "custom-place",
+            "nav.back",
             "bar-library",
             "library-templates",
             "custom-counter",

@@ -28,7 +28,7 @@ fn policy_matrix() {
             assert_eq!(
                 p.border,
                 cap.border
-                    .then_some(if focus { 0xccda76 } else { 0x554841 })
+                    .then_some(if focus { 0xc8b498 } else { 0x584d41 })
             );
         }
     }

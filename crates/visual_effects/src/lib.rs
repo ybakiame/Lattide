@@ -75,8 +75,8 @@ impl Default for Effects {
             corner_radius: 8,
             caption_compat: CaptionCompat::Auto,
             backdrop: Backdrop::Acrylic,
-            active_border: "#76DACC".into(),
-            inactive_border: "#414855".into(),
+            active_border: "#98B4C8".into(),
+            inactive_border: "#414D58".into(),
             animation_ms: 175,
         }
     }

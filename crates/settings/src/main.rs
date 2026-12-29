@@ -94,7 +94,7 @@ fn main() -> impl std::process::Termination {
     } else if mode() == "--shortcuts" {
         ("Lattide · 快捷键总览", (980, 820), 840)
     } else {
-        ("Lattide · 桌面设置", (840, 860), 530)
+        ("Lattide · 桌面设置", (960, 820), 390)
     };
     let mut options = nsh_core::desktop::MainWindowOptions::from_json(&serde_json::json!({
         "title":title,"minSize":{"width":min,"height":if mode()=="--widget"{116}else if initial.is_some(){size.1.min(280)}else{440}},"defaultPosition":"center"

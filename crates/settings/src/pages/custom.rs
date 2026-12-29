@@ -10,13 +10,18 @@ pub(super) use sources::permissions;
 mod templates;
 
 use super::*;
-use ::ui::button::{ButtonVariant, button as command};
+use ::ui::{
+    button::{ButtonVariant, button as command},
+    chrome,
+    scale::{self, Type},
+};
 use lattide_config::{CustomWidget, NodeKind, Widget, WidgetAction, WidgetId, WidgetNode};
 use nsh_base::SelectItem;
 
 #[derive(Clone, Copy)]
 pub(super) struct Editor {
     active: Signal<BarTab>,
+    history: crate::SettingsHistory,
     filter: Signal<catalog::Filter>,
     query: Signal<String>,
     draft: Signal<Config>,
@@ -29,25 +34,30 @@ impl Editor {
         draft: Signal<Config>,
         selected: Signal<Widget>,
         active: Signal<BarTab>,
+        history: crate::SettingsHistory,
     ) -> Self {
         Self {
             draft,
             selected,
             active,
+            history,
             filter: signal(catalog::Filter::All),
             query: signal(String::new()),
             message: signal(String::new()),
         }
     }
     fn select(self, id: WidgetId) {
-        self.selected.set(Widget::Custom(id));
+        self.history.edit_widget(id);
         self.message.set(String::new());
+    }
+    fn leave(self, tab: BarTab) {
+        self.active.set(tab);
+        self.history.0.update(|h| h.visit(Page::Bar));
     }
     fn insert(self, create: impl FnOnce(&mut Config) -> Result<WidgetId, String>) {
         self.draft.update(|c| match create(c) {
             Ok(id) => {
                 self.select(id);
-                self.active.set(BarTab::Details);
                 if c.custom(id).is_some_and(|w| !w.script.is_empty()) {
                     self.message
                         .set("脚本已停用，请在「脚本」中检查代码后再启用。".into());
@@ -84,9 +94,9 @@ fn tool(id: &'static str, label: &'static str, press: impl Fn() + 'static) -> im
 }
 
 fn note(value: impl IntoReactive<SharedString>) -> impl IntoElement {
-    text(value)
+    Type::Supporting
+        .apply(value)
         .text_color(move || palette().muted)
-        .text_size(scaled_text(13.5))
 }
 
 impl Editor {
@@ -111,10 +121,7 @@ impl Editor {
     pub(super) fn details(self) -> impl IntoElement {
         let editor = self;
         let Self {
-            draft,
-            selected,
-            active,
-            ..
+            draft, selected, ..
         } = self;
         // A program replaced by an external save needs a new opt-in preview.
         let inspected = computed(move || {
@@ -125,24 +132,20 @@ impl Editor {
         });
         view()
             .flex_1()
+            .w_full()
+            .items_center()
             .min_h_0()
             .child(
-                view()
+                chrome::page_column()
                     .flex_shrink_0()
-                    .px_5()
                     .pt_4()
                     .pb_3()
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(icon::action(
-                        palette,
-                        "custom-place",
-                        "返回编排",
-                        icon::Lucide::ArrowLeft,
-                        move || active.set(BarTab::Layout),
-                    ))
-                    .child(settings_title("编辑组件"))
+                    .style_when(scale::narrow, |s| s.flex_col().items_stretch())
+                    .justify_between()
+                    .child(chrome::page_title(palette, "编辑组件"))
                     .child(
                         ::ui::form::Choice::new("custom-select", "当前组件")
                             .placeholder("请选择")
@@ -210,7 +213,7 @@ fn inspector(item: Instance) -> impl IntoElement {
             },
         )
     };
-    let mut tabs = option_group(palette);
+    let mut tabs = option_group(palette).flex_wrap().max_w_full();
     tabs = if preview.is_some() {
         tabs.child(option("tsx-properties", "属性", Tab::Bar))
     } else {
@@ -225,11 +228,12 @@ fn inspector(item: Instance) -> impl IntoElement {
     }
     view()
         .flex_1()
+        .w_full()
+        .items_center()
         .min_h_0()
         .child(
-            view()
+            chrome::page_column()
                 .flex_shrink_0()
-                .px_5()
                 .pb_3()
                 .gap_3()
                 .child(
@@ -237,6 +241,7 @@ fn inspector(item: Instance) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .flex_wrap()
                         .gap_2()
                         .child(tabs)
                         .child(labelled_button(
@@ -268,6 +273,7 @@ fn inspector(item: Instance) -> impl IntoElement {
 fn operations(item: Instance) -> impl IntoElement {
     let Instance { editor, id } = item;
     let remove = signal(false);
+    let trigger = element_ref();
     let operations = view()
         .flex_row()
         .flex_wrap()
@@ -280,50 +286,29 @@ fn operations(item: Instance) -> impl IntoElement {
             sharing::export(item)
         }))
         .child(view().flex_1())
-        .child(when(
-            move || !remove.get(),
-            move || {
-                command(palette, "删除")
-                    .spoken("删除当前组件")
-                    .variant(ButtonVariant::Danger)
-                    .test_id("custom-remove")
-                    .on_press(move || remove.set(true))
-            },
-        ))
-        .child(when(
-            move || remove.get(),
-            move || {
-                view()
-                    .flex_row()
-                    .gap_2()
-                    .child(tool("custom-cancel", "取消", move || remove.set(false)))
-                    .child(
-                        command(palette, "确认删除")
-                            .variant(ButtonVariant::Danger)
-                            .test_id("custom-confirm")
-                            .on_press(move || {
-                                editor.draft.update(|c| {
-                                    c.remove_custom(id);
-                                });
-                                editor.active.set(BarTab::Library);
-                                editor.message.set("已从草稿移除，保存后生效。".into());
-                            }),
-                    )
-            },
-        ));
+        .child(command(palette,"删除").test_id("custom-remove").focus_ref(trigger)
+            .spoken_fn(move ||format!("删除组件 {}",item.read(|w|w.name.clone())).into())
+            .variant(ButtonVariant::Danger).on_press(move ||remove.set(true)))
+        .child(when(move ||remove.get(),move || {
+            track_dialog();
+            chrome::danger_dialog(palette,chrome::Confirmation{
+                id:"custom-delete-dialog",
+                title:format!("删除组件「{}」？",item.read(|w|w.name.clone())).into(),
+                consequence:"组件及其顶栏位置将从草稿移除。保存前可重新加载，保存后无法撤销。来源授权保留。".into(),
+                cancel:"取消".into(),confirm:"删除组件".into(),
+            },move ||{remove.set(false);trigger.focus()},move ||{
+                editor.draft.update(|c|{ c.remove_custom(id); });
+                editor.leave(BarTab::Library);
+                editor.message.set("已从草稿移除，保存后生效。".into());
+            })
+        }));
     view()
         .gap_2()
         .p_3()
         .rounded_lg()
         .bg(move || palette().inset)
         .child(operations)
-        .child(note(move || {
-            if remove.get() {
-                "删除会同时移除顶栏中的组件，保存后生效。"
-            } else {
-                "导出含源码和来源名，不含授权。分享前请检查敏感内容。"
-            }
-        }))
+        .child(note("导出含源码和来源名，不含授权。分享前请检查敏感内容。"))
 }
 
 fn bindings(id: &'static str, append: impl Fn(&str) + 'static) -> impl IntoElement {
@@ -362,6 +347,7 @@ fn bindings(id: &'static str, append: impl Fn(&str) + 'static) -> impl IntoEleme
             move |key| append(&format!("{{{key}}}")),
         ),
     )
+    .stack_when_narrow()
     .help("添加到文字末尾")
     .divided(true)
 }
@@ -391,32 +377,20 @@ fn basic(item: Instance) -> impl IntoElement {
                         .child(super::bar_editor::sample(draft, move || widget, || None)),
                 ),
             )
-            .child(
-                setting_row(
-                    palette,
-                    "名称",
-                    field(
-                        "custom-name",
-                        "组件名称",
-                        move || item.read(|w| w.name.clone()),
-                        move |s| item.edit(|w| w.name = s.into()),
-                    ),
-                )
-                .divided(true),
-            )
-            .child(
-                setting_row(
-                    palette,
-                    "标签",
-                    field(
-                        "custom-label",
-                        "顶栏标签",
-                        move || item.read(|w| w.label.clone()),
-                        move |s| item.edit(|w| w.label = s.into()),
-                    ),
-                )
-                .divided(true),
-            )
+            .child(form_field(
+                "custom-name",
+                "组件名称",
+                None,
+                move || item.read(|w| w.name.clone()),
+                move |s| item.edit(|w| w.name = s.into()),
+            ))
+            .child(form_field(
+                "custom-label",
+                "顶栏标签",
+                None,
+                move || item.read(|w| w.label.clone()),
+                move |s| item.edit(|w| w.label = s.into()),
+            ))
             .child(bindings("custom-bind", move |s| {
                 item.edit(|w| w.label.push_str(s))
             }))
@@ -481,6 +455,7 @@ fn action(
             },
         ),
     )
+    .stack_when_narrow()
     .divided(true)
 }
 

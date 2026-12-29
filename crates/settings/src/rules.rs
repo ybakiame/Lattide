@@ -1,5 +1,5 @@
 use crate::ui::*;
-use ::ui::scaled_text;
+use ::ui::{chrome, scale, scaled_text};
 use lattide_config::{Config, Effects, Rule, Style};
 use nsh_core::prelude::*;
 
@@ -367,30 +367,37 @@ fn edit_dialog(
 ) -> impl IntoElement {
     let effects = signal(false);
     let error = signal(String::new());
-    let tabs = option_group(palette)
-        .child(option_button(
-            palette,
-            "rule-match",
-            "匹配与布局",
-            move || !effects.get(),
-            move || effects.set(false),
-        ))
-        .child(option_button(
-            palette,
-            "rule-effects",
-            "窗口效果",
-            move || effects.get(),
-            move || effects.set(true),
-        ));
+    track_dialog();
+    let tabs = chrome::segmented_bar(|| "规则设置".into(), palette, scale::radius)
+        .child(
+            chrome::segmented_tab(
+                || "匹配与布局".into(),
+                move || !effects.get(),
+                move || effects.set(false),
+                palette,
+                scale::radius,
+            )
+            .test_id("rule-match"),
+        )
+        .child(
+            chrome::segmented_tab(
+                || "窗口效果".into(),
+                move || effects.get(),
+                move || effects.set(true),
+                palette,
+                scale::radius,
+            )
+            .test_id("rule-effects"),
+        );
     let body = dynamic(move || {
         let show = effects.get();
-        settings_scroll(untracked(|| {
+        untracked(|| {
             if show {
                 crate::window_page::overrides(draft, target).into_element()
             } else {
                 matching(draft, target).into_element()
             }
-        }))
+        })
     });
     let apply = move || {
         let mut local = draft.get_untracked();
@@ -455,23 +462,32 @@ fn edit_dialog(
                 .child(named_button("取消", "rule-cancel", || false, close))
                 .child(named_button("确认", "rule-confirm", || true, apply)),
         );
-    editor_dialog("rule-dialog", title.into(), tabs, body, footer, close)
+    chrome::editor_dialog(palette, "rule-dialog", title, body, footer, close)
+        .size(chrome::EditorSize::Wide)
+        .header(tabs)
+        .reset_scroll_on(move || effects.get())
 }
 
 fn matching(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
     // The dialog owns this snapshot. Its target cannot move while editing.
     let card = match scope {
         App(i) => {
-            let exe = field(
+            let exe = form_field(
                 "exe",
                 "程序文件名",
+                None,
                 move || draft.with(|c| c.rules[i].exe.clone()),
                 move |s| draft.update(|c| c.rules[i].exe = s.into()),
             );
             let filter = move |id, label, title: bool| {
-                let input = field(
+                form_field(
                     id,
                     label,
+                    Some(if title {
+                        "留空匹配所有标题"
+                    } else {
+                        "精确匹配，留空不限"
+                    }),
                     move || {
                         draft.with(|c| {
                             let rule = &c.rules[i];
@@ -491,8 +507,7 @@ fn matching(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
                             *value = (!s.is_empty()).then(|| s.into());
                         })
                     },
-                );
-                setting_row(palette, label, input).divided(true)
+                )
             };
             section("规则匹配")
                 .description(move || {
@@ -503,20 +518,22 @@ fn matching(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
                         )
                     })
                 })
-                .child(setting_row(palette, "程序文件名", exe).divided(true))
-                .child(filter("rule-title", "标题包含", true).help("留空匹配所有标题"))
-                .child(filter("rule-class", "窗口类名", false).help("精确匹配，留空不限"))
+                .child(exe)
+                .child(filter("rule-title", "标题包含", true))
+                .child(filter("rule-class", "窗口类名", false))
         }
         Group(i) => {
-            let name = field(
+            let name = form_field(
                 "group-name",
                 "分组名称",
+                None,
                 move || draft.with(|c| c.groups[i].name.clone()),
                 move |s| draft.update(|c| c.groups[i].name = s.into()),
             );
-            let apps = field(
+            let apps = form_field(
                 "apps",
                 "程序列表",
+                Some("用逗号分隔多个 .exe 文件名"),
                 move || draft.with(|c| c.groups[i].apps.join(",")),
                 move |s| {
                     draft.update(|c| {
@@ -524,13 +541,7 @@ fn matching(draft: Signal<Config>, scope: Scope) -> impl IntoElement {
                     })
                 },
             );
-            section("分组匹配")
-                .child(setting_row(palette, "分组名称", name).divided(true))
-                .child(
-                    setting_row(palette, "程序列表", apps)
-                        .help("用逗号分隔多个 .exe 文件名")
-                        .divided(true),
-                )
+            section("分组匹配").child(name).child(apps)
         }
         Global => unreachable!(),
     };

@@ -523,14 +523,16 @@ pub(crate) fn auto_dialog(
         )
         .child(named_button("取消", "auto-cancel", || false, close))
         .child(named_button("确认", "auto-confirm", || true, apply));
-    editor_dialog(
+    track_dialog();
+    ::ui::chrome::editor_dialog(
+        palette,
         "auto-dialog",
-        if new { "新增编组" } else { "编辑编组" }.into(),
-        view(),
-        settings_scroll(body),
+        if new { "新增编组" } else { "编辑编组" },
+        body,
         footer,
         close,
     )
+    .size(::ui::chrome::EditorSize::Wide)
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ mod tests {
         let saved = c.edit(DEFAULT).unwrap();
         assert_eq!(Config::parse(&saved).unwrap(), c);
         let mut themed = original.clone();
-        themed.set_theme(Theme::Yunagi);
+        themed.set_theme(Theme::Graphite);
         c.set_appearance(themed.appearance());
         assert_ne!(c.panels, original.panels);
         c.panels = PanelSettings::default();
