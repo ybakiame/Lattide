@@ -3,7 +3,9 @@
 mod adaptive;
 mod geometry;
 mod grouping;
+mod handoff;
 pub use grouping::{DropMode, DropTarget};
+pub use handoff::FocusHandoff;
 #[cfg(test)]
 mod navigation_tests;
 mod pages;
@@ -279,6 +281,26 @@ impl Desktop {
             _ => self.strips[self.current].action(a, moving, &self.policy),
         }
         self.record_focus();
+    }
+    /// Change only the focused column. None rejects a missing target or invalid width.
+    pub fn set_focused_width(&mut self, width: u8) -> Option<bool> {
+        if !(20..=100).contains(&width) {
+            return None;
+        }
+        let strip = &mut self.strips[self.current];
+        let (i, _) = strip.position()?;
+        if strip.column_width(i) == width {
+            return Some(false);
+        }
+        strip.expanded = None;
+        if let Some(page) = &mut strip.adaptive {
+            page.set_width(i, width);
+        } else {
+            let col = &mut strip.cols[i];
+            col.pixels = None;
+            col.width = width;
+        }
+        Some(true)
     }
     pub fn set_width(&mut self, width: u8) {
         for s in &mut self.strips {

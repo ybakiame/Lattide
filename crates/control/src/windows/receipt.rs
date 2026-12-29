@@ -38,7 +38,17 @@ pub fn send(cmd: Command) -> Result<Receipt, String> {
     if Command::decode(cmd.code()) != Some(cmd) {
         return Err("桌面命令无效".into());
     }
-    Receipt::post(manager(), cmd.code())
+    let server = manager();
+    if matches!(cmd, Command::Workspace(_)) {
+        let pid = layout::owner(server);
+        if pid != 0 {
+            // Let the foreground panel hand activation to the layout manager.
+            unsafe {
+                AllowSetForegroundWindow(pid);
+            }
+        }
+    }
+    Receipt::post(server, cmd.code())
 }
 
 impl Receipt {

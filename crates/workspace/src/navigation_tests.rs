@@ -259,3 +259,31 @@ fn overview_jump_after_tab_rebuild_preserves_columns_and_scroll() {
     assert_eq!(d.strips[0].cols.len(), 3);
     assert!(d.strips[0].cols.iter().all(|column| column.width == 50));
 }
+
+#[test]
+fn direct_width_changes_only_the_focused_column_and_resumes_the_cycle() {
+    let mut d = Desktop::default();
+    assert_eq!(d.set_focused_width(33), None);
+    d.add(1, 50);
+    d.add(2, 50);
+    d.add_at(3, 50, 0, Placement::Stack, true);
+    assert_eq!(d.set_focused_width(19), None);
+    assert_eq!(d.set_focused_width(101), None);
+    assert_eq!(d.set_focused_width(67), Some(true));
+    assert_eq!(d.set_focused_width(67), Some(false));
+    assert_eq!(
+        d.snapshot().iter().map(|w| w.width).collect::<Vec<_>>(),
+        [50, 67, 67]
+    );
+    d.command(Width, false);
+    assert_eq!(d.snapshot()[2].width, 100);
+    d.set_adaptive(true);
+    assert_eq!(d.set_focused_width(33), Some(true));
+    assert_eq!(d.snapshot()[2].width, 33);
+    assert_eq!(d.layout(AREA, 10)[2].rect[2], 320);
+    assert_eq!(d.set_focused_width(100), Some(true));
+    assert_eq!(d.set_focused_width(100), Some(false));
+    assert_eq!(d.snapshot()[0].width, 25);
+    d.set_adaptive(false);
+    assert_eq!(d.snapshot()[2].width, 100);
+}

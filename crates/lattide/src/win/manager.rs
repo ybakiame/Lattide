@@ -15,7 +15,40 @@ fn restore_selection(desk: &mut Desktop, focus: usize, expanded: bool) {
         desk.command(Action::Maximize, false);
     }
 }
+fn set_width(desk: &mut Desktop, active: Option<usize>, width: u8) -> Outcome {
+    if active != desk.focused() {
+        return Outcome::Rejected;
+    }
+    match desk.set_focused_width(width) {
+        Some(true) => Outcome::Applied,
+        Some(false) => Outcome::Unchanged,
+        None => Outcome::Rejected,
+    }
+}
+
+#[test]
+fn direct_width_requires_the_active_tile() {
+    let mut desk = Desktop::default();
+    assert_eq!(set_width(&mut desk, None, 50), Outcome::Rejected);
+    desk.add(1, 50);
+    assert_eq!(set_width(&mut desk, Some(2), 67), Outcome::Rejected);
+    assert_eq!(set_width(&mut desk, None, 67), Outcome::Rejected);
+    assert_eq!(set_width(&mut desk, Some(1), 67), Outcome::Applied);
+    assert_eq!(desk.snapshot()[0].width, 67);
+    assert_eq!(set_width(&mut desk, Some(1), 67), Outcome::Unchanged);
+}
+
+fn last_input() -> Option<u32> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    (unsafe { GetLastInputInfo(&mut info) } != 0).then_some(info.dwTime)
+}
+
 struct Manager {
+    handoff: lattide_workspace::FocusHandoff,
     config: Config,
     desk: Desktop,
     desktops: virtual_desktops::Desktops,
@@ -201,6 +234,21 @@ impl Manager {
                     SetForegroundWindow(GetShellWindow());
                 }
             }
+            return;
+        }
+        if self.handoff.restoring_parked(
+            &self.desk,
+            fg,
+            self.life.away.get(&fg).map(|a| a.slot.workspace),
+            last_input(),
+            Instant::now(),
+        ) {
+            // Retry after the panel closes, even if the first activation was
+            // refused. Never feed a restored off-screen HWND to Desktop::focus.
+            if self.last_fg != fg {
+                self.activate_workspace(true);
+            }
+            self.last_fg = unsafe { GetForegroundWindow() } as usize;
             return;
         }
         if added && self.life.identity.contains_key(&fg) {
@@ -531,6 +579,14 @@ impl Manager {
                 self.apply_layout(Workspace(usize::from(n)), false);
                 return Outcome::Applied;
             }
+            Request::SetWidth(width) => {
+                let active = self
+                    .active_client()
+                    .filter(|&id| unsafe { IsIconic(id as HWND) == 0 });
+                // The request loop schedules a render and snapshot. Navigating
+                // here would activate the client and steal the panel's focus.
+                return set_width(&mut self.desk, active, width);
+            }
             Request::Width => {
                 if self.desk.focused().is_none() {
                     return Outcome::Rejected;
@@ -579,7 +635,7 @@ impl Manager {
             33 | 34 => {
                 self.sync_layout();
                 self.desk.turn_page(self.area(), self.config.gap, key == 34);
-                self.finish_navigation();
+                self.finish_navigation(false);
                 return true;
             }
             b'H' => Left,
@@ -616,12 +672,23 @@ impl Manager {
             self.desk.command(Workspace(n), false);
             return;
         }
+        let previous = self.desk.current;
         self.desk.command(action, move_window);
-        self.finish_navigation();
+        if self.desk.current != previous {
+            self.life.pending_focus = None;
+            self.handoff
+                .begin(self.desk.current, last_input(), Instant::now());
+        }
+        self.finish_navigation(self.desk.current != previous);
     }
 
-    fn finish_navigation(&mut self) {
+    fn finish_navigation(&mut self, switched: bool) {
         self.render(Instant::now(), true);
+        self.activate_workspace(switched);
+        self.last_fg = unsafe { GetForegroundWindow() } as usize;
+    }
+
+    fn activate_workspace(&self, switched: bool) {
         if let Some(i) = self.desk.focused().or_else(|| {
             self.life.away.iter().find_map(|(&id, a)| {
                 (!a.suspended && a.slot.workspace == self.desk.current).then_some(id)
@@ -630,15 +697,15 @@ impl Manager {
             unsafe {
                 SetForegroundWindow(i as HWND);
             }
-        } else if self
-            .clients
-            .contains_key(&(unsafe { GetForegroundWindow() } as usize))
+        } else if switched
+            || self
+                .clients
+                .contains_key(&(unsafe { GetForegroundWindow() } as usize))
         {
             unsafe {
                 SetForegroundWindow(GetShellWindow());
             }
         }
-        self.last_fg = unsafe { GetForegroundWindow() } as usize;
     }
 }
 impl Drop for Manager {
@@ -672,6 +739,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         bar: None,
         tabs: Default::default(),
         guard: Guard::start()?,
+        handoff: Default::default(),
         last_fg: 0,
         warning: false,
         paused: false,
@@ -776,7 +844,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             if let Some(h) = &mut health {
                 h.sample(m.clients.len(), if resumed { "resume" } else { "sample" });
             }
-            let focus = m.desk.focused();
+            let focus = m.active_client();
             let effects = focus.map(|id| {
                 m.life.identity[&id]
                     .resolve(&m.config, &m.clients[&id].name)
@@ -835,6 +903,7 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         bar: Some(bar::Bar::new(false)?),
         tabs: Default::default(),
         guard: Guard::start()?,
+        handoff: Default::default(),
         last_fg: 0,
         warning: false,
         paused: false,
@@ -929,6 +998,23 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         return Err("IPC vs bar".into());
     }
     println!("PASS bar, keyboard and command agree on workspace and columns");
+    // Emulate an unmanaged foreground panel disappearing and Windows
+    // reactivating the previous client after receipt delivery.
+    for destination in [2, 1] {
+        let outgoing = m.desk.focused().unwrap();
+        m.reconcile(ids.to_vec(), 0);
+        if m.execute(Operation::Command(Request::Workspace(destination))) != Outcome::Applied {
+            return Err("panel workspace dispatch".into());
+        }
+        m.reconcile(ids.to_vec(), outgoing);
+        if m.desk.current != usize::from(destination)
+            || m.desk.focused().is_some() != (destination == 1)
+        {
+            return Err("panel close restored the outgoing workspace".into());
+        }
+        m.dispatch(Request::Workspace(0));
+    }
+    println!("PASS panel focus handoff to empty and occupied workspaces");
     probe::until("return", || {
         !parked(ids[0]) && !parked(ids[1]) && parked(ids[2])
     })?;

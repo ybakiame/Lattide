@@ -14,26 +14,35 @@ pub(super) fn placement(p: lattide_config::Placement) -> lattide_workspace::Plac
 }
 
 impl Manager {
+    // The switcher and control center borrow keyboard focus from the managed
+    // window. Do not silently target the last tiled column behind a float.
+    pub(super) fn active_client(&self) -> Option<usize> {
+        let foreground = self.last_fg;
+        let floating = |id: &usize| {
+            self.life.away.get(id).is_some_and(|a| {
+                a.slot.workspace == self.desk.current && !a.suspended && a.floating.is_some()
+            })
+        };
+        if floating(&foreground) {
+            return Some(foreground);
+        }
+        if !self.clients.contains_key(&foreground)
+            && let Some(id) = self.life.last_client.filter(floating)
+            && (self
+                .bar
+                .as_ref()
+                .is_some_and(|bar| bar.owns_panel(pid(foreground as HWND)))
+                || exe(foreground as HWND)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("lattide-settings.exe")))
+        {
+            return Some(id);
+        }
+        self.desk.focused()
+    }
+
     pub(super) fn layout_snapshot(&self) -> Layout {
         let current = self.desk.current;
-        // Opening a selector lends it keyboard focus. Preserve the active
-        // floating client in the snapshot while the selector is foreground.
-        let foreground = if self
-            .bar
-            .as_ref()
-            .is_some_and(|bar| bar.owns_panel(pid(self.last_fg as HWND)))
-        {
-            self.life.last_client.unwrap_or(self.last_fg)
-        } else {
-            self.last_fg
-        };
-        let active = self
-            .life
-            .away
-            .get(&foreground)
-            .filter(|a| a.slot.workspace == current && !a.suspended)
-            .map(|_| foreground)
-            .or_else(|| self.desk.focused());
+        let active = self.active_client();
         let mut windows: Vec<_> = self
             .desk
             .snapshot()
@@ -99,6 +108,7 @@ impl Manager {
         {
             return;
         }
+        self.handoff.cancel();
         if let Some(a) = self.life.away.get(&id) {
             if a.suspended {
                 if unsafe { IsIconic(id as HWND) != 0 } {

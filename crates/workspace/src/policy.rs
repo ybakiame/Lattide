@@ -112,7 +112,7 @@ impl Desktop {
                         selected: id == c.selected,
                         focused: s.focus == Some(id),
                         expanded: s.expanded == Some(id),
-                        width: c.width,
+                        width: s.column_width(column),
                     });
                 }
             }

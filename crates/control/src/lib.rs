@@ -33,6 +33,7 @@ pub enum Command {
     Shortcuts,
     ToggleEffects,
     Width,
+    SetWidth(u8),
     Overview,
 }
 impl Command {
@@ -45,6 +46,7 @@ impl Command {
             Self::Shortcuts => 304,
             Self::ToggleEffects => 305,
             Self::Width => 306,
+            Self::SetWidth(percent) => 400 + usize::from(percent),
             Self::Overview => 307,
         }
     }
@@ -57,6 +59,7 @@ impl Command {
             304 => Self::Shortcuts,
             305 => Self::ToggleEffects,
             306 => Self::Width,
+            420..=500 => Self::SetWidth((code - 400) as u8),
             307 => Self::Overview,
             _ => return None,
         })
@@ -110,10 +113,18 @@ pub fn send(_: Command) -> Result<Receipt, String> {
 
 #[test]
 fn protocol() {
+    assert_eq!(Command::Width.code(), 306);
+    for n in 0..=u8::MAX {
+        let cmd = Command::SetWidth(n);
+        assert_eq!(
+            Command::decode(cmd.code()),
+            (20..=100).contains(&n).then_some(cmd)
+        );
+    }
     for code in 0..=512 {
         assert_eq!(
             Command::decode(code).map(Command::code),
-            matches!(code,1..=9|301..=307).then_some(code)
+            matches!(code,1..=9|301..=307|420..=500).then_some(code)
         );
     }
 }

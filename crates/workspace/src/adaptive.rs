@@ -10,9 +10,34 @@ pub(super) struct Adaptive {
 
 #[derive(Default, Debug)]
 struct Split {
-    pixels: Option<i32>,
-    width: Option<u8>,
+    width: Option<SplitWidth>,
     upper: Option<i32>,
+}
+
+// Preserve the requested preset on the side it belongs to. The opposite
+// side still needs its minimum space, even with a 100% preset.
+#[derive(Clone, Copy, Debug)]
+enum SplitWidth {
+    Left(u8),
+    Right(u8),
+    Drag { pixels: i32, percent: u8 },
+}
+
+impl SplitWidth {
+    fn percent(self, left: bool) -> u8 {
+        match self {
+            Self::Left(w) if left => w,
+            Self::Right(w) if !left => w,
+            Self::Left(w) | Self::Right(w) => 100 - w.clamp(25, 75),
+            Self::Drag { percent, .. } => {
+                if left {
+                    percent
+                } else {
+                    100 - percent
+                }
+            }
+        }
+    }
 }
 
 impl Desktop {
@@ -36,10 +61,24 @@ fn split(request: i32, available: i32) -> i32 {
 }
 
 impl Adaptive {
+    // Both cells on the right share the complement of the left split.
+    pub fn set_width(&mut self, index: usize, width: u8) {
+        let first = index / PAGE * PAGE;
+        let split = self.pages.entry(first).or_default();
+        split.width = Some(if index == first {
+            SplitWidth::Left(width)
+        } else {
+            SplitWidth::Right(width)
+        });
+    }
+
     pub fn cycle(&mut self, first: usize, width: u8, policy: &Policy) {
         let split = self.pages.entry(first).or_default();
-        split.width = Some(policy.next_width(split.width.unwrap_or(width)));
-        split.pixels = None;
+        let current = match split.width {
+            None | Some(SplitWidth::Drag { .. }) => width,
+            Some(w) => w.percent(true),
+        };
+        split.width = Some(SplitWidth::Left(policy.next_width(current)));
     }
 
     /// X and width are the actual cell. Y and height include the two outer
@@ -53,9 +92,12 @@ impl Adaptive {
             return [x + g, y, m.usable, h];
         }
         let settings = self.pages.get(&first);
-        let request = settings
-            .and_then(|p| p.pixels.or_else(|| p.width.map(|w| m.percent(w))))
-            .unwrap_or_else(|| m.width(&s.cols[first]));
+        let request = match settings.and_then(|p| p.width) {
+            None => m.width(&s.cols[first]),
+            Some(SplitWidth::Drag { pixels, .. }) => pixels,
+            Some(SplitWidth::Left(w)) => m.percent(w),
+            Some(SplitWidth::Right(w)) => m.usable - g - m.percent(w),
+        };
         let left = split(request, m.usable - g);
         if index == first {
             return [x + g, y, left, h];
@@ -78,6 +120,18 @@ impl Adaptive {
     }
 }
 impl Strip {
+    pub(super) fn column_width(&self, index: usize) -> u8 {
+        let Some(page) = &self.adaptive else {
+            return self.cols[index].width;
+        };
+        let first = index / PAGE * PAGE;
+        page.pages
+            .get(&first)
+            .and_then(|s| s.width)
+            .unwrap_or(SplitWidth::Left(self.cols[first].width))
+            .percent(index == first)
+    }
+
     /// Return the local partition height when an internal stack boundary
     /// still needs resizing. All adaptive measurements expire on mode exit.
     pub(super) fn resize_adaptive(
@@ -109,8 +163,9 @@ impl Strip {
             } else {
                 m.usable - g - end[2]
             };
-            p.pixels = Some(w);
-            p.width = None;
+            let left = split(w, m.usable - g);
+            let percent = ((left + g) * 100 / (m.usable + g)).clamp(25, 75) as u8;
+            p.width = Some(SplitWidth::Drag { pixels: w, percent });
         }
         if count == 3 && start[3] != end[3] {
             let c = &self.cols[i];
@@ -193,6 +248,10 @@ mod tests {
         d.commit_drag(2, top, [310, 50, 590, 490], AREA, 10, false);
         d.set_adaptive(true);
         let page = d.layout(AREA, 10);
+        assert_eq!(
+            d.snapshot().iter().map(|w| w.width).collect::<Vec<_>>(),
+            [40, 60, 60]
+        );
         assert_eq!(page[0].rect, [-90, 50, 390, 790]);
         assert_eq!(page[1].rect, [310, 50, 590, 490]);
         assert_eq!(page[2].rect, [310, 550, 590, 290]);
