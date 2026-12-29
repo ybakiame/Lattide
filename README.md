@@ -1,6 +1,6 @@
 # Lattide
 
-**Lattide 是 Windows 原生滚动平铺引擎，默认主题 Minamo 以半透明材质和流畅的横向过渡呈现水面光影。**
+**Lattide 是 Windows 原生滚动平铺引擎，默认采用海盐蓝配色、柔和视觉风格和紧凑界面密度。**
 
 *A customizable Windows desktop with scrollable tiling, focus-aware effects, and composable panels.*
 
@@ -14,7 +14,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 **v0.1 试用范围**　Windows 11 x64，管理主显示器。已支持独立列标签、程序自动编组、可排序的窗口概览和顶栏左、中、右三区编排。关闭顶栏后平铺、列标签和快捷键仍可用。
 
-在「设置 → 桌面 → 主题」预览桌面、调整强调色与底色，点击「保存」应用。拾色器支持输入或粘贴 `#RRGGBB` 或 `RRGGBB`。可以[查看变更、撤销或还原主题](docs/configuration.md#桌面预设)。**Minamo（水面）** 使用青绿色点缀和配置中的窗口动效。**Yunagi（夕凪）** 使用深色背景与淡紫色点缀，关闭窗口过渡。切换主题同步更新状态栏、列标签、设置界面以及未手动覆盖的窗口描边色，同时保留布局、应用规则和自定义动画时长。
+在「设置 → 桌面 → 主题」预览桌面、切换配色、视觉风格与密度、调整设置文字大小，点击「保存」应用。拾色器支持输入或粘贴 `#RRGGBB` 或 `RRGGBB`。可以[查看变更、撤销或还原主题](docs/configuration.md#桌面预设)。「窗口动效」可独立开关，关闭后保留已设置的时长。切换主题同步更新状态栏、列标签、设置界面以及未手动覆盖的窗口描边色，同时保留布局、应用规则和自定义动画时长。
 
 ## 在 Windows 11 x64 试用
 
@@ -73,7 +73,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 在「桌面设置 → 布局 → 列宽」中添加、编辑或调整档位顺序，保存后控制中心和 **Ctrl+Alt+R** 共用这份列表。控制中心高亮当前列宽，点选百分比即可连续试调。
 
-点击顶栏的 LT 打开启动器，点击工作区编号切换，右键打开设置。点击时钟查看日历。控制中心显示当前工作区和窗口数，可切换工作区、点选平铺列宽或为本次运行暂停全部工作区的窗口效果。还可以调节系统默认输出音量，在「设置 → 状态栏」中也可以把「音量」单独放到顶栏。鼠标悬停在音量组件或面板的音量调节区时，滚轮默认每格调节 5 个百分点，可在「编排 → 音量」修改。
+点击顶栏的 LT 打开启动器，点击工作区编号切换，右键打开设置。点击时钟查看日历。控制中心显示当前工作区和窗口数，可切换工作区、点选平铺列宽或为本次运行暂停全部工作区的窗口效果。要调节系统默认输出音量，可在「设置 → 状态栏」中把「音量」放到顶栏。鼠标悬停在音量组件或面板的音量调节区时，滚轮默认每格调节 5 个百分点，可在「编排 → 音量」修改。
 
 点击顶栏的窗口标题，按 ↑ ↓ 在当前工作区选窗，按 Enter 切换。点击「左」或「右」将列表固定在对应侧边，切换工作区时列表跟随更新。点击「中」改为居中弹窗。按 **Ctrl+Alt+O** 打开跨工作区概览。「设置 → 状态栏 → 编排 → 窗口标题 → 点击窗口标题」可以更改标题的默认操作。
 
@@ -133,7 +133,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 ## 退出和恢复
 
-按 `Ctrl+Alt+Q` 或在设置左下角点击「退出 Lattide」，管理器会尝试恢复窗口原来的位置和样式。直接关闭设置窗口会让管理器继续运行。
+按 `Ctrl+Alt+Q` 或在设置侧栏底部或窄窗导航菜单中点击「退出 Lattide」并确认，管理器会尝试恢复窗口原来的位置和样式。直接关闭设置窗口会让管理器继续运行。
 
 如果管理器意外退出，先等待守护进程恢复窗口。若仍有窗口留在屏幕外，确认管理器已退出，在程序目录的 PowerShell 中运行以下命令。
 
@@ -149,7 +149,9 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 
 设置程序使用 `nsh 0.11.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin`。
 
-测试前先正常退出正在运行的管理器，逐项运行桌面检查。
+`settings-visual.ps1` 仅启动临时目录中的设置程序副本，使用独立配置和 Windows UI 自动化，截取 1024pt 与 390pt 窗口下的明暗页面、125% 文字、校验和确认状态。无需启动或停止管理器。
+
+需要启动测试管理器的桌面检查请先正常退出正在运行的管理器，逐项运行。
 
 `settings-smoke.ps1` 使用临时配置，默认在 `.tmp/artifacts/screenshots/settings/` 保存明暗两套设置截图。可用 `-Screenshots` 指定输出目录。长页面按可见高度分段保存，文件名包含子页标识、续图序号和明暗模式。
 
@@ -169,6 +171,7 @@ cargo build --locked --workspace --release
 .\tools\widget-editor-smoke.ps1 -Bin .\target\release
 .\tools\studio-smoke.ps1 -Bin .\target\release
 .\tools\tsx-smoke.ps1 -Bin .\target\release
+.\tools\settings-visual.ps1 -Bin .\target\release -Screenshots .\.tmp\artifacts\screenshots\visual
 .\tools\settings-smoke.ps1 -Bin .\target\release
 .\tools\shortcuts-smoke.ps1 -Bin .\target\release
 ```
