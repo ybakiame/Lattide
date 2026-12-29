@@ -48,8 +48,26 @@ pub struct Anchor {
     pub right: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DockPosition {
+    #[default]
+    Anchor,
+    Left,
+    Center,
+    Right,
+}
+
+impl DockPosition {
+    pub fn pinned(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+    pub fn initial(sidebar: bool) -> Self {
+        if sidebar { Self::Right } else { Self::Anchor }
+    }
+}
+
 impl Anchor {
-    pub fn place(self, panel: Panel, pinned: bool, settings: PanelSettings) -> [f32; 4] {
+    pub fn place(self, panel: Panel, position: DockPosition, settings: PanelSettings) -> [f32; 4] {
         let w = panel.width(settings.width);
         let h = match panel {
             Panel::Switcher | Panel::Custom(..) => 484.,
@@ -64,8 +82,20 @@ impl Anchor {
         let width = (self.right - side - left).clamp(1., w);
         let height = (self.bottom - gap - top).max(1.);
         let end = (self.right - side - width).max(left);
-        if pinned && matches!(panel, Panel::Switcher | Panel::Custom(..)) {
-            [end, top, width, height]
+        if panel == Panel::Switcher && position == DockPosition::Center {
+            let h = height.min(h);
+            [(left + end) / 2., top + (height - h) / 2., width, h]
+        } else if position.pinned() && matches!(panel, Panel::Switcher | Panel::Custom(..)) {
+            [
+                if position == DockPosition::Left {
+                    left
+                } else {
+                    end
+                },
+                top,
+                width,
+                height,
+            ]
         } else {
             [
                 (self.center - width / 2.).clamp(left, end),
@@ -89,23 +119,37 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
         right: 1620.,
     };
     assert_eq!(
-        a.place(Panel::Switcher, false, style),
+        a.place(Panel::Switcher, DockPosition::Anchor, style),
         [610., 68., 420., 484.]
     );
     a.center = 40.;
-    assert_eq!(a.place(Panel::Switcher, false, style)[0], 28.);
     assert_eq!(
-        a.place(Panel::Switcher, true, style),
+        a.place(Panel::Switcher, DockPosition::Anchor, style)[0],
+        28.
+    );
+    assert_eq!(
+        a.place(Panel::Switcher, DockPosition::Right, style),
         [1192., 68., 420., 864.]
     );
-    a.center = 1610.;
-    assert_eq!(a.place(Panel::Switcher, false, style)[0], 1192.);
     assert_eq!(
-        a.place(Panel::Calendar, false, style),
+        a.place(Panel::Switcher, DockPosition::Left, style),
+        [28., 68., 420., 864.]
+    );
+    assert_eq!(
+        a.place(Panel::Switcher, DockPosition::Center, style),
+        [610., 258., 420., 484.]
+    );
+    a.center = 1610.;
+    assert_eq!(
+        a.place(Panel::Switcher, DockPosition::Anchor, style)[0],
+        1192.
+    );
+    assert_eq!(
+        a.place(Panel::Calendar, DockPosition::Anchor, style),
         [1248., 68., 364., 336.]
     );
     assert_eq!(
-        a.place(Panel::Volume, false, style),
+        a.place(Panel::Volume, DockPosition::Anchor, style),
         [1252., 68., 360., 96.]
     );
     let mut custom = PanelSettings {
@@ -114,26 +158,26 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
         accent_line: true,
     };
     assert_eq!(
-        a.place(Panel::Switcher, true, custom),
+        a.place(Panel::Switcher, DockPosition::Right, custom),
         [1120., 84., 476., 832.]
     );
     assert_eq!(
-        a.place(Panel::Volume, false, custom),
+        a.place(Panel::Volume, DockPosition::Anchor, custom),
         [1180., 84., 416., 96.]
     );
     custom.width = PanelWidth::Compact;
     assert_eq!(
-        a.place(Panel::Calendar, false, custom),
+        a.place(Panel::Calendar, DockPosition::Anchor, custom),
         [1264., 84., 332., 336.]
     );
     a.right = 340.;
     assert_eq!(
-        a.place(Panel::Switcher, true, custom),
+        a.place(Panel::Switcher, DockPosition::Right, custom),
         [30., 84., 300., 832.]
     );
     a.bottom = 370.;
     assert_eq!(
-        a.place(Panel::Switcher, false, style),
+        a.place(Panel::Switcher, DockPosition::Anchor, style),
         [28., 68., 304., 294.]
     );
 }

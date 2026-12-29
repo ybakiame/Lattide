@@ -77,111 +77,282 @@ pub(super) fn centering(draft: Signal<Config>) -> impl IntoElement {
 }
 
 pub(super) fn presets(draft: Signal<Config>) -> impl IntoElement {
-    let selected = signal(0usize);
+    use ::ui::button::{ButtonVariant, button, surface_button};
+    use ::ui::scaled_text;
+    let editing = signal_with(None::<(usize, ElementRef)>, SignalEquals::Never);
+    let add = element_ref();
     let count = move || draft.with(|c| c.width_presets.len());
-    let at = move || selected.get().min(count().saturating_sub(1));
-    let add = move || {
-        draft.update(|c| {
-            if let Some(w) = (20..=100).find(|w| !c.width_presets.contains(w)) {
-                c.width_presets.push(w);
-            }
-        });
-        selected.set(count() - 1)
-    };
-    let remove = move || {
-        let i = at();
-        draft.update(|c| {
-            if c.width_presets.len() > 1 {
-                c.width_presets.remove(i);
-            }
-        });
-        selected.set(i.min(count() - 1))
-    };
-    let reorder = move |delta: isize| {
-        let i = at();
-        if let Some(j) = i.checked_add_signed(delta).filter(|j| *j < count()) {
-            draft.update(|c| c.width_presets.swap(i, j));
-            selected.set(j);
-        }
-    };
-    let tools = view()
-        .flex_row()
-        .gap_1p5()
-        .child(named_button(
-            "上一档",
-            "preset-back",
-            || false,
-            move || selected.set((at() + count() - 1) % count()),
-        ))
-        .child(named_button(
-            "下一档",
-            "preset-next",
-            || false,
-            move || selected.set((at() + 1) % count()),
-        ))
-        .child(when(
-            move || count() < 81,
-            move || named_button("新增", "preset-add", || false, add),
-        ))
-        .child(when(
-            move || count() > 1,
-            move || named_button("删除", "preset-remove", || false, remove),
-        ));
-    section("列宽预设")
-        .description("切换列宽时按顺序循环")
+    let rows = each(
+        move || (0..count()).collect::<Vec<_>>(),
+        |&i| i,
+        move |slot, _| {
+            let i = slot.get();
+            let width = move || draft.with(|c| c.width_presets.get(i).copied().unwrap_or_default());
+            let edit = element_ref();
+            let shift = move |delta: isize| {
+                draft.update(|c| {
+                    if let Some(j) = i
+                        .checked_add_signed(delta)
+                        .filter(|&j| j < c.width_presets.len())
+                    {
+                        c.width_presets.swap(i, j);
+                    }
+                });
+            };
+            let action = move |key: &str, label: &'static str| {
+                button(palette, label)
+                    .test_id(format!("preset-{key}-{i}"))
+                    .spoken(format!("{label}第 {} 档", i + 1))
+                    .variant(ButtonVariant::Ghost)
+            };
+            view()
+                .flex_row()
+                .items_center()
+                .px_3()
+                .py_2p5()
+                .gap_1()
+                .border_t_1()
+                .border_color(move || palette().hairline)
+                .child(
+                    surface_button(palette)
+                        .test_id(format!("preset-edit-{i}"))
+                        .spoken(move || format!("编辑第 {} 档，列宽 {}%", i + 1, width()).into())
+                        .flex_1()
+                        .height(40.)
+                        .padding(8., 0.)
+                        .gap(12.)
+                        .border_width(|| 0.)
+                        .focus_ref(edit)
+                        .child(
+                            view().w(px(20.)).child(
+                                text(format!("{}", i + 1))
+                                    .tabular_nums()
+                                    .text_size(scaled_text(14.))
+                                    .text_color(move || palette().muted),
+                            ),
+                        )
+                        .child(
+                            view().w(px(50.)).child(
+                                text(move || format!("{}%", width()))
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(scaled_text(15.))
+                                    .text_color(move || palette().text),
+                            ),
+                        )
+                        .child(view().flex_1().min_w_0().child(width_bar(width)))
+                        .child(
+                            text("编辑")
+                                .text_size(scaled_text(14.))
+                                .text_color(move || palette().primary),
+                        )
+                        .on_press(move || editing.set(Some((i, edit)))),
+                )
+                .child(
+                    action("up", "上移")
+                        .disabled(move || i == 0)
+                        .on_press(move || shift(-1)),
+                )
+                .child(
+                    action("down", "下移")
+                        .disabled(move || i + 1 >= count())
+                        .on_press(move || shift(1)),
+                )
+                .child(
+                    action("remove", "删除")
+                        .variant(ButtonVariant::Danger)
+                        .disabled(move || count() <= 1)
+                        .on_press(move || {
+                            draft.update(|c| {
+                                if c.width_presets.len() > 1 {
+                                    c.width_presets.remove(i);
+                                }
+                            })
+                        }),
+                )
+        },
+    );
+    view()
         .child(
-            setting_row(
-                palette,
-                move || format!("第 {} 档，共 {} 档", at() + 1, count()),
-                tools,
-            )
-            .divided(true),
+            section("列宽预设")
+                .description("切换列宽时按顺序循环")
+                .trailing(
+                    button(palette, "新增档位")
+                        .test_id("preset-add")
+                        .focus_ref(add)
+                        .disabled(move || count() >= 81)
+                        .on_press(move || editing.set(Some((count(), add)))),
+                )
+                .child(rows),
         )
-        .child(slider(
-            "preset-width",
-            "预设宽度",
-            (20., 100., 1.),
-            "%",
-            move || {
-                let i = at();
-                draft.with(|c| c.width_presets[i] as u16)
-            },
-            move |n| {
-                let i = at();
-                draft.update(|c| c.width_presets[i] = n as u8)
-            },
-        ))
+        .child(dynamic(move || {
+            let (i, trigger) = editing.get()?;
+            Some(untracked(|| {
+                preset_dialog(draft, i, move || {
+                    editing.set(None);
+                    trigger.focus();
+                })
+            }))
+        }))
+}
+
+fn width_bar(width: impl Fn() -> u8 + 'static) -> impl IntoElement {
+    view()
+        .h(px(6.))
+        .rounded(px(3.))
+        .bg(move || palette().hairline)
         .child(
-            setting_row(
-                palette,
-                "循环顺序",
+            view()
+                .h_full()
+                .rounded(px(3.))
+                .bg(move || palette().primary)
+                .w(move || relative(f32::from(width()) / 100.)),
+        )
+}
+
+fn preset_dialog(
+    draft: Signal<Config>,
+    i: usize,
+    close: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    use ::ui::{button::button, motion, scaled_text};
+    let widths = draft.with(|c| c.width_presets.clone());
+    let new = i == widths.len();
+    let initial = widths
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| (20..=100).find(|w| !widths.contains(w)).unwrap());
+    // Keep the last valid preview while the user is replacing the input.
+    let input = signal(initial.to_string());
+    let width = signal(initial);
+    let error = computed(move || {
+        let Ok(n @ 20..=100) = input.get().trim().parse::<u8>() else {
+            return "请输入 20 到 100 之间的整数";
+        };
+        if widths.iter().enumerate().any(|(j, &w)| j != i && w == n) {
+            return "已有相同列宽，请选择其他数值";
+        }
+        ""
+    });
+    let invalid = move || !error.get().is_empty();
+    let confirm = move || {
+        if invalid() {
+            return;
+        }
+        draft.update(|c| {
+            if new {
+                c.width_presets.push(width.get());
+            } else {
+                c.width_presets[i] = width.get();
+            }
+        });
+        close();
+    };
+    let set = move |n: f64| {
+        width.set(n as u8);
+        input.set(width.get().to_string());
+    };
+    let slider = ::ui::slider(
+        (20., 100., 1.),
+        move || f64::from(width.get()),
+        || false,
+        || "预设宽度".into(),
+        set,
+        set,
+        ::ui::SliderStyle {
+            colors: || ::ui::slider_colors(palette()),
+            thickness: 6.,
+            duration: || motion::duration(motion::FAST_MS, reduce_motion()),
+        },
+    );
+    let body = scroll().flex_1().child(
+        view()
+            .px_5()
+            .py_3()
+            .gap_3()
+            .child(
                 view()
                     .flex_row()
-                    .gap_1p5()
-                    .child(when(
-                        move || at() > 0,
-                        move || {
-                            named_button("向前移", "preset-earlier", || false, move || reorder(-1))
-                        },
-                    ))
-                    .child(when(
-                        move || at() + 1 < count(),
-                        move || {
-                            named_button("向后移", "preset-later", || false, move || reorder(1))
-                        },
-                    )),
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        text("预设宽度")
+                            .text_size(scaled_text(15.))
+                            .text_color(move || palette().text),
+                    )
+                    .child(view().flex_1().px_2().child(width_bar(move || width.get())))
+                    .child(
+                        ::ui::input::input(palette, "预设宽度百分比")
+                            .test_id("preset-input")
+                            .auto_correct(false)
+                            .width(84.)
+                            .value(move || input.get())
+                            .invalid(invalid)
+                            .on_change(move |s| {
+                                input.set(s.to_owned());
+                                if let Ok(n @ 20..=100) = s.trim().parse::<u8>() {
+                                    width.set(n);
+                                }
+                            })
+                            .on_submit(move |_| confirm()),
+                    )
+                    .child(
+                        text("%")
+                            .text_size(scaled_text(15.))
+                            .text_color(move || palette().muted),
+                    ),
             )
-            .help(move || {
-                draft.with(|c| {
-                    c.width_presets
-                        .iter()
-                        .map(|w| format!("{w}%"))
-                        .collect::<Vec<_>>()
-                        .join(" → ")
+            .child(
+                view()
+                    .role(AccessibilityRole::Group)
+                    .test_id("preset-width")
+                    .child(slider),
+            )
+            .child(
+                text(move || {
+                    if invalid() {
+                        error.get()
+                    } else {
+                        "范围 20%–100%"
+                    }
                 })
-            })
-            .divided(true),
-        )
+                .test_id("preset-hint")
+                .text_size(scaled_text(13.5))
+                .text_color(move || {
+                    if invalid() {
+                        palette().error
+                    } else {
+                        palette().muted
+                    }
+                }),
+            ),
+    );
+    let actions = view()
+        .flex_row()
+        .gap_2()
+        .justify_end()
+        .child(named_button("取消", "preset-cancel", || false, close))
+        .child(
+            button(palette, "确认")
+                .test_id("preset-confirm")
+                .variant(::ui::button::ButtonVariant::Primary)
+                .disabled(invalid)
+                .on_press(confirm),
+        );
+    let title = if new {
+        "新增档位".to_owned()
+    } else {
+        format!("编辑第 {} 档", i + 1)
+    };
+    sized_editor_dialog(
+        "preset-dialog",
+        title,
+        view(),
+        body,
+        actions,
+        close,
+        (460., 272.),
+    )
 }
 
 pub(super) fn workspaces(draft: Signal<Config>) -> impl IntoElement {

@@ -418,6 +418,58 @@ mod tests {
             .into_element()
     }
 
+    #[component]
+    fn PresetsHarness() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("widths")
+            .content(|| layout::presets(signal(Config::parse(lattide_config::DEFAULT).unwrap())))
+            .into_element()
+    }
+
+    #[test]
+    fn width_presets_stage_validate_reorder_and_keep_one() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<PresetsHarness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(440.), px(700.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let replace = |app: &mut nsh_testing::Headless, s: &str| {
+            app.type_text("id:preset-input", "").unwrap();
+            app.press_key("ctrl+a").unwrap();
+            app.type_text("id:preset-input", s).unwrap();
+        };
+        app.wait_for("id:preset-edit-0 >> text:33%").unwrap();
+        assert!(!app.screen().enabled("id:preset-up-0").unwrap());
+        assert!(!app.screen().enabled("id:preset-down-3").unwrap());
+        app.press("id:preset-add").unwrap();
+        app.press("id:preset-cancel").unwrap();
+        assert!(!app.shows("id:preset-edit-4"));
+        app.press("id:preset-edit-0").unwrap();
+        for bad in ["19", "101", "50", "x"] {
+            replace(&mut app, bad);
+            assert!(!app.screen().enabled("id:preset-confirm").unwrap());
+        }
+        replace(&mut app, "45");
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:preset-dialog", Duration::from_secs(2))
+            .unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("id:preset-input").unwrap();
+        assert_eq!(
+            app.screen().input_text("id:preset-input").unwrap(),
+            Some("33")
+        );
+        replace(&mut app, "45");
+        app.press("id:preset-confirm").unwrap();
+        app.press("id:preset-down-0").unwrap();
+        app.wait_for("id:preset-edit-1 >> text:45%").unwrap();
+        for i in (1..4).rev() {
+            app.press(&format!("id:preset-remove-{i}")).unwrap();
+        }
+        app.wait_for("id:preset-edit-0 >> text:50%").unwrap();
+        assert!(!app.screen().enabled("id:preset-remove-0").unwrap());
+    }
+
     #[test]
     fn edit_layout_and_opening_rules() {
         let dir = tempfile::tempdir().unwrap();
@@ -435,7 +487,8 @@ mod tests {
             "id:center-single",
             "id:layout-widths",
             "id:preset-add",
-            "id:preset-earlier",
+            "id:preset-confirm",
+            "id:preset-up-4",
             "id:layout-workspaces",
             "id:dynamic-workspaces",
             "id:workspace-layout-paged",

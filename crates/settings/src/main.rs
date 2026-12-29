@@ -41,8 +41,10 @@ fn dock() -> Option<lattide_settings::popup::Dock> {
     };
     Some(lattide_settings::popup::Dock {
         kind,
-        pinned: matches!(kind, Panel::Custom(_, true))
-            || (kind == Panel::Switcher && args.next()? == "sidebar"),
+        position: lattide_settings::popup::DockPosition::initial(
+            matches!(kind, Panel::Custom(_, true))
+                || (kind == Panel::Switcher && args.next()? == "sidebar"),
+        ),
         owner: args.next()?.parse().ok()?,
         generation: args.next()?.parse().ok()?,
     })
@@ -61,7 +63,7 @@ fn main() -> impl std::process::Termination {
             .and_then(|src| lattide_config::Config::parse(&src).ok())
             .map(|c| c.panels)
             .unwrap_or_default();
-        Some(anchor.place(d.kind, d.pinned, style))
+        Some(anchor.place(d.kind, d.position, style))
     });
     if matches!(
         mode().as_str(),
@@ -88,7 +90,7 @@ fn main() -> impl std::process::Termination {
     } else if mode() == "--overview" {
         ("Lattide · 窗口概览", (800, 660), 600)
     } else if mode() == "--center" {
-        ("Lattide · 控制中心", (580, 690), 470)
+        ("Lattide · 控制中心", (580, 792), 470)
     } else if mode() == "--shortcuts" {
         ("Lattide · 快捷键总览", (980, 820), 840)
     } else {

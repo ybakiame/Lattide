@@ -16,8 +16,25 @@ use nsh_core::prelude::*;
 use std::path::PathBuf;
 use ui::*;
 
-// Merge only changes owned by the shortcuts and overview windows into an
-// unsaved settings draft and continue to reject other concurrent edits.
+// The switcher and settings share ownership of automatic groups.
+fn merge_preferences(source: &str, disk: &str, next: &mut Config) -> Result<(), String> {
+    let mut old = Config::parse(source)?;
+    let fresh = Config::parse(disk)?;
+    if old.window_groups != fresh.window_groups {
+        if next.window_groups != old.window_groups && next.window_groups != fresh.window_groups {
+            return Err("自动编组已在其他窗口更改，请重新加载后重试".into());
+        }
+        next.window_groups = fresh.window_groups.clone();
+    }
+    old.shortcuts = fresh.shortcuts.clone();
+    old.window_groups = fresh.window_groups.clone();
+    if old != fresh || old.edit(source)? != disk {
+        return Err("文件已更改，请重新加载".into());
+    }
+    next.shortcuts = fresh.shortcuts;
+    Ok(())
+}
+
 fn save_preferences(
     path: &std::path::Path,
     source: Signal<String>,
@@ -26,15 +43,7 @@ fn save_preferences(
     let disk = open(path)?;
     let mut next = draft.get();
     if source.get() != disk {
-        let mut old = Config::parse(&source.get())?;
-        let fresh = Config::parse(&disk)?;
-        old.shortcuts = fresh.shortcuts.clone();
-        old.window_groups = fresh.window_groups.clone();
-        if old != fresh || old.edit(&source.get())? != disk {
-            return Err("文件已更改，请重新加载".into());
-        }
-        next.shortcuts = fresh.shortcuts;
-        next.window_groups = fresh.window_groups;
+        merge_preferences(&source.get(), &disk, &mut next)?;
     }
     let s = save(path, &disk, &next)?;
     draft.set(next);
@@ -244,6 +253,37 @@ mod tests {
     }
 
     #[test]
+    fn shared_group_saves_merge_only_independent_changes() {
+        let base = lattide_config::DEFAULT;
+        let mut own = Config::parse(base).unwrap();
+        let group = |name: &str| lattide_config::WindowGroup {
+            name: name.into(),
+            apps: vec!["a.exe".into(), "b.exe".into()],
+            tabbed: true,
+        };
+        let mut other = own.clone();
+        own.gap = 17;
+        other.window_groups.push(group("外部"));
+        let disk = other.edit(base).unwrap();
+        let mut conflict = own.clone();
+        conflict.window_groups.push(group("本地"));
+        assert!(
+            merge_preferences(base, &disk, &mut conflict)
+                .unwrap_err()
+                .contains("自动编组")
+        );
+        merge_preferences(base, &disk, &mut own).unwrap();
+        assert_eq!(own.gap, 17);
+        assert_eq!(own.window_groups, other.window_groups);
+        let mut keys = Config::parse(base).unwrap();
+        keys.shortcuts
+            .insert("focus_left".into(), "Ctrl+Shift+F9".into());
+        merge_preferences(base, &keys.edit(base).unwrap(), &mut conflict).unwrap();
+        assert_eq!(conflict.window_groups, [group("本地")]);
+        assert_eq!(conflict.shortcuts, keys.shortcuts);
+    }
+
+    #[test]
     fn card_notes_and_previews_follow_the_settings_hierarchy() {
         let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<NavigationHarness>());
         cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
@@ -316,7 +356,10 @@ mod tests {
                     "nav-windows",
                     &["window-material", "window-frame", "window-animation"][..],
                 ),
-                ("nav-rules", &["rules-apps", "rules-groups"][..]),
+                (
+                    "nav-rules",
+                    &["rules-apps", "rules-groups", "rules-auto"][..],
+                ),
                 (
                     "nav-bar",
                     &[
@@ -528,6 +571,34 @@ mod tests {
         assert!(!app.shows("id:group-edit-4"));
         assert_eq!(Config::parse(&open(&path).unwrap()).unwrap(), c);
         assert_eq!(c.resolve("test.exe").1.material(true), Backdrop::Acrylic);
+        app.press("id:rules-auto").unwrap();
+        app.press("id:auto-add").unwrap();
+        app.type_text("id:auto-name", "编码").unwrap();
+        app.press("id:group-stack").unwrap();
+        for exe in ["code.exe", "wt.exe"] {
+            app.type_text("id:auto-exe", exe).unwrap();
+            app.press("id:auto-append").unwrap();
+        }
+        app.press("id:member-up-1").unwrap();
+        app.press("id:auto-confirm").unwrap();
+        app.wait_for("wt.exe → code.exe").unwrap();
+        assert!(
+            Config::parse(&open(&path).unwrap())
+                .unwrap()
+                .window_groups
+                .is_empty()
+        );
+        app.press("id:auto-edit-0").unwrap();
+        app.press("id:member-first").unwrap();
+        app.press("id:auto-confirm").unwrap();
+        app.wait_for("请至少选择两个不同的程序").unwrap();
+        app.press_key("escape").unwrap();
+        app.press("id:settings-save").unwrap();
+        let groups = Config::parse(&open(&path).unwrap()).unwrap().window_groups;
+        assert_eq!(groups[0].apps, ["wt.exe", "code.exe"]);
+        assert!(!groups[0].tabbed);
+        app.press("id:auto-remove-0").unwrap();
+        assert!(!app.shows("id:auto-edit-0"));
         app.set_viewport(Size::new(px(530.), px(440.))).unwrap();
         app.press("id:settings-reload").unwrap();
         app.wait_for_within("已加载", wait).unwrap();

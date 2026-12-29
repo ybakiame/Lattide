@@ -1,8 +1,9 @@
 //! Search across Lattide workspaces on the current Windows desktop.
 mod dock;
 mod editor;
+pub(crate) use editor::auto_dialog;
 mod order;
-use crate::popup::Dock;
+use crate::popup::{Dock, DockPosition};
 use crate::ui::*;
 use ::ui::{input::input as ui_input, scaled_text, search};
 use lattide_control::{Activation, Entry, Layout, LayoutSubscription, window_label};
@@ -212,9 +213,9 @@ fn cursor_after_refresh(old: &[Item], index: usize, rows: &[Item], follow: bool)
 
 pub fn panel(dock: Option<Dock>) -> impl IntoElement {
     let compact = dock.is_some();
-    let pinned = signal(dock.is_some_and(|d| d.pinned));
+    let position = signal(dock.map(|d| d.position).unwrap_or_default());
     let page_size = move || {
-        if compact && !pinned.get() {
+        if compact && !position.get().pinned() {
             3
         } else {
             ROWS.len()
@@ -259,7 +260,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
     let pending = stored(None::<Activation>);
     if let Some(d) = dock {
         d.follow(
-            pinned,
+            position,
             move || pending.with(|p| p.is_none()),
             move || {
                 if editing.get() {
@@ -307,7 +308,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
             match result {
                 Ok(true) => {
                     pending.replace(None);
-                    if !pinned.get_untracked() {
+                    if !position.get_untracked().pinned() {
                         win.close();
                         return;
                     }
@@ -492,7 +493,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         .size_full()
         .bg(move || palette().background)
         .child(if compact {
-            dock::toolbar(pinned, filter).into_element()
+            dock::toolbar(position, filter).into_element()
         } else {
             title_bar("窗口概览").into_element()
         })

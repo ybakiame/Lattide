@@ -116,7 +116,9 @@ pub(super) fn editor(item: Instance) -> impl IntoElement {
                 "管理全局权限",
                 move || editor.active.set(BarTab::Permissions),
             ))
-            .description("输入 local. 加 1–8 个小写字母或数字，以字母开头。留空后应用可解除关联。")
+            .description(
+                "在 local. 后填写 1–8 个小写字母或数字，以字母开头。清空并应用可解除关联。",
+            )
             .child(
                 setting_row(
                     palette,

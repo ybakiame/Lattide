@@ -5,40 +5,133 @@ use lattide_desktop_shell::{focus_label, programs, search};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Column {
+    Tile(u8),
+    Floating,
+    Missing,
+}
+
+impl Column {
+    fn current(layout: &lattide_control::Layout, workspace: usize) -> Self {
+        match layout
+            .windows
+            .iter()
+            .find(|row| row.active && row.workspace == workspace && !row.minimized)
+        {
+            Some(row) if row.floating => Self::Floating,
+            Some(row) => Self::Tile(row.width),
+            None => Self::Missing,
+        }
+    }
+
+    fn help(self) -> String {
+        match self {
+            Self::Tile(width) => format!("当前 {width}% · 仅调整当前聚焦窗口所在列"),
+            Self::Floating => "当前窗口为浮动窗口，无法调整列宽".into(),
+            Self::Missing => "请先聚焦一个平铺窗口".into(),
+        }
+    }
+}
+
+fn width_controls(
+    presets: Signal<Vec<u8>>,
+    column: Signal<Column>,
+    run: impl Fn(Command) + Copy + 'static,
+) -> impl IntoElement {
+    let options = each(
+        move || presets.get().into_iter().enumerate().collect::<Vec<_>>(),
+        |slot| *slot,
+        move |slot, _| {
+            let (i, width) = slot.get();
+            ::ui::button::button(palette, format!("{width}%"))
+                .test_id(format!("center-width-{i}"))
+                .spoken(format!("列宽 {width}%"))
+                .selected(move || column.get() == Column::Tile(width))
+                .disabled(move || !matches!(column.get(), Column::Tile(_)))
+                .on_press(move || run(Command::SetWidth(width)))
+        },
+    );
+    view()
+        .border_t_1()
+        .border_color(move || palette().hairline)
+        .px_5()
+        .py_3()
+        .gap_2p5()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    text("平铺列宽")
+                        .text_size(scaled_text(15.))
+                        .text_color(move || palette().text),
+                )
+                .child(
+                    view().flex_1().min_w_0().child(
+                        text(move || column.get().help())
+                            .test_id("center-width-status")
+                            .tabular_nums()
+                            .text_size(scaled_text(13.5))
+                            .text_color(move || palette().muted),
+                    ),
+                ),
+        )
+        .child(view().flex_row().flex_wrap().gap_2().child(options))
+}
+
 pub fn center() -> impl IntoElement {
-    load_theme();
+    let config = stored(None);
+    let presets = signal(Vec::<u8>::new());
+    watch_config(move |c| {
+        presets.set(c.width_presets.clone());
+        config.replace(Some(c.clone()));
+    });
     let win = nsh_core::element::desktop::current_window();
     on_key("escape", move |_| win.close());
     let state = signal(snapshot());
     let error = signal(String::new());
     let label = signal(String::new());
     let visible = signal(9usize);
+    let workspace = signal(String::new());
+    let column = signal(Column::Missing);
     let refresh = move || {
         let next = snapshot();
-        let line = match &next {
-            Some(s) if s.warning => "配置无效，正在沿用上次有效设置".into(),
-            Some(s) => {
-                let c = std::fs::read_to_string(lattide_config::path())
-                    .ok()
-                    .and_then(|s| lattide_config::Config::parse(&s).ok());
-                let mut line = focus_label(s, c.as_ref());
-                if let Some(config) = c {
-                    let name = &config.workspace_names[s.current];
-                    if !name.is_empty() {
-                        line = format!("{name}  ·  {line}");
-                    }
-                    let mut counts = [0; 9];
-                    if let Some(layout) = lattide_control::layout() {
-                        for row in layout.windows {
-                            counts[row.workspace] += 1;
-                        }
-                        visible.set(config.workspace_count(s.current, &counts));
-                    }
-                }
-                line
+        let mut active = Column::Missing;
+        let mut detail = "请先启动 Lattide 管理器".to_owned();
+        let mut line = String::new();
+        if let Some(s) = &next {
+            let mut counts = [0; 9];
+            let count = lattide_control::layout()
+                .filter(|layout| layout.current == s.current)
+                .map(|layout| {
+                    counts = layout.counts();
+                    active = Column::current(&layout, s.current);
+                    format!(" · {} 个窗口", counts[s.current])
+                })
+                .unwrap_or_default();
+            let name = config.with(|cfg| {
+                line = focus_label(s, cfg.as_ref());
+                cfg.as_ref()
+                    .map(|c| {
+                        visible.set(c.workspace_count(s.current, &counts));
+                        c.workspace_names[s.current].trim()
+                    })
+                    .filter(|n| !n.is_empty())
+                    .map(|n| format!(" · {n}"))
+                    .unwrap_or_default()
+            });
+            detail = format!(
+                "当前位于工作区 {}{name}{count} · 点击编号切换 Lattide 工作区",
+                s.current + 1
+            );
+            if s.warning {
+                detail.push_str("。配置无效，沿用上次设置");
             }
-            None => "请先启动 Lattide 管理器".into(),
-        };
+        }
+        column.set(active);
+        workspace.set(detail);
         label.set(line);
         state.set(next);
     };
@@ -70,7 +163,7 @@ pub fn center() -> impl IntoElement {
         match result {
             Err(e) => error.set(e),
             Ok(Some(Outcome::Rejected)) => error.set("管理器未能执行此操作".into()),
-            _ if cmd == Command::ToggleEffects => refresh(),
+            _ if matches!(cmd, Command::ToggleEffects | Command::SetWidth(_)) => refresh(),
             _ => panel.close(),
         }
     });
@@ -93,10 +186,11 @@ pub fn center() -> impl IntoElement {
         workspaces = workspaces.child(when(
             move || i < visible.get(),
             move || {
-                option_button(
+                option_button_named(
                     palette,
                     IDS[i],
                     key,
+                    format!("切换到工作区 {key}"),
                     move || state.with(|s| s.as_ref().is_some_and(|s| s.current == i)),
                     move || run(Command::Workspace(i as u8)),
                 )
@@ -133,50 +227,47 @@ pub fn center() -> impl IntoElement {
         .child(
             scroll().flex_1().child(
                 view()
-                    .p_5()
-                    .gap_4()
+                    .px_5()
+                    .py_4()
+                    .gap_3()
                     .child(
                         section("工作区")
-                            .description(move || label.get())
+                            .description(move || workspace.get())
                             .child(view().px_5().pb_4().flex_row().child(workspaces)),
                     )
-                    .child(section("音量").child(crate::popup::volume::controls(false)))
                     .child(
-                        section("当前会话")
-                            .child(
-                                setting_row(
-                                    palette,
-                                    "窗口效果",
-                                    view()
-                                        .child(when(
-                                            move || !paused(),
-                                            move || {
-                                                action(
-                                                    "center-pause",
-                                                    "暂停效果",
-                                                    Command::ToggleEffects,
-                                                )
-                                            },
-                                        ))
-                                        .child(when(paused, move || {
+                        section("系统音量")
+                            .description("系统默认输出设备")
+                            .child(crate::popup::volume::controls(false)),
+                    )
+                    .child(
+                        section("当前窗口")
+                            .description(move || label.get())
+                            .child(width_controls(presets, column, run)),
+                    )
+                    .child(
+                        section("全部工作区").child(
+                            setting_row(
+                                palette,
+                                "窗口效果",
+                                view()
+                                    .child(when(
+                                        move || !paused(),
+                                        move || {
                                             action(
-                                                "center-resume",
-                                                "恢复效果",
+                                                "center-pause",
+                                                "暂停效果",
                                                 Command::ToggleEffects,
                                             )
-                                        })),
-                                )
-                                .help("仅影响本次运行，保留应用规则")
-                                .divided(true),
+                                        },
+                                    ))
+                                    .child(when(paused, move || {
+                                        action("center-resume", "恢复效果", Command::ToggleEffects)
+                                    })),
                             )
-                            .child(
-                                setting_row(
-                                    palette,
-                                    "滚动平铺",
-                                    action("center-width", "切换列宽", Command::Width),
-                                )
-                                .divided(true),
-                            ),
+                            .help("对全部工作区生效 · 仅限本次运行，保留应用规则")
+                            .divided(true),
+                        ),
                     )
                     .child(
                         view()
@@ -395,4 +486,98 @@ pub fn launcher() -> impl IntoElement {
                 },
             )),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattide_control::{Entry, Layout};
+
+    #[test]
+    fn width_tracks_only_the_current_active_tile() {
+        let mut layout = Layout {
+            current: 1,
+            windows: vec![
+                Entry {
+                    active: true,
+                    width: 33,
+                    ..Default::default()
+                },
+                Entry {
+                    workspace: 1,
+                    width: 50,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(Column::current(&layout, 1), Column::Missing);
+        layout.windows[1].active = true;
+        assert_eq!(Column::current(&layout, 1), Column::Tile(50));
+        layout.windows[1].floating = true;
+        assert_eq!(Column::current(&layout, 1), Column::Floating);
+        layout.windows[1].minimized = true;
+        assert_eq!(Column::current(&layout, 1), Column::Missing);
+    }
+
+    #[component]
+    fn WidthHarness() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("widths")
+            .content(|| {
+                let column = signal(Column::Tile(42));
+                let presets = signal(vec![67, 42, 100, 25, 35, 45, 55, 65, 75]);
+                view()
+                    .child(width_controls(presets, column, move |cmd| {
+                        let Command::SetWidth(w) = cmd else {
+                            panic!("expected direct width")
+                        };
+                        column.set(Column::Tile(w));
+                    }))
+                    .child(named_button(
+                        "更换档位",
+                        "change",
+                        || false,
+                        move || presets.set(vec![33, 50, 67]),
+                    ))
+                    .child(named_button(
+                        "浮动",
+                        "float",
+                        || false,
+                        move || column.set(Column::Floating),
+                    ))
+                    .child(named_button(
+                        "清空",
+                        "clear",
+                        || false,
+                        move || column.set(Column::Missing),
+                    ))
+            })
+            .into_element()
+    }
+
+    #[test]
+    fn center_width_wraps_and_reflects_layout() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<WidthHarness>());
+        cfg.viewport = Size::new(px(380.), px(650.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let first = "id:center-width-0";
+        let second = "id:center-width-1";
+        app.wait_for("id:center-width-1 >> text:42%").unwrap();
+        let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+        assert!(bounds("id:center-width-8").origin.y > bounds(first).origin.y);
+        assert!(app.screen().selected(second).unwrap());
+        app.press(first).unwrap();
+        assert!(app.screen().selected(first).unwrap());
+        assert!(!app.screen().selected(second).unwrap());
+        app.press("id:change").unwrap();
+        app.wait_for("id:center-width-2 >> text:67%").unwrap();
+        assert!(app.screen().selected("id:center-width-2").unwrap());
+        assert_eq!(app.screen().count("id:center-width-3").unwrap(), 0);
+        for id in ["id:float", "id:clear"] {
+            app.press(id).unwrap();
+            assert!(!app.screen().enabled(first).unwrap());
+            assert!(!app.screen().selected(first).unwrap());
+        }
+    }
 }

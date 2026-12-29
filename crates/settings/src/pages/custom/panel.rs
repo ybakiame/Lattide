@@ -45,25 +45,37 @@ fn key(path: &[usize]) -> String {
         .join(".")
 }
 
-fn outline(nodes: &[WidgetNode], prefix: &mut Vec<usize>, out: &mut Vec<SelectItem>) {
+fn outline(nodes: &[WidgetNode], prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
     for (i, n) in nodes.iter().enumerate() {
         prefix.push(i);
-        let pos = key(prefix);
-        let kind = KINDS.iter().find(|k| k.0 == n.kind).unwrap().2;
-        let caption: String = n.text.chars().take(18).collect();
-        out.push(SelectItem::new(
-            pos.clone(),
-            format!("{pos}  {kind}  {caption}"),
-        ));
+        out.push(prefix.clone());
         outline(&n.children, prefix, out);
         prefix.pop();
     }
 }
 
+fn caption(n: &WidgetNode) -> String {
+    let kind = KINDS.iter().find(|k| k.0 == n.kind).unwrap().2;
+    if container(n.kind) {
+        return format!("{kind} · {} 个子项", n.children.len());
+    }
+    let mut parts = vec![kind.to_string()];
+    if n.kind != Divider && !n.text.is_empty() {
+        parts.push(n.text.clone());
+    }
+    if n.kind == Button {
+        parts.push(match n.action {
+            WidgetAction::Workspace(i) => format!("工作区 {i}"),
+            a => ACTIONS.iter().find(|v| v.0 == a).unwrap().1.into(),
+        });
+    }
+    parts.join(" · ")
+}
+
 #[derive(Clone, Copy)]
 struct Tree {
     item: Instance,
-    path: Signal<Vec<usize>>,
+    path: Stored<Vec<usize>>,
     error: Signal<String>,
 }
 impl Tree {
@@ -84,170 +96,177 @@ impl Tree {
             })
         });
     }
-    /// A structural change commits the new selection only with a valid tree.
-    fn change(self, edit: impl FnOnce(&mut Vec<WidgetNode>, &mut Vec<usize>)) {
-        let mut next = self.path.get();
+    // Validate the entire hierarchy before changing the shared draft.
+    fn change(self, edit: impl FnOnce(&mut Vec<WidgetNode>, &[usize])) {
         self.item.edit(|w| {
             let mut candidate = w.clone();
-            edit(&mut candidate.panel, &mut next);
+            self.path.with(|path| edit(&mut candidate.panel, path));
             if let Err(e) = candidate.validate() {
                 self.error.set(e);
                 return;
             }
             self.error.set(String::new());
             w.panel = candidate.panel;
-            self.path.set(next);
-        });
-    }
-    fn add(self, child: bool) {
-        self.change(|root, p| {
-            if !child {
-                p.pop();
-            }
-            if let Some(list) = children(root, p) {
-                p.push(list.len());
-                list.push(WidgetNode {
-                    text: "新条目".into(),
-                    ..Default::default()
-                });
-            }
         });
     }
     fn remove(self) {
         self.change(|root, p| {
-            if let Some(i) = p.pop()
-                && let Some(list) = children(root, p)
+            if let Some((&i, parent)) = p.split_last()
+                && let Some(list) = children(root, parent)
                 && i < list.len()
             {
                 list.remove(i);
-                if !list.is_empty() {
-                    p.push(i.min(list.len() - 1));
-                }
             }
         });
     }
     fn shift(self, delta: isize) {
         self.change(|root, path| {
-            if let Some((i, parent)) = path.split_last_mut()
+            if let Some((&i, parent)) = path.split_last()
                 && let Some(list) = children(root, parent)
                 && let Some(j) = i.checked_add_signed(delta).filter(|&j| j < list.len())
-                && *i < list.len()
+                && i < list.len()
             {
-                list.swap(*i, j);
-                *i = j;
+                list.swap(i, j);
             }
         });
     }
     fn outdent(self) {
         self.change(|root, p| {
-            let Some(i) = p.pop() else { return };
-            let Some((parent, ancestors)) = p.split_last_mut() else {
-                return;
-            };
-            if let Some(list) = children(root, ancestors)
-                && let Some(n) = list.get_mut(*parent)
+            if let Some((&i, base)) = p.split_last()
+                && let Some((&parent, ancestors)) = base.split_last()
+                && let Some(list) = children(root, ancestors)
+                && let Some(n) = list.get_mut(parent)
                 && i < n.children.len()
             {
                 let child = n.children.remove(i);
-                *parent += 1;
-                list.insert(*parent, child);
+                list.insert(parent + 1, child);
             }
         });
     }
     fn indent(self) {
         self.change(|root, p| {
-            if let Some((i, parent)) = p.split_last_mut()
+            if let Some((&i, parent)) = p.split_last()
                 && let Some(list) = children(root, parent)
-                && *i > 0
-                && *i < list.len()
-                && container(list[*i - 1].kind)
+                && i > 0
+                && i < list.len()
+                && container(list[i - 1].kind)
             {
-                let child = list.remove(*i);
-                *i -= 1;
-                let children = &mut list[*i].children;
-                p.push(children.len());
-                children.push(child);
+                let child = list.remove(i);
+                list[i - 1].children.push(child);
             }
         });
     }
 }
 
-pub(super) fn editor(item: Instance) -> impl IntoElement {
-    let tree = Tree {
-        item,
-        path: signal(vec![0]),
-        error: signal(String::new()),
-    };
-    let path = tree.path;
-    let has_node = move || tree.read(|_| true);
-    effect(move || {
-        if !has_node() && item.read(|w| !w.panel.is_empty()) {
-            path.set(vec![0]);
-        }
-    });
-    let choices = move || {
-        item.read(|w| {
-            let mut out = Vec::new();
-            outline(&w.panel, &mut vec![], &mut out);
-            out
-        })
-    };
-    let pick = move || {
-        choice(
-            "node-select",
-            "面板条目",
-            choices,
-            move || path.with(|p| key(p)),
-            move |s| {
-                if let Some(p) = s
-                    .split('.')
-                    .map(|n| n.parse::<usize>().ok()?.checked_sub(1))
-                    .collect::<Option<Vec<_>>>()
-                {
-                    path.set(p);
-                }
-            },
-        )
-    };
-    let preview = dynamic(move || {
+#[derive(Clone)]
+struct Edit {
+    path: Vec<usize>,
+    append: bool,
+    trigger: ElementRef,
+}
+
+fn preview(item: Instance, trial: impl Fn(&mut CustomWidget) + 'static) -> impl IntoElement {
+    dynamic(move || {
         let widget = item.editor.draft.with(|c| c.custom(item.id).cloned());
         match widget {
-            Some(widget) => untracked(|| crate::popup::custom::preview(widget).into_element()),
+            Some(mut widget) => {
+                trial(&mut widget);
+                untracked(|| crate::popup::custom::preview(widget).into_element())
+            }
             None => view().into_element(),
         }
-    });
+    })
+}
+
+pub(super) fn editor(item: Instance) -> impl IntoElement {
+    let editing = signal_with(None::<Edit>, SignalEquals::Never);
+    let error = signal(String::new());
+    let add = element_ref();
+    let paths = move || {
+        item.read(|w| {
+            let mut paths = vec![];
+            outline(&w.panel, &mut vec![], &mut paths);
+            paths
+        })
+    };
+    let rows = each(
+        paths,
+        |p| p.clone(),
+        move |slot, _| {
+            let tree = Tree {
+                item,
+                path: stored(slot.get()),
+                error,
+            };
+            entry(tree, editing)
+        },
+    );
     view()
         .gap_4()
         .child(
             section("弹窗与侧栏")
                 .description("示例数据 · 预览中的按钮不会触发操作")
-                .child(view().px_5().pb_4().child(preview)),
+                .child(view().px_5().pb_4().child(preview(item, |_| {}))),
         )
         .child(
             section("面板条目")
-                .description("横排、竖排与列表可添加子项。")
-                .trailing(tool("node-add", "添加条目", move || tree.add(false)))
+                .description("右键或点「操作」排序、调整层级或添加子项。")
+                .trailing(
+                    command(palette, "添加条目")
+                        .test_id("node-add")
+                        .focus_ref(add)
+                        .on_press(move || {
+                            editing.set(Some(Edit {
+                                path: vec![],
+                                append: true,
+                                trigger: add,
+                            }))
+                        }),
+                )
                 .child(when(
-                    move || !tree.error.with(String::is_empty),
+                    move || !error.with(String::is_empty),
                     move || {
-                        text(move || tree.error.get())
-                            .text_size(scaled_text(13.5))
+                        text(move || error.get())
                             .text_color(move || palette().error)
                             .px_5()
                             .pb_3()
                     },
                 ))
-                .child(when(has_node, move || {
-                    setting_row(palette, "当前条目", pick()).divided(true)
-                }))
-                .child(when(has_node, move || positions(tree))),
+                .child(when(
+                    move || item.read(|w| w.panel.is_empty()),
+                    || section_note("node-empty", "暂无条目。添加文字、按钮或容器来组织面板。"),
+                ))
+                .child(rows),
         )
-        .child(when(has_node, move || fields(tree)))
+        .child(dynamic(move || {
+            let edit = editing.get()?;
+            Some(untracked(|| {
+                error.set(String::new());
+                let trigger = edit.trigger;
+                dialog(item, edit, move || {
+                    editing.set(None);
+                    trigger.focus();
+                })
+                .into_element()
+            }))
+        }))
 }
 
-fn positions(tree: Tree) -> impl IntoElement {
-    let container_selected = move || tree.read(|n| container(n.kind));
-    let positions = move || {
+fn entry(tree: Tree, editing: Signal<Option<Edit>>) -> impl IntoElement {
+    use nsh_base::ContextMenuEvents;
+    let path = tree.path.get();
+    let number = key(&path);
+    let depth = path.len() - 1;
+    let open = signal(false);
+    let edit_ref = element_ref();
+    let edit = move |append| {
+        editing.set(Some(Edit {
+            path: tree.path.get(),
+            append,
+            trigger: edit_ref,
+        }))
+    };
+    let bounds = move || {
         tree.item.read(|w| {
             tree.path.with(|path| {
                 let Some((&i, parent)) = path.split_last() else {
@@ -262,72 +281,206 @@ fn positions(tree: Tree) -> impl IntoElement {
             })
         })
     };
-    let move_buttons = view()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .flex_row()
-        .flex_wrap()
-        .gap_2()
-        .justify_end()
-        .child(when(container_selected, move || {
-            tool("node-child", "添加子项", move || tree.add(true))
-        }))
-        .child(when(
-            move || positions().0,
-            move || {
-                icon::action(
-                    palette,
-                    "node-up",
-                    "上移",
-                    icon::Lucide::ArrowUp,
-                    move || tree.shift(-1),
-                )
-            },
+    let label = move || tree.read(caption);
+    let trigger = ::ui::button::surface_button(palette)
+        .test_id(format!("node-edit-{number}"))
+        .spoken(move || format!("编辑条目，{}", label()).into())
+        .focus_ref(edit_ref)
+        .height(38.)
+        .padding(8., 0.)
+        .border_width(|| 0.)
+        .fill(move || palette().panel)
+        .child(
+            view().flex_1().min_w_0().child(
+                text(label)
+                    .truncate()
+                    .text_size(scaled_text(14.5))
+                    .text_color(move || palette().text),
+            ),
+        )
+        .child(
+            text("编辑")
+                .text_color(move || palette().primary)
+                .text_size(scaled_text(14.)),
+        )
+        .on_press(move || edit(false));
+    let menu = nsh_base::context_menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |e: &ContextMenuEvents| {
+            if let ContextMenuEvents::OpenChange(value, _) = e {
+                open.set(*value);
+            }
+        })
+        .margin(px(8.))
+        .popup_style(move |s| {
+            ::ui::chrome::popup_surface(s, palette, || px(12.).into())
+                .p_1()
+                .w(px(186.))
+        })
+        .trigger(trigger)
+        .child(menu_action(
+            "node-edit",
+            "编辑条目…",
+            || false,
+            move || edit(false),
         ))
-        .child(when(
-            move || positions().1,
-            move || {
-                icon::action(
-                    palette,
-                    "node-down",
-                    "下移",
-                    icon::Lucide::ArrowDown,
-                    move || tree.shift(1),
-                )
-            },
+        .child(menu_action(
+            "node-child",
+            "添加子项…",
+            move || !tree.read(|n| container(n.kind)),
+            move || edit(true),
         ))
-        .child(when(
-            move || positions().2,
-            move || tool("node-indent", "移入上一项", move || tree.indent()),
+        .child(menu_action(
+            "node-up",
+            "上移",
+            move || !bounds().0,
+            move || tree.shift(-1),
         ))
-        .child(when(
-            move || tree.path.with(|p| p.len() > 1),
-            move || tool("node-outdent", "移出一层", move || tree.outdent()),
+        .child(menu_action(
+            "node-down",
+            "下移",
+            move || !bounds().1,
+            move || tree.shift(1),
+        ))
+        .child(menu_action(
+            "node-indent",
+            "移入上一项",
+            move || !bounds().2,
+            move || tree.indent(),
+        ))
+        .child(menu_action(
+            "node-outdent",
+            "移出一层",
+            move || depth == 0,
+            move || tree.outdent(),
         ))
         .child(
-            command(palette, "移除条目")
-                .variant(ButtonVariant::Danger)
-                .test_id("node-remove")
-                .on_press(move || tree.remove()),
-        );
+            nsh_base::menu_separator()
+                .h(px(1.))
+                .my_1()
+                .bg(move || palette().hairline),
+        )
+        .child(menu_action(
+            "node-remove",
+            "删除条目",
+            || false,
+            move || tree.remove(),
+        ));
     view()
-        .flex_row()
-        .gap_4()
-        .items_center()
-        .px_5()
-        .py_3p5()
+        .test_id(&format!("node-row-{number}"))
         .border_t_1()
         .border_color(move || palette().hairline)
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_4()
+        .py_2()
         .child(
-            text("排列")
-                .text_size(scaled_text(15.))
-                .text_color(move || palette().text),
+            view()
+                .ml(px(depth as f32 * 16.))
+                .child(note(number.clone())),
         )
-        .child(move_buttons)
+        .child(view().flex_1().min_w_0().child(menu))
+        .child(
+            command(palette, "操作")
+                .test_id(format!("node-menu-{number}"))
+                .spoken(format!("条目 {number} 的操作"))
+                .on_press(move || open.set(true)),
+        )
 }
 
-fn fields(tree: Tree) -> impl IntoElement {
+fn dialog(item: Instance, edit: Edit, close: impl Fn() + Copy + 'static) -> impl IntoElement {
+    let draft = signal(item.editor.draft.get_untracked());
+    let local = Instance {
+        editor: Editor {
+            draft,
+            ..item.editor
+        },
+        ..item
+    };
+    let mut path = edit.path;
+    if edit.append {
+        local.edit(|w| {
+            if let Some(list) = children(&mut w.panel, &path) {
+                path.push(list.len());
+                list.push(WidgetNode {
+                    text: "新条目".into(),
+                    ..Default::default()
+                });
+            }
+        });
+    }
+    let error = signal(String::new());
+    let tree = Tree {
+        item: local,
+        path: stored(path),
+        error,
+    };
+    let apply = move || {
+        let result = draft.with(|c| {
+            c.custom(item.id)
+                .map(|w| w.validate().map(|_| w.panel.clone()))
+        });
+        match result {
+            Some(Ok(panel)) => {
+                item.edit(|w| w.panel = panel);
+                close();
+            }
+            Some(Err(e)) => error.set(e),
+            None => close(),
+        }
+    };
+    let color = signal(None::<(bool, u32)>);
+    let sample = preview(local, move |w| {
+        let Some((foreground, rgb)) = color.get() else {
+            return;
+        };
+        tree.path.with(|p| {
+            if let Some((&i, parent)) = p.split_last()
+                && let Some(n) = children(&mut w.panel, parent).and_then(|nodes| nodes.get_mut(i))
+            {
+                let slot = if foreground {
+                    &mut n.style.foreground
+                } else {
+                    &mut n.style.background
+                };
+                *slot = Some(format!("#{rgb:06X}"));
+            }
+        });
+    });
+    let body = view()
+        .gap_4()
+        .child(fields(tree, color))
+        .child(section("面板预览").child(view().px_5().pb_4().child(sample)));
+    let footer = view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            view().flex_1().min_w_0().child(
+                text(move || error.get())
+                    .text_size(scaled_text(13.))
+                    .text_color(move || palette().error),
+            ),
+        )
+        .child(tool("node-cancel", "取消", close))
+        .child(named_button("确认", "node-confirm", || true, apply));
+    editor_dialog(
+        "node-dialog",
+        if edit.append {
+            "添加条目"
+        } else {
+            "编辑条目"
+        }
+        .into(),
+        view(),
+        settings_scroll(body),
+        footer,
+        close,
+    )
+}
+
+fn fields(tree: Tree, color: Signal<Option<(bool, u32)>>) -> impl IntoElement {
     let kind = move || tree.read(|n| n.kind);
     let select_kind = choice(
         "node-type",
@@ -425,10 +578,10 @@ fn fields(tree: Tree) -> impl IntoElement {
                     },
                 )),
         )
-        .child(when(move || style.get(), move || styles(tree)))
+        .child(when(move || style.get(), move || styles(tree, color)))
 }
 
-fn styles(tree: Tree) -> impl IntoElement {
+fn styles(tree: Tree, color: Signal<Option<(bool, u32)>>) -> impl IntoElement {
     let picker = move |fg, id, label| {
         let value = move || {
             tree.read(|n| {
@@ -456,7 +609,7 @@ fn styles(tree: Tree) -> impl IntoElement {
                 label,
                 color_labels(),
                 value,
-                |_| {},
+                move |value| color.set(value.map(|v| (fg, v))),
                 move |s| {
                     tree.edit(|n| {
                         if fg {

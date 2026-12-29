@@ -372,7 +372,7 @@ fn basic(item: Instance) -> impl IntoElement {
     let widget = Widget::Custom(id);
     view().gap_4().child(
         section("顶栏内容")
-            .description("使用示例数据预览，位置与样式可在编排中调整。")
+            .description("使用示例数据预览，在编排中点击组件可调整位置和间距。")
             .child(
                 view().px_5().pb_3().child(
                     view()
@@ -432,6 +432,25 @@ fn basic(item: Instance) -> impl IntoElement {
     )
 }
 
+const ACTIONS: [(WidgetAction, &str); 13] = {
+    use WidgetAction::*;
+    [
+        (None, "无动作"),
+        (Popup, "打开弹窗"),
+        (Sidebar, "打开侧栏"),
+        (Toggle, "切换状态"),
+        (Launcher, "启动器"),
+        (Center, "控制中心"),
+        (Overview, "窗口概览"),
+        (Settings, "设置"),
+        (Shortcuts, "快捷键"),
+        (ToggleEffects, "切换窗口效果"),
+        (Width, "切换列宽"),
+        (PreviousWorkspace, "上一工作区"),
+        (NextWorkspace, "下一工作区"),
+    ]
+};
+
 fn action(
     id: &'static str,
     label: &'static str,
@@ -446,25 +465,13 @@ fn action(
             id,
             label,
             || {
-                [
-                    (None, "无动作"),
-                    (Popup, "打开弹窗"),
-                    (Sidebar, "打开侧栏"),
-                    (Toggle, "切换状态"),
-                    (Launcher, "启动器"),
-                    (Center, "控制中心"),
-                    (Overview, "窗口概览"),
-                    (Settings, "设置"),
-                    (Shortcuts, "快捷键"),
-                    (ToggleEffects, "切换窗口效果"),
-                    (Width, "切换列宽"),
-                    (PreviousWorkspace, "上一工作区"),
-                    (NextWorkspace, "下一工作区"),
-                ]
-                .into_iter()
-                .map(|(a, name)| SelectItem::new(a.key(), name))
-                .chain((1..=9).map(|n| SelectItem::new(Workspace(n).key(), format!("工作区 {n}"))))
-                .collect()
+                ACTIONS
+                    .into_iter()
+                    .map(|(a, name)| SelectItem::new(a.key(), name))
+                    .chain(
+                        (1..=9).map(|n| SelectItem::new(Workspace(n).key(), format!("工作区 {n}"))),
+                    )
+                    .collect()
             },
             move || read().key(),
             move |s| {
@@ -493,7 +500,7 @@ fn actions(item: Instance) -> impl IntoElement {
         .description(if item.read(|w| w.tsx.is_some()) {
             "选择每个手势触发的桌面动作。"
         } else {
-            "弹窗与侧栏共用面板。用 {state} 显示开关状态。"
+            "弹窗与侧栏共用面板。切换状态后可用 {state} 显示结果。"
         })
         .child(bind(
             "custom-click",
@@ -593,7 +600,7 @@ fn script(item: Instance) -> impl IntoElement {
             move || !item.editor.draft.with(|c| c.external_enabled),
             move || {
                 view().px_5().pb_3().child(note(
-                    "脚本已全局暂停。要运行脚本，请在“状态栏 → 权限”中打开“允许外部数据与脚本”。",
+                    "脚本已暂停。可在「状态栏 → 权限」中开启外部数据与脚本。",
                 ))
             },
         ))

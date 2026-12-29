@@ -777,31 +777,6 @@ impl Board {
     }
 }
 
-fn menu_action(
-    id: &'static str,
-    label: &'static str,
-    disabled: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> impl IntoElement {
-    nsh_base::menu_item()
-        .test_id(id)
-        .accessibility_label(label)
-        .disabled(disabled)
-        .rounded_md()
-        .px_3()
-        .py_2()
-        .hover(move |s| s.bg(move || palette().inset))
-        .focus(move |s| s.bg(move || palette().tinted(palette().primary)))
-        .child(text(label).text_size(scaled_text(14.)).text_color(move || {
-            if disabled() {
-                palette().muted.opacity(0.65)
-            } else {
-                palette().text
-            }
-        }))
-        .on_select(press)
-}
-
 fn title_actions(draft: Signal<Config>) -> impl IntoElement {
     let title_option = move |action, id, label| {
         option_button(

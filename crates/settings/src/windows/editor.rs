@@ -17,42 +17,49 @@ fn write(path: &Path, base: &[WindowGroup], groups: Vec<WindowGroup>) -> Result<
 #[derive(Clone, Copy)]
 struct Editor {
     saved: Signal<Vec<WindowGroup>>,
+    members: Members,
+    editing: Signal<bool>,
+    order: Signal<order::Order>,
+}
+#[derive(Clone, Copy)]
+struct Members {
     base: Signal<Vec<WindowGroup>>,
     index: Signal<usize>,
     draft: Signal<WindowGroup>,
     error: Signal<String>,
     confirm: Signal<bool>,
-    editing: Signal<bool>,
-    order: Signal<order::Order>,
 }
 
 impl Editor {
     fn select(self, index: usize) {
-        self.index.set(index);
-        self.draft.set(
-            self.base
+        self.members.index.set(index);
+        self.members.draft.set(
+            self.members
+                .base
                 .with(|g| g.get(index).cloned())
                 .unwrap_or_default(),
         );
-        self.confirm.set(false);
-        self.error.set(String::new());
+        self.members.confirm.set(false);
+        self.members.error.set(String::new());
     }
 
     fn commit(self, remove: bool) {
-        if remove && !self.confirm.get() {
-            self.confirm.set(true);
-            self.error.set("再次点击删除，已打开的窗口保持原位".into());
+        if remove && !self.members.confirm.get() {
+            self.members.confirm.set(true);
+            self.members
+                .error
+                .set("再次点击删除，已打开的窗口保持原位".into());
             return;
         }
-        let mut groups = self.base.get();
-        let i = self.index.get();
+        let mut groups = self.members.base.get();
+        let i = self.members.index.get();
         if remove {
             if i >= groups.len() {
                 return;
             }
             groups.remove(i);
         } else {
-            let mut group = self.draft.get();
+            let mut group = self.members.draft.get();
             group.name = group.name.trim().into();
             if i == groups.len() {
                 groups.push(group);
@@ -60,8 +67,12 @@ impl Editor {
                 groups[i] = group;
             }
         }
-        match write(&lattide_config::path(), &self.base.get(), groups.clone()) {
-            Err(e) => self.error.set(e),
+        match write(
+            &lattide_config::path(),
+            &self.members.base.get(),
+            groups.clone(),
+        ) {
+            Err(e) => self.members.error.set(e),
             Ok(()) => {
                 self.saved.set(groups);
                 self.order.set(order::Order::Group);
@@ -69,7 +80,8 @@ impl Editor {
             }
         }
     }
-
+}
+impl Members {
     fn shift(self, index: usize, up: bool) {
         self.confirm.set(false);
         self.error.set(String::new());
@@ -101,14 +113,13 @@ impl Editor {
 // Include saved members even when the application is closed. All windows
 // for the same executable share a single choice in the editor.
 fn choices(
-    items: &[Item],
+    items: &[String],
     groups: &[WindowGroup],
     index: usize,
     draft: &WindowGroup,
 ) -> Vec<String> {
     let mut apps: Vec<_> = items
         .iter()
-        .map(|r| r.exe.clone())
         .filter(|exe| {
             !exe.is_empty()
                 && !groups
@@ -116,6 +127,7 @@ fn choices(
                     .enumerate()
                     .any(|(i, g)| i != index && g.position(exe).is_some())
         })
+        .cloned()
         .collect();
     if let Some(g) = groups.get(index) {
         apps.extend(g.apps.iter().cloned());
@@ -128,13 +140,14 @@ fn choices(
     selected
 }
 
-fn programs(m: Editor, items: Signal<Vec<Item>>) -> impl IntoElement {
+fn programs(m: Members, items: impl Fn() -> Vec<String> + Copy + 'static) -> impl IntoElement {
     let candidates = signal(Vec::<String>::new());
     effect(move || {
-        let apps = items.with(|v| {
+        let apps = {
+            let v = items();
             m.base
-                .with(|g| m.draft.with(|d| choices(v, g, m.index.get(), d)))
-        });
+                .with(|g| m.draft.with(|d| choices(&v, g, m.index.get(), d)))
+        };
         if candidates.with_untracked(|old| *old != apps) {
             candidates.set(apps);
         }
@@ -143,9 +156,7 @@ fn programs(m: Editor, items: Signal<Vec<Item>>) -> impl IntoElement {
         let mut list = view().gap_2();
         let apps = candidates.get();
         if apps.is_empty() {
-            list = list.child(
-                text("没有可选程序，请打开尚未编组的应用").text_color(move || palette().muted),
-            );
+            list = list.child(text("暂无可选的运行中程序").text_color(move || palette().muted));
         }
         for (i, exe) in apps.into_iter().enumerate() {
             let exe = stored(exe);
@@ -165,8 +176,8 @@ fn programs(m: Editor, items: Signal<Vec<Item>>) -> impl IntoElement {
                 "member-sixth",
             ]
             .get(i)
-            .copied()
-            .unwrap_or("member-more");
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("member-{i}"));
             let row = view()
                 .flex_row()
                 .items_center()
@@ -185,7 +196,7 @@ fn programs(m: Editor, items: Signal<Vec<Item>>) -> impl IntoElement {
                     move || {
                         icon::action(
                             palette,
-                            "member-up",
+                            format!("member-up-{i}"),
                             "上移程序",
                             Lucide::ArrowUp,
                             move || m.shift(i, true),
@@ -197,7 +208,7 @@ fn programs(m: Editor, items: Signal<Vec<Item>>) -> impl IntoElement {
                     move || {
                         icon::action(
                             palette,
-                            "member-down",
+                            format!("member-down-{i}"),
                             "下移程序",
                             Lucide::ArrowDown,
                             move || m.shift(i, false),
@@ -221,16 +232,18 @@ pub(super) fn panel(
         saved,
         editing,
         order,
-        draft: signal(groups.first().cloned().unwrap_or_default()),
-        base: signal(groups),
-        index: signal(0),
-        error: signal(String::new()),
-        confirm: signal(false),
+        members: Members {
+            draft: signal(groups.first().cloned().unwrap_or_default()),
+            base: signal(groups),
+            index: signal(0),
+            error: signal(String::new()),
+            confirm: signal(false),
+        },
     };
-    let len = move || m.base.with(Vec::len);
-    let edit = move || m.index.get() < len();
+    let len = move || m.members.base.with(Vec::len);
+    let edit = move || m.members.index.get() < len();
     let select = move |delta: isize| {
-        m.select((m.index.get() as isize + delta).rem_euclid((len() + 1) as isize) as usize)
+        m.select((m.members.index.get() as isize + delta).rem_euclid((len() + 1) as isize) as usize)
     };
     let nav = view()
         .flex_row()
@@ -239,7 +252,7 @@ pub(super) fn panel(
         .child(
             text(move || {
                 if edit() {
-                    format!("自动编组  {} / {}", m.index.get() + 1, len())
+                    format!("自动编组  {} / {}", m.members.index.get() + 1, len())
                 } else {
                     "新建自动编组".into()
                 }
@@ -282,24 +295,10 @@ pub(super) fn panel(
     let name = ui_input(palette, "编组名称")
         .test_id("group-name")
         .placeholder("编组名称，例如 开发")
-        .value(move || m.draft.with(|g| g.name.clone()))
+        .value(move || m.members.draft.with(|g| g.name.clone()))
         .auto_correct(false)
-        .on_change(move |s: &str| m.draft.update(|g| g.name = s.into()));
-    let mode = option_group(palette)
-        .child(option_button(
-            palette,
-            "group-tabs",
-            "列标签",
-            move || m.draft.with(|g| g.tabbed),
-            move || m.draft.update(|g| g.tabbed = true),
-        ))
-        .child(option_button(
-            palette,
-            "group-stack",
-            "上下平铺",
-            move || !m.draft.with(|g| g.tabbed),
-            move || m.draft.update(|g| g.tabbed = false),
-        ));
+        .on_change(move |s: &str| m.members.draft.update(|g| g.name = s.into()));
+    let mode = mode(m.members.draft);
     let body = view()
         .gap_2()
         .child(nav)
@@ -311,13 +310,13 @@ pub(super) fn panel(
                 .justify_between()
                 .child(mode)
                 .child(
-                    text(move || format!("已选 {} 个", m.draft.with(|g| g.apps.len())))
+                    text(move || format!("已选 {} 个", m.members.draft.with(|g| g.apps.len())))
                         .test_id("group-count")
                         .text_color(move || palette().muted),
                 ),
         )
         .child(
-            text(move || if m.draft.with(|g|g.tabbed) {
+            text(move || if m.members.draft.with(|g|g.tabbed) {
                 "同一工作区打开两个成员后，只显示选中的窗口。标题排列跟随「布局 → 列标签」设置。"
             } else {
                 "同一工作区打开两个成员后，上下排列并同时显示。空间不足时临时切换为列标签。"
@@ -325,7 +324,7 @@ pub(super) fn panel(
                 .text_size(scaled_text(14.))
                 .text_color(move || palette().muted),
         )
-        .child(programs(m, items));
+        .child(programs(m.members, move|| items.with(|rows| rows.iter().map(|r|r.exe.clone()).collect())));
     view()
         .flex_1()
         .min_h_0()
@@ -334,9 +333,9 @@ pub(super) fn panel(
         .gap_2()
         .child(scroll().flex_1().min_h_0().child(body))
         .child(when(
-            move || !m.error.get().is_empty(),
+            move || !m.members.error.get().is_empty(),
             move || {
-                text(move || m.error.get())
+                text(move || m.members.error.get())
                     .test_id("group-error")
                     .text_size(scaled_text(14.))
                     .text_color(move || palette().text)
@@ -352,7 +351,7 @@ pub(super) fn panel(
                         "删除",
                         "group-delete",
                         "删除编组",
-                        move || m.confirm.get(),
+                        move || m.members.confirm.get(),
                         move || m.commit(true),
                     )
                 }))
@@ -374,6 +373,166 @@ pub(super) fn panel(
         )
 }
 
+fn mode(draft: Signal<WindowGroup>) -> impl IntoElement {
+    option_group(palette)
+        .child(option_button(
+            palette,
+            "group-tabs",
+            "标签页",
+            move || draft.with(|g| g.tabbed),
+            move || draft.update(|g| g.tabbed = true),
+        ))
+        .child(option_button(
+            palette,
+            "group-stack",
+            "堆叠",
+            move || !draft.with(|g| g.tabbed),
+            move || draft.update(|g| g.tabbed = false),
+        ))
+}
+
+pub(crate) fn auto_dialog(
+    main: Signal<Config>,
+    i: usize,
+    close: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    let groups = main.with_untracked(|c| c.window_groups.clone());
+    let new = i == groups.len();
+    let draft = signal(groups.get(i).cloned().unwrap_or_default());
+    let error = signal(String::new());
+    let m = Members {
+        base: signal(groups),
+        draft,
+        index: signal(i),
+        error,
+        confirm: signal(false),
+    };
+    let manual = signal(String::new());
+    let add = move || {
+        let exe = manual.get_untracked().trim().to_owned();
+        if let Err(e) = WindowGroup::validate_member(&exe) {
+            error.set(e);
+            return;
+        }
+        if draft.with(|g| g.position(&exe).is_some())
+            || m.base.with(|v| {
+                v.iter()
+                    .enumerate()
+                    .any(|(j, g)| j != i && g.position(&exe).is_some())
+            })
+        {
+            error.set("该程序已在编组中".into());
+            return;
+        }
+        m.toggle(&exe);
+        manual.set(String::new());
+    };
+    let running = stored(
+        lattide_control::layout()
+            .unwrap_or_default()
+            .windows
+            .into_iter()
+            .filter_map(|r| lattide_control::window_executable(r.id))
+            .collect::<Vec<_>>(),
+    );
+    let body = view()
+        .gap_4()
+        .child(
+            section("编组方式")
+                .child(
+                    setting_row(
+                        palette,
+                        "编组名称",
+                        field(
+                            "auto-name",
+                            "编组名称",
+                            move || draft.with(|g| g.name.clone()),
+                            move |s| draft.update(|g| g.name = s.into()),
+                        ),
+                    )
+                    .divided(true),
+                )
+                .child(
+                    setting_row(palette, "合并方式", mode(draft))
+                        .help("同一工作区内至少两个程序打开时生效")
+                        .divided(true),
+                ),
+        )
+        .child(
+            section("成员程序")
+                .description("点击程序添加或移除，用箭头调整顺序。")
+                .child(
+                    view()
+                        .gap_3()
+                        .px_5()
+                        .pb_4()
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    view().flex_1().min_w_0().child(
+                                        ui_input(palette, "程序文件名")
+                                            .test_id("auto-exe")
+                                            .placeholder("例如 code.exe")
+                                            .auto_correct(false)
+                                            .value(move || manual.get())
+                                            .on_change(move |s| manual.set(s.into()))
+                                            .on_submit(move |_| add()),
+                                    ),
+                                )
+                                .child(named_button("添加", "auto-append", || false, add)),
+                        )
+                        .child(programs(m, move || running.get())),
+                ),
+        );
+    let apply = move || {
+        if !manual.get().trim().is_empty() {
+            add();
+            if !manual.get().is_empty() {
+                return;
+            }
+        }
+        let mut list = m.base.get();
+        let mut g = draft.get();
+        g.name = g.name.trim().into();
+        if new {
+            list.push(g);
+        } else {
+            list[i] = g;
+        }
+        if let Err(e) = lattide_config::validate_window_groups(&list) {
+            error.set(e);
+            return;
+        }
+        main.update(|c| c.window_groups = list);
+        close();
+    };
+    let footer = view()
+        .flex_row()
+        .gap_2()
+        .items_center()
+        .child(
+            view().flex_1().min_w_0().child(
+                text(move || error.get())
+                    .test_id("auto-error")
+                    .text_size(scaled_text(13.))
+                    .text_color(move || palette().error),
+            ),
+        )
+        .child(named_button("取消", "auto-cancel", || false, close))
+        .child(named_button("确认", "auto-confirm", || true, apply));
+    editor_dialog(
+        "auto-dialog",
+        if new { "新增编组" } else { "编辑编组" }.into(),
+        view(),
+        settings_scroll(body),
+        footer,
+        close,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +543,17 @@ mod tests {
             apps: vec!["code.exe".into(), "wt.exe".into()],
             tabbed: false,
         }
+    }
+
+    #[test]
+    fn running_choices_deduplicate_windows_and_exclude_other_groups() {
+        let mut draft = WindowGroup::default();
+        draft.apps.push("manual.exe".into());
+        let apps = ["Code.EXE", "B.exe", "b.exe", "a.exe", "manual.EXE"].map(String::from);
+        assert_eq!(
+            choices(&apps, &[group()], 1, &draft),
+            ["manual.exe", "a.exe", "B.exe"]
+        );
     }
 
     #[test]
@@ -432,8 +602,8 @@ mod tests {
         cfg.viewport = Size::new(px(388.), px(484.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         let wait = Duration::from_secs(3);
-        app.wait_for_within("id:member-down", wait).unwrap();
-        app.press("id:member-down").unwrap();
+        app.wait_for_within("id:member-down-0", wait).unwrap();
+        app.press("id:member-down-0").unwrap();
         app.wait_for_within("wt.exe，已选  1", wait).unwrap();
         app.press("id:member-first").unwrap();
         app.wait_for_within("已选 1 个", wait).unwrap();

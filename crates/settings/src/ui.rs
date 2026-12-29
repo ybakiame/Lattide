@@ -204,6 +204,31 @@ pub fn settings_header<T: Copy + PartialEq + 'static, const N: usize>(
 #[derive(Clone, Copy)]
 pub struct EditorOpen(pub Signal<bool>);
 
+pub fn menu_action(
+    id: &'static str,
+    label: &'static str,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    nsh_base::menu_item()
+        .test_id(id)
+        .accessibility_label(label)
+        .disabled(disabled)
+        .rounded_md()
+        .px_3()
+        .py_2()
+        .hover(move |s| s.bg(move || palette().inset))
+        .focus(move |s| s.bg(move || palette().tinted(palette().primary)))
+        .child(text(label).text_size(scaled_text(14.)).text_color(move || {
+            if disabled() {
+                palette().muted.opacity(0.65)
+            } else {
+                palette().text
+            }
+        }))
+        .on_select(press)
+}
+
 /// Keep the heading and actions outside the editor's scroll viewport.
 pub fn editor_dialog(
     id: &'static str,
@@ -212,6 +237,18 @@ pub fn editor_dialog(
     body: impl IntoElement,
     actions: impl IntoElement,
     close: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    sized_editor_dialog(id, title, trailing, body, actions, close, (680., 780.))
+}
+
+pub fn sized_editor_dialog(
+    id: &'static str,
+    title: String,
+    trailing: impl IntoElement,
+    body: impl IntoElement,
+    actions: impl IntoElement,
+    close: impl Fn() + Copy + 'static,
+    size: (f32, f32),
 ) -> impl IntoElement {
     if let Some(EditorOpen(active)) = use_context::<EditorOpen>() {
         active.set(true);
@@ -258,8 +295,8 @@ pub fn editor_dialog(
                 .child(view().absolute().inset_0().on_press(close))
                 .child(
                     panel
-                        .w(move || px((window().width.0 - 32.).min(680.)))
-                        .h(move || px((window().height.0 - 40.).min(780.)))
+                        .w(move || px((window().width.0 - 32.).min(size.0)))
+                        .h(move || px((window().height.0 - 40.).min(size.1)))
                         .child(heading)
                         .child(body)
                         .child(
@@ -399,6 +436,8 @@ pub fn color_labels() -> ::ui::picker::ColorLabels {
                 Label::Lightness => "明度",
                 Label::Chroma => "彩度",
                 Label::Hue => "色相",
+                Label::Hex => "十六进制色值",
+                Label::InvalidHex => "请输入六位色值，例如 #76DACC",
             }
             .into()
         },

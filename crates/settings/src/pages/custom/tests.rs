@@ -95,31 +95,52 @@ fn visual_editor_roundtrip() {
             "node-add",
             "node-type",
             "node-type-row",
+            "node-confirm",
+            "node-menu-3",
             "node-child",
             "node-type",
             "node-type-button",
             "node-action",
             "node-action-center",
+            "node-confirm",
+            "node-menu-3.1",
             "node-outdent",
+            "node-menu-4",
             "node-indent",
+            "node-edit-3.1",
             "node-style",
             "node-background",
             "color-picker-swatch-1",
-            "color-picker-confirm",
-            "settings-save",
         ],
     );
+    app.press_key("escape").unwrap();
+    app.wait_for("id:node-dialog").unwrap();
+    press(&mut app, &["node-background"]);
+    app.type_text("id:color-picker-hex", "").unwrap();
+    app.press_key("ctrl+a").unwrap();
+    app.type_text("id:color-picker-hex", "  aBc0").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:color-picker-error").unwrap();
+    app.type_text("id:color-picker-hex", "f9 ").unwrap();
+    app.wait_for("#ABC0F9").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:color-picker", WAIT).unwrap();
+    app.wait_for("id:node-background >> text:#ABC0F9").unwrap();
+    press(&mut app, &["node-confirm", "settings-save"]);
     let c = disk();
     assert!(c.widget_sources.is_empty() && !c.external_enabled);
     let row = &c.custom_widgets[1].panel[2];
     assert_eq!(row.kind, NodeKind::Row);
     assert_eq!(row.children[0].kind, NodeKind::Button);
     assert_eq!(row.children[0].action, WidgetAction::Center);
-    assert_eq!(row.children[0].style.background.as_deref(), Some("#60A5FA"));
+    assert_eq!(row.children[0].style.background.as_deref(), Some("#ABC0F9"));
     press(
         &mut app,
         &[
+            "node-edit-3.1",
+            "node-style",
             "node-reset",
+            "node-cancel",
             "custom-basic",
             "custom-place",
             "bar-custom-1",
@@ -247,6 +268,38 @@ fn Compact() -> impl IntoElement {
 }
 
 #[test]
+fn panel_keyboard_edit_cancel_and_return_to_the_same_entry() {
+    let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Compact>());
+    cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    cfg.environment.os = nsh_core::platform::Os::Windows;
+    cfg.viewport = Size::new(px(488.), px(720.));
+    let mut app = Headless::start(cfg).unwrap();
+    press(
+        &mut app,
+        &[
+            "bar-library",
+            "library-edit-0",
+            "custom-panel",
+            "node-edit-2.2",
+        ],
+    );
+    app.type_text("id:node-text", "临时").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:node-dialog", WAIT).unwrap();
+    app.press_key("shift+f10").unwrap();
+    app.wait_for_within("id:node-up", WAIT).unwrap();
+    app.press_key("escape").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_within("id:node-text", WAIT).unwrap();
+    assert_eq!(
+        app.screen().input_text("id:node-text").unwrap(),
+        Some("{cpu} · {memory}")
+    );
+    press(&mut app, &["node-cancel", "node-add", "node-cancel"]);
+    assert!(!app.shows("id:node-edit-6"));
+}
+
+#[test]
 fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
     let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Compact>());
     cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
@@ -309,12 +362,11 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
             "custom-select",
             "custom-select-option-0",
             "custom-panel",
-            "node-select",
-            "node-select-2.1",
+            "node-edit-2.1",
             "node-icon",
             "node-icon-cloud",
-            "node-select",
-            "node-select-2.2",
+            "node-confirm",
+            "node-edit-2.2",
             "node-bind",
             "node-bind-time",
         ],
@@ -323,17 +375,25 @@ fn custom_controls_fit_the_narrow_detail_pane_and_preserve_the_instance() {
         app.screen().input_text("id:node-text").unwrap(),
         Some("{cpu} · {memory}{time}")
     );
+    press(&mut app, &["node-confirm"]);
+    app.right_click("id:node-edit-2.2").unwrap();
     press(
         &mut app,
         &[
             "node-up",
+            "node-menu-2.1",
             "node-down",
+            "node-menu-2.2",
             "node-remove",
+            "node-menu-2.1",
             "node-outdent",
+            "node-menu-3",
             "node-indent",
+            "node-edit-2.1",
             "node-style",
             "node-foreground",
             "color-picker-cancel",
+            "node-confirm",
             "custom-actions",
             "custom-scroll-up",
         ],

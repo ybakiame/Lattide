@@ -73,13 +73,13 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         },
         move |_| dismiss.close(),
     );
-    let pinned = signal(dock.pinned);
+    let position = signal(dock.position);
     let height = signal(484.);
-    dock.follow(pinned, || true, move || height.get());
+    dock.follow(position, || true, move || height.get());
     let pin = move |value| {
         #[cfg(windows)]
         lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, 0);
-        pinned.set(value);
+        position.set(crate::popup::DockPosition::initial(value));
     };
     let header = view()
         .flex_row()
@@ -104,7 +104,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
                 .text_color(move || palette().text),
         )
         .child(dynamic(move || {
-            if pinned.get() {
+            if position.get().pinned() {
                 icon::action(
                     palette,
                     "widget-unpin",

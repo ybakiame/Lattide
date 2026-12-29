@@ -38,6 +38,7 @@ impl Scope {
 enum List {
     Apps,
     Groups,
+    Auto,
 }
 
 pub fn page(draft: Signal<Config>) -> impl IntoElement {
@@ -47,6 +48,7 @@ pub fn page(draft: Signal<Config>) -> impl IntoElement {
         [
             (List::Apps, "rules-apps", "应用规则"),
             (List::Groups, "rules-groups", "应用分组"),
+            (List::Auto, "rules-auto", "自动编组"),
         ],
         move |list| controls(draft, list).into_element(),
     )
@@ -150,18 +152,23 @@ fn summary(c: &Config, scope: Scope) -> (String, String, String) {
 
 fn controls(draft: Signal<Config>, list: List) -> impl IntoElement {
     let groups = list == List::Groups;
+    let auto = list == List::Auto;
     let editing = signal_with(None::<(usize, ElementRef)>, SignalEquals::Never);
     let add_ref = element_ref();
     let count = move || {
         draft.with(|c| {
-            if groups {
+            if auto {
+                c.window_groups.len()
+            } else if groups {
                 c.groups.len()
             } else {
                 c.rules.len()
             }
         })
     };
-    let (title, add, id, prefix) = if groups {
+    let (title, add, id, prefix) = if auto {
+        ("自动编组", "新增编组", "auto-add", "auto")
+    } else if groups {
         ("应用分组", "新增分组", "group-add", "group")
     } else {
         ("应用规则", "新增规则", "rule-add", "rule")
@@ -198,8 +205,28 @@ fn controls(draft: Signal<Config>, list: List) -> impl IntoElement {
         move |slot, _| {
             let i = slot.get();
             let edit_ref = element_ref();
-            let target = if groups { Group(i) } else { App(i) };
-            let row = computed(move || draft.with(|c| summary(c, target)));
+            let row = computed(move || {
+                draft.with(|c| {
+                    if auto {
+                        c.window_groups
+                            .get(i)
+                            .map(|g| {
+                                (
+                                    g.name.clone(),
+                                    if g.tabbed {
+                                        "标签页".into()
+                                    } else {
+                                        "堆叠".into()
+                                    },
+                                    g.apps.join(" → "),
+                                )
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        summary(c, if groups { Group(i) } else { App(i) })
+                    }
+                })
+            });
             let action = move |key: &'static str, label: &'static str, danger: bool| {
                 ::ui::button::surface_button(palette)
                     .test_id(format!("{prefix}-{key}-{i}"))
@@ -267,7 +294,9 @@ fn controls(draft: Signal<Config>, list: List) -> impl IntoElement {
                 )
                 .child(action("remove", "删除", true).on_press(move || {
                     draft.update(|c| {
-                        if groups {
+                        if auto {
+                            c.window_groups.remove(i);
+                        } else if groups {
                             c.groups.remove(i);
                         } else {
                             c.rules.remove(i);
@@ -285,7 +314,9 @@ fn controls(draft: Signal<Config>, list: List) -> impl IntoElement {
                     move || {
                         section_note(
                             "rules-empty",
-                            if groups {
+                            if auto {
+                                "将同一工作区内的多个程序合并为标签页或上下堆叠。"
+                            } else if groups {
                                 "暂无分组。可载入预设或新建分组。"
                             } else {
                                 "暂无规则。新增规则可指定程序的布局与窗口效果。"
@@ -298,6 +329,13 @@ fn controls(draft: Signal<Config>, list: List) -> impl IntoElement {
         .child(dynamic(move || {
             let (i, trigger) = editing.get()?;
             Some(untracked(|| {
+                let close = move || {
+                    editing.set(None);
+                    trigger.focus();
+                };
+                if auto {
+                    return crate::windows::auto_dialog(draft, i, close).into_element();
+                }
                 let mut local = draft.get_untracked();
                 let new = i == count();
                 if new {
@@ -315,11 +353,7 @@ fn controls(draft: Signal<Config>, list: List) -> impl IntoElement {
                 } else {
                     "编辑规则"
                 };
-                edit_dialog(draft, signal(local), scope, title, move || {
-                    editing.set(None);
-                    trigger.focus();
-                })
-                .into_element()
+                edit_dialog(draft, signal(local), scope, title, close).into_element()
             }))
         }))
 }

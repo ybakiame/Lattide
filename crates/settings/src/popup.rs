@@ -1,4 +1,5 @@
 use lattide_config::PanelSettings;
+pub use lattide_desktop_shell::switcher::DockPosition;
 use lattide_desktop_shell::switcher::{Anchor, Panel};
 use nsh_core::prelude::*;
 use std::time::Duration;
@@ -8,7 +9,7 @@ pub struct Dock {
     pub kind: Panel,
     pub owner: usize,
     pub generation: usize,
-    pub pinned: bool,
+    pub position: DockPosition,
 }
 
 impl Dock {
@@ -24,14 +25,14 @@ impl Dock {
     }
     pub(crate) fn follow(
         self,
-        pinned: Signal<bool>,
+        position: Signal<DockPosition>,
         can_close: impl Fn() -> bool + 'static,
         max_height: impl Fn() -> f32 + Clone + 'static,
     ) {
         let win = nsh_core::element::desktop::current_window();
         let dismiss = win.clone();
         win.on_focus_change(move |focused| {
-            if !focused && !pinned.get_untracked() && can_close() {
+            if !focused && !position.get_untracked().pinned() && can_close() {
                 dismiss.close();
             }
         });
@@ -41,10 +42,11 @@ impl Dock {
                 win.close();
                 return;
             };
-            let mut bounds = anchor.place(self.kind, pinned.get(), global::<PanelSettings>().get());
+            let mut bounds =
+                anchor.place(self.kind, position.get(), global::<PanelSettings>().get());
             // Keep the top edge fixed when a workspace gains or loses rows.
             // Filtering inside a workspace should not resize the panel.
-            if !pinned.get() {
+            if position.get() == DockPosition::Anchor {
                 bounds[3] = bounds[3].min(max_height());
             }
             if last.get() != Some(bounds) {
@@ -104,7 +106,7 @@ pub fn utility(dock: Dock) -> AnyElement {
         },
         move |_| dismiss.close(),
     );
-    dock.follow(signal(false), || true, || f32::INFINITY);
+    dock.follow(signal(DockPosition::Anchor), || true, || f32::INFINITY);
     let body = match dock.kind {
         Panel::Calendar => calendar::month().into_element(),
         Panel::Volume => volume::controls(true).into_element(),

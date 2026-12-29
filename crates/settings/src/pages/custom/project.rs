@@ -87,16 +87,20 @@ pub(super) fn properties(item: Instance, preview: Preview) -> impl IntoElement {
         )
         .child(
             section("显示设置")
-                .child(setting_row(
-                    palette,
-                    "名称",
-                    field(
-                        "custom-name",
-                        "组件名称",
-                        move || item.read(|w| w.name.clone()),
-                        move |s| item.edit(|w| w.name = s.into()),
-                    ),
-                ))
+                .description("在编排中点击组件可调整位置、间距和参数。")
+                .child(
+                    setting_row(
+                        palette,
+                        "名称",
+                        field(
+                            "custom-name",
+                            "组件名称",
+                            move || item.read(|w| w.name.clone()),
+                            move |s| item.edit(|w| w.name = s.into()),
+                        ),
+                    )
+                    .divided(true),
+                )
                 .child(::ui::setting::numeric_row_named(
                     palette,
                     "custom-width",

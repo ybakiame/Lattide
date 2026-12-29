@@ -1,7 +1,10 @@
-//! The same list can follow the title or stay at the right edge.
+//! The title opens an anchored list. Explicit placement follows the work area.
 use super::*;
 use ::ui::icon::{self, Lucide};
-pub(super) fn toolbar(pinned: Signal<bool>, workspace: Signal<Option<usize>>) -> impl IntoElement {
+pub(super) fn toolbar(
+    position: Signal<DockPosition>,
+    workspace: Signal<Option<usize>>,
+) -> impl IntoElement {
     let win = nsh_core::element::desktop::current_window();
     view()
         .flex_row()
@@ -26,27 +29,24 @@ pub(super) fn toolbar(pinned: Signal<bool>, workspace: Signal<Option<usize>>) ->
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || palette().text),
         )
-        .child(dynamic(move || {
-            if pinned.get() {
-                icon::action(
+        .child({
+            let mut choices = option_group(palette);
+            for (value, id, label, spoken) in [
+                (DockPosition::Left, "switcher-left", "左", "固定到左侧"),
+                (DockPosition::Center, "switcher-center", "中", "居中显示"),
+                (DockPosition::Right, "switcher-right", "右", "固定到右侧"),
+            ] {
+                choices = choices.child(option_button_named(
                     palette,
-                    "switcher-unpin",
-                    "取消固定",
-                    Lucide::PinOff,
-                    move || pinned.set(false),
-                )
-                .into_element()
-            } else {
-                icon::action(
-                    palette,
-                    "switcher-pin",
-                    "固定到右侧",
-                    Lucide::Pin,
-                    move || pinned.set(true),
-                )
-                .into_element()
+                    id,
+                    label,
+                    spoken,
+                    move || position.get() == value,
+                    move || position.set(value),
+                ));
             }
-        }))
+            choices
+        })
         .child(icon::action(
             palette,
             "switcher-close",
