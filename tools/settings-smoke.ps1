@@ -59,14 +59,17 @@ function Save-ShortcutView {
 function Save-CompactViews {
     $bounds=New-Object Drawing.Rectangle
     if(![Shot]::GetWindowRect($h,[ref]$bounds)){throw 'Cannot measure settings window'}
-    $width=[int](550 * [Shot]::GetDpiForWindow($h) / 96.0)
+    $width=[int](390 * [Shot]::GetDpiForWindow($h) / 96.0)
     $height=$bounds.Height-$bounds.Y
     # Resize only this test instance. Preserve position, z-order and activation.
     if(![Shot]::SetWindowPos($h,[IntPtr]::Zero,0,0,$width,$height,0x16)){throw 'Cannot resize settings window'}
     Start-Sleep -Milliseconds 450
     foreach($page in 'nav-layout','nav-windows','nav-rules','nav-bar','nav-desktop'){
-        Invoke-WidgetControl $page
-        Get-WidgetControl 'nav-shortcuts' | Out-Null
+        Invoke-SettingsControl 'nav.menu'
+        Invoke-WidgetControl "menu.$page" MenuItem
+        if ($page -eq 'nav-rules') { Invoke-WidgetControl 'rules-apps' }
+        if ($page -eq 'nav-bar') { Invoke-WidgetControl 'bar-layout' }
+        Get-WidgetControl 'nav.menu' | Out-Null
         Get-WidgetControl 'settings-save' | Out-Null
         Save-Window "compact-$page-$theme"
         if ($page -eq 'nav-rules') {
@@ -86,6 +89,7 @@ function Save-CompactViews {
             Invoke-WidgetControl 'custom-manage'
             Save-Window "compact-editor-manage-$theme"
             Invoke-WidgetControl 'settings-reload'
+            Invoke-DialogAction 'settings-discard' 'confirm'
         }
     }
     if(![Shot]::SetWindowPos($h,[IntPtr]::Zero,0,0,($bounds.Width-$bounds.X),$height,0x16)){throw 'Cannot restore settings width'}
@@ -102,7 +106,7 @@ function Check-Chrome {
     [Shot]::GetWindowRect($h,[ref]$r)|Out-Null
     $scale=[Shot]::GetDpiForWindow($h)/96.0
     $y=$r.Y+18*$scale
-    $drag=Check-Hit ($r.X+70*$scale) $y 2
+    $drag=Check-Hit ($r.X+220*$scale) $y 2
     Check-Hit ($r.Width-22*$scale) $y 20|Out-Null
     Check-Hit ($r.Width-66*$scale) $y 9|Out-Null
     Check-Hit ($r.Width-110*$scale) $y 8|Out-Null
@@ -194,22 +198,19 @@ try{
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'mode = "stacked"'){throw 'Preview wrote tabs before save'}
         Invoke-WidgetControl 'nav-desktop'
         Show-SettingView 'desktop-theme'
-        foreach($id in 'theme-yunagi','theme-minamo','theme-yunagi'){
-            $choice=Find-StaticControl Button $id
-            $choice.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-            Start-Sleep -Milliseconds 200
-        }
-        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'theme = "yunagi"'){throw 'Preview wrote theme before save'}
-        if ((Find-StaticControl Text 'theme-changes').Current.Name -notmatch 'Minamo.*Yunagi') { throw 'Missing preset change' }
-        Save-SettingView 'theme-yunagi'
+        Invoke-SettingsControl 'desktop-motion'
+        Select-Graphite
+        if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'theme = "graphite"'){throw 'Preview wrote theme before save'}
+        if ((Find-StaticControl Text 'theme-changes').Current.Name -notmatch '海盐蓝.*石墨紫') { throw 'Missing preset change' }
+        Save-SettingView 'theme-graphite'
         Invoke-WidgetControl 'theme-background'
         Invoke-WidgetControl 'color-picker-swatch-1'
         Invoke-WidgetControl 'color-picker-cancel'
-        if((Find-StaticControl Button 'theme-background').Current.Name -notmatch '#101117'){throw 'theme cancel'}
+        if((Find-StaticControl Button 'theme-background').Current.Name -notmatch '#19181D'){throw 'theme cancel'}
         Invoke-WidgetControl 'theme-restore'
-        if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#76DACC'){throw 'restore saved theme'}
+        if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#98B4C8'){throw 'restore saved theme'}
         Invoke-WidgetControl 'theme-undo'
-        if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#B7B9DF'){throw 'undo theme'}
+        if((Find-StaticControl Button 'theme-accent').Current.Name -notmatch '#B9AFE0'){throw 'undo theme'}
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before){throw 'theme wrote before save'}
         Write-Output "PASS $theme preview, cancel, restore and undo"
         Invoke-WidgetControl 'desktop-panels'
@@ -309,7 +310,8 @@ try{
         if($shell -notmatch '(?m)^widgets = \[[^\]]*"volume"'){throw 'Missing right-side volume widget'}
         if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#AC37BE"'){throw 'Widget edits missing'}
         if($shell -notmatch '(?s)\[panels\].*width = "wide"' -or $shell -notmatch 'accent_line = true' -or $shell -notmatch 'gap = 12'){throw 'Missing panel settings'}
-        if($shell -notmatch 'theme = "yunagi"'){throw 'Missing saved preset'}
+        if($shell -notmatch 'window_motion\s*=\s*false'){throw 'Missing motion preference'}
+        if($shell -notmatch 'theme = "graphite"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}
 
         if($shell -notmatch '(?s)\[tabs\].*mode = "stacked"' -or $shell -notmatch 'backdrop = "mica"'){throw 'Missing column style'}
@@ -319,6 +321,7 @@ try{
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -match 'corner_radius = 19'){throw 'preview wrote config'}
         Save-SettingView 'window-radius'
         Invoke-WidgetControl 'settings-reload'
+        Invoke-DialogAction 'settings-discard' 'confirm'
         Invoke-WidgetControl 'nav-rules'
         Show-SettingView 'rules-auto'
         Invoke-WidgetControl 'auto-add'
@@ -371,7 +374,7 @@ try{
         foreach($id in 'bar-layout','bar-library','custom-export'){
             if(Find-WidgetControl $root $id){throw "Unexpected detail control: $id"}
         }
-        Invoke-WidgetControl 'custom-place'
+        Invoke-WidgetControl 'nav.back'
         Invoke-WidgetControl 'bar-library'
         Show-SettingView 'library-mine'
         Invoke-WidgetControl 'library-templates'
@@ -386,6 +389,7 @@ try{
         Save-SettingView 'tsx-data'
         if([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $saved){throw 'Template previews wrote configuration'}
         Invoke-WidgetControl 'settings-reload'
+        Invoke-DialogAction 'settings-discard' 'confirm'
         Save-ShortcutView
         Save-CompactViews
         Check-Chrome

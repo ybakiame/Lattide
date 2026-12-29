@@ -40,7 +40,27 @@ function Press-Button([string]$label){
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 350
 }
+function Invoke-SettingsControl([string]$id) {
+    $condition = New-Object Windows.Automation.PropertyCondition(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+    $entry=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+    if(!$entry){throw "Missing $id"}
+    $role=$entry.Current.ControlType.ProgrammaticName
+    $pattern=$null
+    if ($role -eq 'ControlType.TabItem' -and $entry.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)) {
+        $pattern.Select()
+    } elseif ($role -in 'ControlType.Button','ControlType.TabItem' -and $entry.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($role -eq 'ControlType.Button' -and $entry.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) {
+        $pattern.Toggle()
+    } else {throw "Unsupported $role $id"}
+    Start-Sleep -Milliseconds 240
+}
+function Test-SettingsTab([string]$id) {
+    $id -match '^(rule-(match|effects)|layout-(tiling|widths|workspaces|tabs)|window-(material|frame|animation)|rules-(apps|groups|auto)|bar-(layout|library|appearance|permissions)|desktop-(theme|panels|launcher))$'
+}
 function Invoke-ControlId([string]$id){
+    if (Test-SettingsTab $id) { Invoke-SettingsControl $id; return }
     $control=Find-StaticControl Button $id
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 350
@@ -62,4 +82,11 @@ function Set-SettingSlider([string]$id,[int]$target) {
         Start-Sleep -Milliseconds 150
     }
     if($i -eq 12){throw "Failed to adjust $id"}
+}
+
+# NSH exposes AlertDialog as UIA Pane. Its action IDs are local to the dialog.
+function Invoke-DialogAction([string]$dialog,[ValidateSet('cancel','confirm')][string]$action) {
+    $owner = Find-StaticControl Pane $dialog
+    $root = $owner
+    Invoke-ControlId $action
 }

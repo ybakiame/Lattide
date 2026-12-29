@@ -34,23 +34,23 @@ try {
  if(($before |ConvertFrom-Json).windows.Count -ne 3){throw 'windows missing'}
  $first=[Demo]::FindWindow("Lattide.NativeTest","Lattide Demo $([char]0xb7) 1")
  $rect=Get-Rect $first | ConvertTo-Json
- foreach($name in 'minamo','yunagi','minamo'){
-  [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$cfg.Replace('"minamo"',('"'+$name+'"')))
-  $expected=if($name -eq 'minamo'){0x221b16}else{0x171110}
+ foreach($name in 'teal','graphite','teal'){
+  [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$cfg.Replace('"sea-salt"',('"'+$name+'"')))
+  $expected=if($name -eq 'teal'){0x1a1b13}else{0x1d1819}
   Wait-Condition { [LattideBarProbe]::Read($bar) -eq $expected } "bar $name"
   if(($rect -ne (Get-Rect $first | ConvertTo-Json)) -or ($before -ne (& $ctl watch --once))){throw "unexpected layout change"}
   Write-Output "PASS $name bar colour, geometry and layout"
  }
  $custom=$cfg+"`n[theme_colors]`n"+'background = "#501010"'+"`n"+'accent = "#FABC20"'+"`n"
  [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$custom)
- Wait-Condition { [LattideBarProbe]::Read($bar) -notin @(0x221b16,0x171110,0xffffffff) } "custom surface"
+ Wait-Condition { [LattideBarProbe]::Read($bar) -notin @(0x1d1914,0x1a1b13,0x1d1819,0xffffffff) } "custom surface"
  $surface=[LattideBarProbe]::Read($bar)
  if(($rect -ne (Get-Rect $first | ConvertTo-Json)) -or ($before -ne (& $ctl watch --once))){throw "custom theme changed layout"}
  [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$custom.Replace('#501010','bad'))
  Wait-Condition { (& $ctl status|ConvertFrom-Json).warning } 'invalid theme seed'
  if([LattideBarProbe]::Read($bar) -ne $surface){throw 'invalid seed changed bar'}
  [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$cfg)
- Wait-Condition { !(& $ctl status|ConvertFrom-Json).warning -and [LattideBarProbe]::Read($bar) -eq 0x221b16 } 'restore preset'
+ Wait-Condition { !(& $ctl status|ConvertFrom-Json).warning -and [LattideBarProbe]::Read($bar) -eq 0x1d1914 } 'restore preset'
  Write-Output 'PASS custom colors, unchanged layout and invalid theme fallback'
  $bounds=Get-Rect $bar
  $mid=[int](($bounds.x2-$bounds.x)/2)
@@ -62,7 +62,7 @@ try {
  Wait-Condition { (& $ctl status|ConvertFrom-Json).warning } 'reject duplicate'
  if([LattideBarProbe]::Read($bar,$mid,5) -ne 0x896745){throw "lost last valid layout"}
  [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$cfg)
- Wait-Condition { !(& $ctl status|ConvertFrom-Json).warning -and [LattideBarProbe]::Read($bar,$mid,5) -eq 0x221b16 } 'restore widget'
+ Wait-Condition { !(& $ctl status|ConvertFrom-Json).warning -and [LattideBarProbe]::Read($bar,$mid,5) -eq 0x1d1914 } 'restore widget'
  if($rect -ne (Get-Rect $first | ConvertTo-Json)){throw 'Widget edits moved window'}
  Write-Output 'PASS three zones, style, invalid duplicate and hot reload'
  & $ctl toggle-effects

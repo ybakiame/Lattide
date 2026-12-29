@@ -206,7 +206,7 @@ try {
             if ($package -match 'script_enabled\s*=\s*true|widget_sources' -or $package -notmatch 'state\.n' -or $package -notmatch '新条目') { throw 'Incorrect widget export' }
             Invoke-WidgetControl 'custom-duplicate'
             Test-WidgetCount 2 1
-            Invoke-WidgetControl 'custom-place'
+            Invoke-WidgetControl 'nav.back'
             Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'custom-import'
             Set-WidgetFile $share
@@ -214,7 +214,8 @@ try {
             Invoke-WidgetControl 'custom-actions'
             Save-Window "editor-actions-$theme"
             Invoke-WidgetControl 'custom-basic'
-            Invoke-WidgetControl 'custom-place'
+            Invoke-WidgetControl 'nav.back'
+            Invoke-WidgetControl 'bar-layout'
             Invoke-WidgetControl 'bar-custom-2'
             Invoke-WidgetControl 'widget-left'
             Save-Window "editor-placement-$theme"
@@ -227,7 +228,7 @@ try {
             Save-Window "editor-custom-menu-$theme"
             Invoke-WidgetControl 'widget-menu-edit' MenuItem
             Get-WidgetControl 'custom-panel' | Out-Null
-            Invoke-WidgetControl 'custom-place'
+            Invoke-WidgetControl 'nav.back'
             Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'library-mine'
             Save-Window "mine-$theme"
@@ -235,9 +236,9 @@ try {
             Invoke-WidgetControl 'custom-manage'
             Invoke-WidgetControl 'custom-remove'
             Save-Window "editor-confirm-$theme"
-            Invoke-WidgetControl 'custom-cancel'
+            Invoke-DialogAction 'custom-delete-dialog' 'cancel'
             Invoke-WidgetControl 'custom-remove'
-            Invoke-WidgetControl 'custom-confirm'
+            Invoke-DialogAction 'custom-delete-dialog' 'confirm'
             Test-WidgetCount 2 1
             $pulse = Join-Path $temp 'pulse.toml'
             Copy-Item -LiteralPath "$PSScriptRoot/../docs/widgets/pulse.toml" -Destination $pulse

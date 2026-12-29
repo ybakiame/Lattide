@@ -164,6 +164,7 @@ try{
  Invoke-ControlId 'settings-save'
  Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -eq [IntPtr]::Zero } "bar off"
  Invoke-ControlId 'settings-quit'
+ Invoke-DialogAction 'settings-exit' 'confirm'
  if(!$p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw "exit"}
  Write-Output "PASS global overview, 43 actions, duplicate check, live remap, reset, exit without bar"
 }finally{

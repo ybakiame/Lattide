@@ -12,7 +12,7 @@ public class EchoSample {
  [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc,int x,int y);
  public static bool Active(IntPtr h,int x,int y) {
    var dc=GetDC(h);
-   try {return GetPixel(dc,x,y)==0xCCDA76;}
+   try {return GetPixel(dc,x,y)==0xC8B498;}
    finally {ReleaseDC(h,dc);}
  }
 }

@@ -65,6 +65,7 @@ function Set-EditorText([string]$id, [string]$value) {
 }
 
 function Invoke-WidgetControl([string]$id, [string]$type = 'Button') {
+    if (Test-SettingsTab $id) { Invoke-SettingsControl $id; return }
     $control = Get-WidgetControl $id $type
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 300
@@ -127,4 +128,22 @@ function Invoke-WidgetButton($panel,[string]$label) {
         if($button.Current.AutomationId -ne 'widget-action'){throw "Wrong action control for $label"}
     }
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Select-Graphite {
+    $combo = Get-WidgetControl 'theme-preset' ComboBox
+    $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $type = New-Object Windows.Automation.PropertyCondition(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 100
+        $options = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $type)
+        if ($timer.Elapsed.TotalSeconds -gt 5) { throw "Expected six desktop colors, found $($options.Count)" }
+    } until ($options.Count -eq 6)
+    $selection = [Windows.Automation.SelectionItemPattern]::Pattern
+    if (!$options[0].GetCurrentPattern($selection).Current.IsSelected) { throw 'Unexpected initial desktop color' }
+    $options[1].GetCurrentPattern($selection).Select()
+    Start-Sleep -Milliseconds 350
+    if ((Get-WidgetControl 'theme-accent').Current.Name -notmatch '#B9AFE0') { throw 'Missing graphite preview' }
 }
