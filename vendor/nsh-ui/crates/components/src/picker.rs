@@ -27,6 +27,8 @@ pub enum Label {
     Lightness,
     Chroma,
     Hue,
+    Hex,
+    InvalidHex,
 }
 
 /// A saturation/value plane followed by three keyboard-accessible channels.
@@ -153,6 +155,11 @@ pub struct ColorLabels {
     pub confirm: &'static str,
 }
 
+fn hex_value(input: &str) -> Option<u32> {
+    let s = input.trim();
+    nsh_ui_color::parse_digits(s.strip_prefix('#').unwrap_or(s))
+}
+
 fn rgb_value(color: Hsla) -> u32 {
     nsh_core::Color::from(color).0 >> 8
 }
@@ -177,6 +184,20 @@ pub fn color_button(
     let close = move || {
         open.set(false);
         preview(None);
+    };
+    let hex = signal(String::new());
+    let invalid = move || hex.with(|s| hex_value(s).is_none());
+    let change = stored(change);
+    let submit = move || {
+        if !open.get_untracked() {
+            return;
+        }
+        if let Some(next) = hex.with_untracked(|s| hex_value(s)) {
+            close();
+            if next != current() {
+                change.with(|apply| apply(format!("#{next:06X}")));
+            }
+        }
     };
     let colors = move || {
         let p = palette();
@@ -229,6 +250,7 @@ pub fn color_button(
         .on_open_change(move |e: &PopoverEvent| {
             if let PopoverEvent::OpenChange(next, _) = e {
                 if *next {
+                    hex.set(format!("#{:06X}", current()));
                     draft.set(rgb(current()).into());
                     open.set(true);
                 } else {
@@ -249,6 +271,7 @@ pub fn color_button(
                         && open.get_untracked()
                     {
                         draft.set(*color);
+                        hex.set(format!("#{:06X}", rgb_value(*color)));
                         preview(Some(rgb_value(*color)));
                     }
                 })
@@ -294,8 +317,26 @@ pub fn color_button(
                 .child(
                     view()
                         .flex_row()
-                        .justify_end()
+                        .items_center()
                         .gap_2()
+                        .child(
+                            view().flex_1().min_w_0().child(
+                                crate::input::input(palette, (labels.channel)(Label::Hex))
+                                    .test_id("color-picker-hex")
+                                    .auto_correct(false)
+                                    .monospace()
+                                    .value(move || hex.get())
+                                    .invalid(invalid)
+                                    .on_change(move |s| {
+                                        hex.set(s.into());
+                                        if let Some(value) = hex_value(s) {
+                                            draft.set(rgb(value).into());
+                                            preview(Some(value));
+                                        }
+                                    })
+                                    .on_submit(move |_| submit()),
+                            ),
+                        )
                         .pt_1()
                         .child(
                             button(palette, labels.cancel)
@@ -306,21 +347,33 @@ pub fn color_button(
                             button(palette, labels.confirm)
                                 .variant(ButtonVariant::Primary)
                                 .test_id("color-picker-confirm")
-                                .on_press(move || {
-                                    let next = chosen();
-                                    close();
-                                    if next != current() {
-                                        change(format!("#{next:06X}"));
-                                    }
-                                }),
+                                .disabled(invalid)
+                                .on_press(submit),
                         ),
-                ),
+                )
+                .child(when(invalid, move || {
+                    text((labels.channel)(Label::InvalidHex))
+                        .test_id("color-picker-error")
+                        .text_size(crate::scaled_text(13.))
+                        .text_color(move || palette().error)
+                })),
         )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hex_accepts_only_six_ascii_digits_with_optional_hash() {
+        for value in ["  #aB03fe ", "ab03FE", " AB03FE"] {
+            assert_eq!(hex_value(value), Some(0xAB03FE));
+        }
+        for value in [
+            "", "#123", "##123456", "ABCDEF00", "0x11aa", "+12345", "ab 123", "ＡBCDEF",
+        ] {
+            assert_eq!(hex_value(value), None);
+        }
+    }
     #[test]
     fn picker_preserves_rgb_channels() {
         for c in [0, 0xffffff, 0x76dacc, 0x414855, 0xfb7185, 0x123456] {

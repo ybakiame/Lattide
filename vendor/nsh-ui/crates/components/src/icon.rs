@@ -17,7 +17,7 @@ pub fn symbol(glyph: Icon, size: f32) -> AnyElement {
 #[cfg(feature = "lucide")]
 pub fn action(
     palette: impl crate::Palette,
-    id: &'static str,
+    id: impl Into<SharedString>,
     label: &'static str,
     glyph: Icon,
     press: impl Fn() + 'static,

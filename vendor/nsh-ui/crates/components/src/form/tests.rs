@@ -133,7 +133,18 @@ fn color_changes_only_on_confirmation() {
     for action in ["cancel", "confirm"] {
         app.press("id:form-5").unwrap();
         app.wait_for("id:color-picker-swatch-0").unwrap();
+        app.type_text("id:color-picker-hex", "").unwrap();
+        app.press_key("ctrl+a").unwrap();
+        app.type_text("id:color-picker-hex", " aB07").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("id:color-picker-error").unwrap();
+        app.type_text("id:color-picker-hex", "e8 ").unwrap();
+        app.wait_for("#AB07E8").unwrap();
         app.press("id:color-picker-swatch-0").unwrap();
+        assert_eq!(
+            app.screen().input_field_text("id:color-picker-hex"),
+            Ok(Some("#386ABA"))
+        );
         app.wait_for("id:form-5 >> text:#123456").unwrap();
         app.press(&format!("id:color-picker-{action}")).unwrap();
     }

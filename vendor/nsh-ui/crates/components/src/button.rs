@@ -22,6 +22,7 @@ pub struct Button<P> {
     spoken: Option<LabelFn>,
     variant: ButtonVariant,
     selected: StateFn,
+    disabled: StateFn,
     icon: Option<&'static str>,
     full_width: bool,
     test_id: Option<SharedString>,
@@ -37,6 +38,7 @@ pub fn button<P: Palette>(palette: P, label: impl Into<SharedString>) -> Button<
         spoken: None,
         variant: ButtonVariant::Default,
         selected: Rc::new(|| false),
+        disabled: Rc::new(|| false),
         icon: None,
         full_width: false,
         test_id: None,
@@ -48,6 +50,10 @@ pub fn button<P: Palette>(palette: P, label: impl Into<SharedString>) -> Button<
 impl<P> Button<P> {
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
+        self
+    }
+    pub fn disabled(mut self, disabled: impl Fn() -> bool + 'static) -> Self {
+        self.disabled = Rc::new(disabled);
         self
     }
     pub fn selected(mut self, selected: impl Fn() -> bool + 'static) -> Self {
@@ -191,7 +197,11 @@ impl<P: Palette> IntoElement for Button<P> {
         };
 
         let sel_aria = selected.clone();
+        let disabled = self.disabled;
+        let dim = disabled.clone();
         let mut el = nsh_base::button()
+            .disabled(move || disabled())
+            .opacity(move || if dim() { 0.5_f32 } else { 1. })
             .accessibility_label(move || Some(spoken()))
             .selected(move || sel_aria())
             .flex_row()
