@@ -187,6 +187,13 @@ pub fn uses(nodes: &[WidgetNode], token: &str) -> bool {
         .iter()
         .any(|n| n.text.contains(token) || uses(&n.children, token))
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelData {
+    pub data: Data,
+    pub nodes: Option<Vec<WidgetNode>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,10 +221,4 @@ mod tests {
             Some(Command::Workspace(0))
         );
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PanelData {
-    pub data: Data,
-    pub nodes: Option<Vec<WidgetNode>>,
 }
