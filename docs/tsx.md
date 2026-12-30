@@ -55,10 +55,21 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | 组件 | 用法 |
 | --- | --- |
 | `Row`、`Column`、`List` | 横排、竖排、带分隔线的列表。文字要放在文字组件里 |
-| `Label`、`Heading` | 显示文字和数字 |
+| `Label`、`Heading` | 显示文字和数字。加上 `truncate` 后单行显示，过长时省略 |
 | `Button` | 用 `onPress` 处理同步回调，或用 `action="overview"` 请求动作。两者只能选一个。使用 `<Button icon="play" onPress={play}>播放</Button>` 时只显示图标，子文本提供无障碍名称 |
 | `Icon`、`Divider` | 用 `name="clock"` 选择图标，用 `<Divider />` 分隔内容。图标名见类型声明 |
 | `Progress` | 用 `value={65}` 设置 0–100 的整数进度。省略值时使用数据源的百分比 |
+| `Cover` | 弹窗与侧栏专用。使用 `<Cover radius={12} />` 显示当前媒体封面。需要 `media`，缺少权限、加载中或图片不可用时显示音乐图标 |
+| `Slider` | 弹窗与侧栏专用。必须提供稳定的 `id`、读屏名称 `label`、0–100 整数 `value` 和同步回调 `onChange`。设置 `disabled` 时可省略回调 |
+
+`Cover` 固定为 72 个逻辑像素的正方形。宿主只在面板需要时读取当前会话的缩略图，接收不超过 2 MiB、宽高各不超过 4096 像素的 PNG 或 JPEG，居中裁剪并缩放至 160 × 160。扩展不能传入路径、网址或图片字节，也无法读出封面内容。
+
+```tsx
+<Slider id="level" label="强度" value={Number(state.level ?? 35)}
+    onChange={value => { state.level = value }} />
+```
+
+使用 Tab 聚焦滑块，方向键微调，Home 和 End 跳至两端。拖动时手柄实时跟随，松开或结束键盘调整时触发一次 `slider` 事件。回调通过 `state` 更新三个视图。滑块与按钮共用同一视图的标识空间。禁用或已经移除的滑块不会响应，滑块事件不能调用桌面或媒体动作。
 
 样式直接写在组件上。间距 `gap` 为 0–16，圆角 `radius` 为 0–18，前景色 `foreground` 和背景色 `background` 使用 `#RRGGBB`。省略颜色可跟随主题。
 
@@ -79,9 +90,10 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 权限列表只声明需求。运行授权对这个实例的整个工程和权限声明一起生效。想减少授权范围时，先删去相应权限，再测试和授权。打开本组件弹窗、侧栏或切换内置开关的顶栏绑定可以直接使用。通过 `request("overview")` 或按钮 `action` 请求动作需要 `actions`。每次手势最多请求一个动作，已有绑定的手势优先执行绑定。初始化、定时刷新和预览均不能发出桌面动作。
 
 - `surface` 指当前视图，取值为 `bar`、`popup` 或 `sidebar`。
-- 首次运行收到 `init`，恢复实例时收到 `resume`。交互事件包括顶栏手势 `click`、`right`、`middle`、`scroll_up`、`scroll_down`，以及按钮事件 `button`。按钮按当前视图中的显示顺序从 1 编号，其他事件的 `button` 为 0。
+- 首次运行收到 `init`，恢复实例时收到 `resume`。交互事件包括顶栏手势 `click`、`right`、`middle`、`scroll_up`、`scroll_down`，按钮事件 `button` 和滑块事件 `slider`。按钮按当前视图中的显示顺序从 1 编号，其他事件的 `button` 为 0。
+- 滑块事件的 `slider` 和 `data.slider` 为只读的 `{ id, value }`，其他事件为 `null`。`data.preview` 在工作台和命令行预览时为 `true`，桌面上为 `false`。
 - 动态增减按钮时，为每个按钮指定稳定的 `id`，如 `<Button id="toggle" icon="play" onPress={play}>播放</Button>`。标识在单个视图内唯一，使用 1–24 位小写字母、数字、短横线或下划线，以字母开头。不同视图可复用同一个标识。点击时 `buttonId` 和 `data.buttonId` 是对应字符串，其他事件和未命名按钮为 `null`。不要用显示文字或位置生成标识。目标按钮已消失时会忽略这次点击。
-- `state` 是实例独有的 JSON 对象，初始为 `{}`。只有收到事件的视图能提交状态变化。其他视图和按钮回调后的重绘收到 `render`，读取更新后的状态。请把状态变化放在事件处理代码里。
+- `state` 是实例独有的 JSON 对象，初始为 `{}`。只有收到事件的视图能提交状态变化。其他视图和按钮或滑块回调后的重绘收到 `render`，读取更新后的状态。请把状态变化放在事件处理代码里。
 - 关闭面板保留实例。顶栏因全屏、切换桌面、休眠或空间不足而暂时隐藏时，宿主会停止对应工作进程，保留最近一次通过校验的状态。恢复时按实例、工程版本与授权重新核对，使用当前参数和数据触发 `resume`。未完成的请求不会重放。
 - 默认只在内存中保留状态。全局变量不会跨事件保留。独立宿主意外断开时，桌面最多每 30 秒尝试一次重新启动并恢复最近提交的状态。脚本自身报错会保留诊断。
 

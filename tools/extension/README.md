@@ -40,11 +40,13 @@ cargo build --locked --workspace
 
 运行 `lattide-ext watch <可信目录>`，首次编译和后续保存都会输出单行 JSON，新画面带 `revision`。以 Ctrl+C 停止。命令约每 350 毫秒比较一次清单、README、入口及其依赖的内容。没有变化时跳过编译。每次变更都重新解析依赖，未引用的文件不会加入工程。
 
-要同时测试点击和参数变化，运行 `lattide-ext watch tools/extension/examples/now-playing --events`。这种模式下标准输入关闭时退出。以下两行在模拟弹窗中按标识选择播放按钮。
+要同时测试点击和参数变化，运行 `lattide-ext watch tools/extension/examples/now-playing --events`。这种模式下标准输入关闭时退出。以下示例展开弹窗并点击播放按钮，再将播放进度调到一半、模拟音量调到 72%。弹窗与侧栏共享这些值。
 
 ```jsonl
 {"event":"visibility","surface":"bar","panel":"popup"}
 {"event":"button","surface":"popup","buttonId":"toggle"}
+{"event":"slider","surface":"popup","slider":{"id":"position","value":50}}
+{"event":"slider","surface":"sidebar","slider":{"id":"volume","value":72}}
 ```
 
 `render --events` 同样支持 `buttonId`。若同时提供 `button`，优先使用标识。编辑器应持续读取输出，监听模式下源码变化和交互都可能产生画面。返回 `error` 时，`retained: true` 表示上一版仍在运行。修复并保存后会自动重试。
@@ -59,7 +61,7 @@ cargo build --locked --workspace
 
 - [默认模板](template/index.tsx) 提供一个时钟。查看[控制中心示例](examples/control-center/index.tsx)了解如何复用子组件、导入 TS 工具函数和读取参数。可直接运行 `./target/debug/lattide-ext preview tools/extension/examples/control-center`。
 - [manifest.toml](examples/control-center/manifest.toml) 必须指定小写域名形式的 ID、名称、语义化版本、整数 `api = 2` 及 `entry = "index.tsx"`。可选的 `permissions` 数组接受 desktop、system、media、media_control（需 media）、feed、actions，仅声明需求。可选的 `[[settings]]` 使用[组件参数](../../docs/widgets.md#组件设置)的字段和校验规则。用户授权、实例值和状态不能写入清单。
-- 入口默认导出同步函数。预览传入 `surface`、`data`、`settings`、`state`、`event`、`button`、`request` 和 `ui`。从 `ui` 解构 Row、Column、List、Label、Heading、Button、Divider、Icon、Progress。默认首帧只触发初始化与重绘。对三个视图分别返回合适内容。
+- 入口默认导出同步函数。预览传入 `surface`、`data`、`settings`、`state`、`event`、`button`、`slider`、`request` 和 `ui`。从 `ui` 解构 Row、Column、List、Label、Heading、Button、Divider、Icon、Progress、Cover、Slider。默认首帧只触发初始化与重绘。对三个视图分别返回合适内容。
 - 只支持包内相对静态导入，写明 .ts 或 .tsx。使用正斜杠，文件名由 ASCII 字母、数字、点、连字符与下划线组成，避免隐藏文件、系统保留名和大小写冲突。包内路径最多 180 字节、12 段，每段最多 80 字节。禁止目录链接、动态导入、require、import.meta 和外部依赖。
 - .lattide 是根目录直接含清单的 ZIP。打包仅收录清单、可选的 README.md 和从入口静态引用的 UTF-8 源码。请检查这些文件中是否有私人信息。安装拒绝额外条目。至多 128 个文件，单文件 128 KiB，解压合计 1 MiB，压缩包 2 MiB，编译结果 256 KiB。
 - `check` 检查清单、依赖和 NSH 构建。完整 TypeScript 类型检查、运行时返回值和系统服务不在静态检查范围内。
