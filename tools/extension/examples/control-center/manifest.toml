@@ -1,0 +1,14 @@
+id = "org.lattide.control-center"
+name = "控制中心示例"
+version = "0.1.0"
+api = 2
+entry = "index.tsx"
+permissions = []
+
+[[settings]]
+key = "volume"
+type = "number"
+label = "模拟音量"
+min = 0
+max = 100
+default = 42

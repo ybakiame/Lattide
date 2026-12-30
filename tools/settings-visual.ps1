@@ -28,6 +28,7 @@ function Resize-Settings([int]$width) {
 }
 try {
     Copy-Item -LiteralPath (Join-Path $Bin 'lattide-settings.exe') -Destination $exe
+    Copy-Item -LiteralPath (Join-Path $Bin 'lattide-ext.exe') -Destination $work
     Copy-Item -LiteralPath (Join-Path $Bin 'lattide-tsx.exe') -Destination $work
     foreach($theme in 'light','dark'){
       foreach($percent in 100,125){

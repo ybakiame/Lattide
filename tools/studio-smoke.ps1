@@ -52,6 +52,19 @@ function Wait-PreviewText([string]$expected) {
     } $expected
 }
 
+# A frame refresh can replace the slider's UIA subtree between reads.
+function Set-PreviewTarget([int]$value) {
+    Wait-Condition {
+        try {
+            Set-SettingSlider 'widget-setting-2' $value
+            return $true
+        } catch {
+            if ($_.Exception.GetBaseException() -is [Windows.Automation.ElementNotAvailableException]) { return $false }
+            throw
+        }
+    } "preview target $value"
+}
+
 function Get-StudioGrant {
     (Find-StaticControl Button 'studio-enable').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
 }
@@ -88,8 +101,8 @@ try {
             if ((Get-StudioGrant).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'New widget already enabled' }
             if (Find-WidgetControl $root 'studio-version') { throw 'File list mixed with project properties' }
             if (Find-WidgetControl $root 'tsx-click') { throw 'Gestures visible before preview' }
-            Get-WidgetControl 'studio-source-complete' | Out-Null
-            Get-WidgetControl 'studio-source-find' Edit | Out-Null
+            Get-WidgetControl 'studio-current-file' Text | Out-Null
+            if (Find-WidgetControl $root 'studio-source-find') { throw 'Find should start closed' }
             Save-Window "studio-files-$theme"
             Invoke-WidgetControl 'studio-properties'
             Get-WidgetControl 'studio-version' Edit | Out-Null
@@ -98,9 +111,20 @@ try {
             }
             Save-Window "studio-properties-$theme"
             Invoke-WidgetControl 'studio-files'
+            Invoke-WidgetControl 'studio-readme'
+            Get-WidgetControl 'markdown-source' | Out-Null
+            Save-Window "studio-blocks-$theme"
+            Invoke-WidgetControl 'markdown-source'
+            Get-WidgetControl 'studio-current-file' Text | Out-Null
+            Save-Window "studio-md-source-$theme"
+            Invoke-WidgetControl 'markdown-read'
+            Save-Window "studio-md-read-$theme"
+            Invoke-WidgetControl 'studio-manifest'
+            Save-Window "studio-manifest-$theme"
+            Invoke-WidgetControl 'studio-entry'
             Invoke-WidgetControl 'studio-reload'
             Invoke-WidgetControl 'tsx-run'
-            Invoke-WidgetControl 'studio-popup'
+            Invoke-WidgetControl 'tsx-show-popup'
             Wait-PreviewText '今日进度 · 0 / 8'
             $add = Find-StaticControl Button 'widget-action'
             if ($add.Current.Name -ne '完成一次') { throw 'Wrong preview action' }
@@ -117,7 +141,7 @@ try {
             Save-Window "studio-reference-$theme"
             Invoke-WidgetControl 'studio-preview'
             Wait-PreviewText '今日进度 · 1 / 8'
-            Invoke-WidgetControl 'studio-sidebar'
+            Invoke-WidgetControl 'tsx-show-sidebar'
             Wait-PreviewText '潮汐计数'
             Save-Window "studio-sidebar-$theme"
             if ([IO.File]::ReadAllText($env:LATTIDE_CONFIG) -ne $before) { throw 'Preview modified disk' }
@@ -127,7 +151,7 @@ try {
             Invoke-WidgetControl 'studio-save'
             Wait-Condition {
                 $saved = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
-                $saved -match '(?m)^script_enabled\s*=\s*true\s*$' -and $saved -match '(?m)^\[custom_widgets\.tsx\]' -and
+                $saved -match '(?m)^script_enabled\s*=\s*true\s*$' -and $saved -match '(?m)^\[custom_widgets\.extension\]' -and
                     [regex]::Matches($saved,'(?m)^\[\[custom_widgets\]\]').Count -eq 1
             } 'saved TSX instance and grant'
             Close-TestWindow $studio
@@ -147,13 +171,13 @@ try {
             Wait-PreviewText '今日进度 · 0 / 8'
             Invoke-WidgetControl 'widget-action'
             Wait-PreviewText '今日进度 · 1 / 8'
-            Set-SettingSlider 'widget-setting-2' 6
+            Set-PreviewTarget 6
             Wait-PreviewText '今日进度 · 1 / 6'
             Set-EditorScroll 100
             Save-Window "parameters-$theme"
             Invoke-WidgetControl 'widget-settings-reset'
             Wait-PreviewText '今日进度 · 1 / 8'
-            Set-SettingSlider 'widget-setting-2' 7
+            Set-PreviewTarget 7
             Invoke-WidgetControl 'tsx-stop'
             Invoke-WidgetControl 'widget-done'
             Invoke-WidgetControl 'settings-save'

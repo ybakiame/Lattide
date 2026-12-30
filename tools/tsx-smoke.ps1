@@ -9,19 +9,44 @@ if(Get-Process -Name lattide,lattide-settings -ErrorAction SilentlyContinue){thr
 $exe="$Bin\lattide.exe"
 $ctl="$Bin\lattidectl.exe"
 $oldConfig=$env:LATTIDE_CONFIG
-$env:LATTIDE_CONFIG=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid()+".toml")
+$work=Join-Path $env:TEMP ("lattide-"+[guid]::NewGuid())
+[void][IO.Directory]::CreateDirectory($work)
+$env:LATTIDE_CONFIG=Join-Path $work "demo.toml"
 $manager=$null
 $bar=[IntPtr]::Zero
 
 function Set-Project([string]$stage){
     $enabled=if($stage -in 'off','revoked'){'false'}else{'true'}
     $prefix=if($stage -eq 'params'){'Adjusted'}else{'First'}
-    $view="export default function Widget({state,settings}: WidgetContext<{n?:number},{prefix:string}>){return <Column><Label>{settings.prefix+' '+(state.n??0)}</Label><Button onPress={()=>state.n=(state.n??0)+1}>Add</Button></Column>}"
-    $sidebar=$view.Replace('settings.prefix', "'Pinned'")
-    $popup=if($stage -eq 'broken'){$view.Replace('return <Column>', 'return (')}
-        elseif($stage -eq 'badframe'){'export default function Widget(){throw Error(123)}'}
-        elseif($stage -in 'updated','revoked'){$view.Replace('settings.prefix', "'After'")}
-        else{$view}
+    $dir=Join-Path $work $stage
+    & "$Bin/lattide-ext.exe" new $dir org.example.first
+    if($LASTEXITCODE){throw 'Project creation failed'}
+    $source=@'
+export default function Widget({state,settings,surface,data,ui:{Column,Label,Button}}){
+    if(surface==="bar") return <Label>{data.clock}</Label>
+    const prefix=surface==="sidebar"?"Pinned":settings.prefix
+    return <Column><Label>{prefix+' '+(state.n??0)}</Label><Button onPress={()=>state.n=(state.n??0)+1}>Add</Button></Column>
+}
+'@
+    if($stage -eq 'badframe'){$source='export default function Widget(){throw Error(123)}'}
+    if($stage -in 'updated','revoked'){$source=$source.Replace('settings.prefix','"After"')}
+    [IO.File]::WriteAllText((Join-Path $dir 'index.tsx'),$source)
+    [IO.File]::AppendAllText((Join-Path $dir 'manifest.toml'),@'
+
+[[settings]]
+key="prefix"
+label="Prefix"
+type="text"
+default="First"
+'@)
+    $compiled=(& "$Bin/lattide-ext.exe" compile $dir | ConvertFrom-Json)
+    if($LASTEXITCODE){throw 'Project compilation failed'}
+    $revision=$compiled.extension.revision
+    $root=Join-Path $work 'extensions/org.example.first'
+    [void][IO.Directory]::CreateDirectory($root)
+    $dest=Join-Path $root $revision
+    if($stage -eq 'broken'){$revision='a'*64; $dest=Join-Path $root $revision; [IO.File]::WriteAllText((Join-Path $dir 'index.tsx'),'export default () => {')}
+    if(!(Test-Path $dest)){Move-Item -LiteralPath $dir -Destination $dest}
     # The denied local source identifies the config revision in status without
     # authorizing any reader. It is independent of the TSX widget.
     $text=@"
@@ -47,13 +72,11 @@ type="text"
 default="First"
 [custom_widgets.values]
 prefix="$prefix"
-[custom_widgets.tsx]
-api=1
+[custom_widgets.extension]
+id="org.example.first"
+revision="$revision"
 version="1.0.0"
 permissions=[]
-bar="export default function Widget({data}: WidgetContext){return <Label>{data.clock}</Label>}"
-popup="$popup"
-sidebar="$sidebar"
 [[custom_widgets]]
 id="probe"
 name="Probe"
@@ -143,7 +166,7 @@ try {
             if(!$manager.WaitForExit(6000)){throw 'Demo exit timed out'}
         }
     } finally {
-        Remove-Item -LiteralPath $env:LATTIDE_CONFIG -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
         $env:LATTIDE_CONFIG=$oldConfig
     }
 }

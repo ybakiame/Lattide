@@ -240,11 +240,16 @@ try {
             Invoke-WidgetControl 'custom-remove'
             Invoke-DialogAction 'custom-delete-dialog' 'confirm'
             Test-WidgetCount 2 1
-            $pulse = Join-Path $temp 'pulse.toml'
-            Copy-Item -LiteralPath "$PSScriptRoot/../docs/widgets/pulse.toml" -Destination $pulse
+            $pulse = Join-Path $temp 'pulse.lattide'
+            & "$Bin/lattide-ext.exe" pack "$PSScriptRoot/../docs/widgets/pulse" $pulse
+            if ($LASTEXITCODE) {throw "Example build failed"}
             Invoke-WidgetControl 'bar-library'
             Invoke-WidgetControl 'custom-import'
-            Set-WidgetFile $pulse
+            if ($theme -eq 'dark') {
+                Set-WidgetFile (Resolve-Path "$PSScriptRoot/../docs/widgets/pulse/manifest.toml").ProviderPath
+            } else {
+                Set-WidgetFile $pulse
+            }
             $grant = (Get-WidgetControl 'tsx-enable').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
             if ($grant.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'Imported TSX already enabled' }
             $before = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
@@ -268,13 +273,16 @@ try {
             Start-Sleep -Milliseconds 300
             Invoke-WidgetControl 'settings-save'
             $saved = [IO.File]::ReadAllText($env:LATTIDE_CONFIG)
-            if ($saved -notmatch '(?m)^\[custom_widgets\.tsx\]' -or [regex]::Matches($saved,'(?m)^script_enabled\s*=\s*true').Count -ne 2) { throw 'TSX grant missing' }
-            $shared = Join-Path $temp 'shared.toml'
+            if ($saved -notmatch '(?m)^\[custom_widgets\.extension\]' -or [regex]::Matches($saved,'(?m)^script_enabled\s*=\s*true').Count -ne 2) { throw 'TSX grant missing' }
+            $shared = Join-Path $temp 'shared.lattide'
             Invoke-WidgetControl 'custom-manage'
             Invoke-WidgetControl 'custom-export'
             Set-WidgetFile $shared
-            $package = [IO.File]::ReadAllText($shared)
-            if ($package -match 'script_enabled\s*=\s*true' -or $package -notmatch '今日进度' -or $package -notmatch '(?m)^version = 2') { throw 'TSX share incorrect' }
+            $dest = Join-Path $temp 'verify'
+            & "$Bin/lattide-ext.exe" install $shared $dest
+            if ($LASTEXITCODE) { throw 'TSX share incorrect' }
+            $package = [IO.File]::ReadAllText((Join-Path $dest 'org.lattide.pulse/manifest.toml'))
+            if ($package -match 'script_enabled' -or $package -notmatch '(?m)^api = 2') {throw 'Invalid manifest'}
             Write-Output "PASS $theme TSX import, explicit preview, grant and safe export"
             Write-Output "PASS $theme widget creation, panel editing, explicit script grant, export, duplicate, import, placement and removal"
         } finally {

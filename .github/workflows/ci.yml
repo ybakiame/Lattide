@@ -89,9 +89,13 @@ jobs:
                    if m.get("executable") and m["target"]["name"] == "studio_preview")
           with tempfile.TemporaryDirectory() as tmp:
               exe = shutil.copy(test, tmp)
-              shutil.copy("target/debug/lattide-tsx" + test.suffix, tmp)
+              for name in ["lattide-tsx", "lattide-ext"]:
+                  shutil.copy("target/debug/" + name + test.suffix, tmp)
               env = dict(os.environ, LATTIDE_CONFIG=os.path.join(tmp, "preview.toml"))
               subprocess.run([exe, "--ignored"], env=env, check=True)
+
+      - name: Test extension packaging and preview with the standalone host
+        run: cargo +stable test -p lattide-ext --locked --test cli -- --ignored
 
       - name: Check default configuration and build protocol
         if: runner.os == 'Windows'
