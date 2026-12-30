@@ -149,6 +149,10 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 
 设置程序使用 `nsh 0.11.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin`。
 
+Git 将源码和嵌入程序的 TOML 检出为 LF，将 Windows 脚本检出为 CRLF。已有工作目录可用 `git ls-files --eol -- lattide.toml tools/settings-smoke.ps1` 检查，预期分别为 `w/lf` 和 `w/crlf`。若旧副本仍沿用本机换行设置，可在拉取更新后用 `git worktree add --detach ../lattide-check HEAD` 建立干净副本，原目录的改动会保留。
+
+[CI](.github/workflows/ci.yml) 在推送到 `main`、提交 PR 或手动触发时检查换行和 Rust 格式，在 Linux 和 Windows 上运行 Clippy、工作区测试、构建及独立 TSX 宿主预览测试。Windows 还检查 PowerShell 语法、离线诊断脚本、默认配置和构建状态协议。需要交互桌面的测试请在本机运行。
+
 `settings-visual.ps1` 仅启动临时目录中的设置程序副本，使用独立配置和 Windows UI 自动化，截取 1024pt 与 390pt 窗口下的明暗页面、125% 文字、校验和确认状态。无需启动或停止管理器。
 
 需要启动测试管理器的桌面检查请先正常退出正在运行的管理器，逐项运行。

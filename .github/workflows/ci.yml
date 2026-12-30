@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check repository and working tree line endings
+        shell: bash
+        run: |
+          git ls-files --eol | awk '
+            $1 == "i/-text" { next }
+            {
+              expected = /\.(ps1|psm1|psd1|bat|cmd)$/ ? "w/crlf" : "w/lf"
+              if (($1 != "i/lf" && $1 != "i/none") || ($2 != expected && $2 != "w/none")) {
+                print "Expected LF in Git and " expected " on disk: " $0
+                failed = 1
+              }
+            }
+            END { exit failed }
+          '
+
+      - name: Check Windows PowerShell scripts
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          foreach ($script in Get-ChildItem tools -Recurse -Filter *.ps1) {
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              $script.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { throw ($errors -join [Environment]::NewLine) }
+          }
+          ./tools/health-smoke.ps1
+          ./tools/lock-history-smoke.ps1
+          ./tools/resource-report-smoke.ps1
+          ./tools/watch-unlock-smoke.ps1
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo +stable fmt --all --check
+
+      - name: Clippy
+        run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Workspace tests
+        env:
+          RUST_TEST_THREADS: 1
+        run: cargo +stable test --workspace --locked
+
+      - name: Build all binaries
+        run: cargo +stable build --workspace --locked
+
+      - name: Test live preview with the standalone TSX host
+        shell: python
+        run: |
+          import json, os, shutil, subprocess, tempfile
+          from pathlib import Path
+
+          # Cargo's test output directory varies between toolchains.
+          out = subprocess.check_output([
+              "cargo", "+stable", "test", "--workspace", "--locked", "--no-run", "--message-format=json",
+          ])
+          test, = (Path(m["executable"]) for m in map(json.loads, out.splitlines())
+                   if m.get("executable") and m["target"]["name"] == "studio_preview")
+          with tempfile.TemporaryDirectory() as tmp:
+              exe = shutil.copy(test, tmp)
+              shutil.copy("target/debug/lattide-tsx" + test.suffix, tmp)
+              env = dict(os.environ, LATTIDE_CONFIG=os.path.join(tmp, "preview.toml"))
+              subprocess.run([exe, "--ignored"], env=env, check=True)
+
+      - name: Check default configuration and build protocol
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:LATTIDE_CONFIG = (Resolve-Path lattide.toml).Path
+          $p = Start-Process ./target/debug/lattide.exe -ArgumentList check -Wait -PassThru
+          if ($p.ExitCode) { throw "Configuration check failed ($($p.ExitCode))" }
+          ./tools/build-protocol-smoke.ps1 -Bin ./target/debug
