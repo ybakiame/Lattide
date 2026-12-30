@@ -40,13 +40,7 @@ impl Stream {
                     let Some(mut data) = reader.lock().unwrap().take() else {
                         continue;
                     };
-                    // Compare only frames actually written. Coalesced updates may have skipped a change.
-                    if data.cover.is_some() && data.cover == last_cover {
-                        data.reuse_cover = true;
-                        data.cover = None;
-                    } else {
-                        last_cover.clone_from(&data.cover);
-                    }
+                    data.compact_cover(&mut last_cover);
                     if serde_json::to_writer(&mut pipe, &data).is_err()
                         || pipe.write_all(b"\n").is_err()
                     {

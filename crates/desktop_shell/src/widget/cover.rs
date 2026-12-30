@@ -70,6 +70,44 @@ impl<'de> Deserialize<'de> for Cover {
 mod tests {
     use super::*;
     #[test]
+    fn panel_pipe_reuses_only_the_last_transmitted_cover_and_drops_it_on_clear() {
+        use crate::widget::PanelData;
+        let mut sent = None;
+        let mut received = None;
+        // Repeated progress frames, rapid changes, missing art, permission
+        // revocation and reopening with the same thumbnail.
+        for (color, reuse) in [
+            (1, false),
+            (1, true),
+            (2, false),
+            (3, false),
+            (0, false),
+            (0, false),
+            (3, false),
+            (3, true),
+        ] {
+            let cover = (color != 0).then(|| Cover(vec![color; PIXELS].into()));
+            let mut frame = PanelData {
+                cover: cover.clone(),
+                reuse_cover: false,
+                button_token: 1,
+                data: Default::default(),
+                nodes: None,
+            };
+            frame.compact_cover(&mut sent);
+            assert_eq!(frame.reuse_cover, reuse);
+            let bytes = serde_json::to_vec(&frame).unwrap();
+            if reuse {
+                assert!(bytes.len() < 1024);
+            }
+            let mut incoming: PanelData = serde_json::from_slice(&bytes).unwrap();
+            incoming.restore_cover(&mut received);
+            assert_eq!(incoming.cover, cover);
+            assert_eq!(received, cover);
+        }
+    }
+
+    #[test]
     fn restricted_thumbnail_roundtrip_and_bad_inputs() {
         assert!(Cover::decode(&vec![0; MAX_BYTES + 1]).is_none());
         assert!(Cover::decode(b"<svg/>").is_none());

@@ -93,6 +93,27 @@ pub struct PanelData {
     pub nodes: Option<Vec<WidgetNode>>,
 }
 
+impl PanelData {
+    /// Only frames actually written to this panel may populate its cache.
+    pub fn compact_cover(&mut self, last: &mut Option<cover::Cover>) {
+        self.reuse_cover = self.cover.is_some() && self.cover == *last;
+        if self.reuse_cover {
+            self.cover = None;
+        } else {
+            last.clone_from(&self.cover);
+        }
+    }
+
+    pub fn restore_cover(&mut self, last: &mut Option<cover::Cover>) {
+        if self.reuse_cover {
+            self.cover.clone_from(last);
+            self.reuse_cover = false;
+        } else {
+            last.clone_from(&self.cover);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -59,11 +59,8 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             let Ok(mut value) = serde_json::from_str::<PanelData>(&line) else {
                 break;
             };
-            if value.reuse_cover {
-                value.cover.clone_from(&last_cover);
-            } else {
-                last_cover.clone_from(&value.cover);
-            }
+            // Resolve deltas before watch coalesces frames.
+            value.restore_cover(&mut last_cover);
             if tx.send(Some(value)).is_err() {
                 break;
             }
