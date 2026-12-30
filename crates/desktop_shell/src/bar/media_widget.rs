@@ -20,6 +20,16 @@ pub(super) fn snapshot(enabled: bool, wake: &crate::widget::tsx::Wake) -> Option
         player.as_ref().and_then(Player::snapshot)
     })
 }
+pub(super) fn cover(generation: u64) -> Option<crate::widget::cover::Cover> {
+    PLAYER.with_borrow_mut(|player| player.as_mut()?.cover(generation))
+}
+pub(super) fn release_cover() {
+    PLAYER.with_borrow_mut(|player| {
+        if let Some(p) = player {
+            p.release_cover();
+        }
+    });
+}
 pub(super) fn control(generation: u64, command: crate::media::Action) {
     PLAYER.with_borrow(|player| {
         if let Some(player) = player {

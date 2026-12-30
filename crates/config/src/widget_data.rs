@@ -70,6 +70,7 @@ pub struct Data {
     pub volume: String,
     pub build: String,
     pub media: String,
+    pub preview: bool,
     pub player: Option<PlayerSnapshot>,
     pub panel: Option<String>,
     pub event: String,
@@ -85,6 +86,7 @@ impl Data {
     pub fn sample(name: &str) -> Self {
         Self {
             name: name.into(),
+            preview: true,
             value: "运行中".into(),
             detail: "最近一次同步成功".into(),
             percent: Some(68),
@@ -175,6 +177,7 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
     use Permission::*;
     let mut d = Data {
         name: input.name.clone(),
+        preview: input.preview,
         panel: input.panel.clone(),
         clock: input.clock.clone(),
         date: input.date.clone(),

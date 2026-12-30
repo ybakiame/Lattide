@@ -54,7 +54,15 @@ struct Bundle {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct SliderChange {
+    id: lattide_config::WidgetId,
+    value: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Request {
+    slider: Option<SliderChange>,
     data: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
     settings: lattide_config::WidgetValues,

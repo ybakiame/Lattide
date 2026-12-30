@@ -172,6 +172,22 @@ impl Preview {
                 false,
             )
         });
+        if ev == "button" && n > 255 {
+            self.frame.with_untracked(|frame| {
+                if let Some((node, value)) = frame
+                    .as_ref()
+                    .and_then(|f| f.slider_change(["bar", "popup", "sidebar"][surface], n))
+                {
+                    self.log.set(format!(
+                        "{} · {} {}% · 仅模拟",
+                        ["顶栏", "弹窗", "侧栏"][surface],
+                        node.text,
+                        value
+                    ));
+                }
+            });
+            return;
+        }
         self.log.set(format!(
             "{} · {ev}{} · 仅模拟",
             ["顶栏", "弹窗", "侧栏"][surface],
@@ -263,11 +279,15 @@ impl Preview {
                                 .into_iter()
                                 .nth(surface)
                                 .unwrap();
-                            let percent = filtered(&p(), &self.sample.get()).percent;
+                            let sample = filtered(&p(), &self.sample.get());
+                            let percent = sample.percent;
                             return untracked(|| {
-                                crate::popup::custom::project(nodes, percent, move |i| {
-                                    self.event("button", surface, i)
-                                })
+                                crate::popup::custom::project(
+                                    nodes,
+                                    percent,
+                                    sample.player.is_some(),
+                                    move |i| self.event("button", surface, i),
+                                )
                             });
                         }
                         hint(if self.running.get() {

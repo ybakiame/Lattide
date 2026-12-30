@@ -64,7 +64,23 @@ impl Frame {
                 (&node.text, &node.icon).hash(&mut hash);
             }
         }
+        for node in WidgetNode::of_kind(self.panel(pinned), lattide_config::NodeKind::Slider) {
+            (node.id, node.disabled).hash(&mut hash);
+        }
         hash.finish() as usize & (usize::MAX >> 16)
+    }
+
+    pub fn slider_change(&self, surface: &str, input: u16) -> Option<(&WidgetNode, u8)> {
+        let nodes = match surface {
+            "popup" => &self.popup,
+            "sidebar" => &self.sidebar,
+            _ => return None,
+        };
+        let index = usize::from(input & 255).checked_sub(1)?;
+        let value = (input >> 8).checked_sub(1)?;
+        let sliders = WidgetNode::of_kind(nodes, lattide_config::NodeKind::Slider);
+        let node = *sliders.get(index)?;
+        (!node.disabled && value <= 100).then_some((node, value as u8))
     }
 
     fn validate(&self) -> Result<(), Diagnostic> {
@@ -150,11 +166,24 @@ impl Permit {
     }
 }
 
+// Native panel messages reserve 16 bits for the control. Buttons use 1..=128.
+// For sliders the upper byte is percent + 1, the lower byte is a 1-based index.
+pub fn slider_input(index: u16, value: u8) -> u16 {
+    ((u16::from(value.min(100)) + 1) << 8) | index
+}
+
+#[derive(Serialize)]
+struct SliderChange {
+    id: lattide_config::WidgetId,
+    value: u8,
+}
+
 struct Input<'a> {
     event: &'a str,
     surface: &'a str,
     button: u16,
     button_id: Option<lattide_config::WidgetId>,
+    slider: Option<SliderChange>,
     allow: bool,
     restore: Option<Checkpoint>,
 }
@@ -165,6 +194,7 @@ impl<'a> Input<'a> {
             surface: "bar",
             button: 0,
             button_id: None,
+            slider: None,
             allow: false,
             restore: None,
         }
@@ -355,6 +385,7 @@ impl Worker {
             surface,
             button,
             button_id,
+            slider,
             allow,
             restore,
         } = input;
@@ -368,7 +399,7 @@ impl Worker {
                     "button" | "click" | "middle" | "right" | "scroll_up" | "scroll_down"
                 ),
         );
-        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"buttonId":button_id,"capture":self.capture,"restore":restore});
+        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"buttonId":button_id,"slider":slider,"capture":self.capture,"restore":restore});
         self.send.try_send((msg.to_string(), permit)).is_ok()
     }
 }
@@ -502,33 +533,43 @@ impl Runtime {
             {
                 return;
             }
-            let mut button_id = None;
+            let mut input = Input {
+                event,
+                surface,
+                button,
+                allow,
+                ..Input::refresh(event)
+            };
             if event == "button" {
                 let Some(frame) = &self.frame else { return };
-                let nodes = match surface {
-                    "bar" => &frame.bar,
-                    "popup" => &frame.popup,
-                    "sidebar" => &frame.sidebar,
-                    _ => return,
-                };
-                let buttons = WidgetNode::buttons(nodes);
-                let Some(node) = buttons.get(usize::from(button).wrapping_sub(1)) else {
-                    return;
-                };
-                button_id = node.id;
+                if button > 255 {
+                    let Some((node, value)) = frame.slider_change(surface, button) else {
+                        return;
+                    };
+                    let Some(id) = node.id else { return };
+                    input = Input {
+                        surface,
+                        slider: Some(SliderChange { id, value }),
+                        ..Input::refresh("slider")
+                    };
+                } else {
+                    let nodes = match surface {
+                        "bar" => &frame.bar,
+                        "popup" => &frame.popup,
+                        "sidebar" => &frame.sidebar,
+                        _ => return,
+                    };
+                    let Some(index) = usize::from(button).checked_sub(1) else {
+                        return;
+                    };
+                    let buttons = WidgetNode::buttons(nodes);
+                    let Some(node) = buttons.get(index) else {
+                        return;
+                    };
+                    input.button_id = node.id;
+                }
             }
-            worker.submit(
-                p,
-                data,
-                Input {
-                    event,
-                    surface,
-                    button,
-                    button_id,
-                    allow,
-                    restore: None,
-                },
-            );
+            worker.submit(p, data, input);
         }
     }
     pub fn poll(&mut self, data: &Data) -> Vec<Request> {

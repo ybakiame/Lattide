@@ -85,6 +85,9 @@ pub fn uses(nodes: &[WidgetNode], token: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelData {
+    pub cover: Option<cover::Cover>,
+    #[serde(default)]
+    pub reuse_cover: bool,
     pub button_token: usize,
     pub data: Data,
     pub nodes: Option<Vec<WidgetNode>>,

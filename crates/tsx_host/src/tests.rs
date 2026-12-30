@@ -316,3 +316,63 @@ fn named_buttons_follow_the_view_and_stale_gestures_are_inert() {
         assert!(frames[1]["error"].is_string());
     }
 }
+
+#[test]
+fn slider_commits_once_and_cannot_trigger_actions_or_retarget() {
+    let code = r#"
+        export default function Widget({ui,surface,state,slider,data,request,controlMedia}) {
+            if (surface==="bar") return ui.Label({children:state.calls ?? 0})
+            return ui.Slider({id:"level",label:"Level",value:state.value ?? 10,disabled:!!state.calls,onChange:v=>{
+                if (data.slider !== slider || !Object.isFrozen(slider) || slider.value!==v) throw Error("slider");
+                state.calls = (state.calls ?? 0)+1
+                state.value=v
+                request("center")
+                controlMedia("next")
+            }})
+        }
+    "#;
+    let change = |id: &str, value: u8| {
+        let mut req = request("slider", "popup", 0);
+        req["slider"] = json!({"id":id,"value":value});
+        req
+    };
+    let frames = run(&[
+        json!({"module":code}),
+        request("init", "bar", 0),
+        change("gone", 30),
+        change("level", 100),
+        change("level", 0),
+        change("level", 101),
+    ]);
+    assert_eq!(frames[2]["bar"][0]["text"], "0");
+    for frame in &frames[3..5] {
+        assert_eq!(frame["bar"][0]["text"], "1");
+        assert_eq!(frame["popup"], frame["sidebar"]);
+        assert_eq!(frame["popup"][0]["value"], 100);
+        assert!(frame.get("action").is_none() && frame.get("media_command").is_none());
+    }
+    assert!(frames[5]["error"].is_string());
+}
+
+#[test]
+fn panel_controls_require_bounded_accessible_inputs_and_host_artwork() {
+    for node in [
+        "ui.Cover({src:'file:///image.jpg'})",
+        "ui.Slider({id:'level',label:' ',value:0,disabled:true})",
+        "ui.Slider({id:'level',label:'Level',value:100})",
+        "ui.Slider({id:'level',label:'Level',value:101,disabled:true})",
+        "ui.Slider({label:'Level',value:10,disabled:true})",
+        "[ui.Slider({id:'level',label:'Level',value:10,disabled:true}),ui.Button({id:'level',children:'press'})]",
+    ] {
+        let code = format!(
+            "export default ({{ui,surface}})=>surface==='bar'?ui.Label({{children:'ok'}}):{node}"
+        );
+        let frames = run(&[json!({"module":code}), request("init", "bar", 0)]);
+        assert_eq!(frames[1]["file"], "popup", "{node}: {frames:?}");
+    }
+    let frames = run(&[
+        json!({"module":"export default ({ui})=>ui.Cover({})"}),
+        request("init", "bar", 0),
+    ]);
+    assert_eq!(frames[1]["file"], "bar");
+}

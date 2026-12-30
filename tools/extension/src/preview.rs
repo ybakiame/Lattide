@@ -31,6 +31,7 @@ pub(super) struct Event {
     button: u16,
     #[serde(rename = "buttonId")]
     button_id: Option<WidgetId>,
+    slider: Option<Value>,
     #[serde(default)]
     settings: WidgetValues,
     panel: Option<String>,
@@ -121,6 +122,7 @@ impl Preview {
             surface: "bar".into(),
             button: 0,
             button_id: None,
+            slider: None,
             settings: Default::default(),
             panel: None,
         })?;
@@ -148,7 +150,7 @@ impl Preview {
             self.input,
             "{}",
             json!({"data":self.data,"settings":settings,"event":next.event,
-            "surface":next.surface,"button":next.button,"buttonId":next.button_id,
+            "surface":next.surface,"button":next.button,"buttonId":next.button_id,"slider":next.slider,
             "capture":self.watch,"restore":restore})
         )?;
         let line = read_line(&mut self.output, 68 * 1024 + 32)?.context("未返回预览画面")?;

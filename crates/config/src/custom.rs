@@ -153,6 +153,8 @@ pub enum NodeKind {
     Button,
     Divider,
     Progress,
+    Cover,
+    Slider,
     Row,
     Column,
     List,
@@ -168,6 +170,12 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<WidgetId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<u8>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub disabled: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub truncate: bool,
     pub kind: NodeKind,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
@@ -184,16 +192,19 @@ pub struct WidgetNode {
 impl WidgetNode {
     /// Same depth-first order as native panel dispatch.
     pub fn buttons(nodes: &[Self]) -> Vec<&Self> {
-        fn collect<'a>(nodes: &'a [WidgetNode], output: &mut Vec<&'a WidgetNode>) {
+        Self::of_kind(nodes, NodeKind::Button)
+    }
+    pub fn of_kind(nodes: &[Self], kind: NodeKind) -> Vec<&Self> {
+        fn collect<'a>(nodes: &'a [WidgetNode], kind: NodeKind, output: &mut Vec<&'a WidgetNode>) {
             for node in nodes {
-                if node.kind == NodeKind::Button {
+                if node.kind == kind {
                     output.push(node);
                 }
-                collect(&node.children, output);
+                collect(&node.children, kind, output);
             }
         }
         let mut out = Vec::new();
-        collect(nodes, &mut out);
+        collect(nodes, kind, &mut out);
         out
     }
 }
@@ -324,9 +335,24 @@ fn validate_nodes(
     *remaining -= nodes.len();
     for n in nodes {
         if let Some(id) = n.id
-            && (n.kind != NodeKind::Button || !ids.insert(id))
+            && (!matches!(n.kind, NodeKind::Button | NodeKind::Slider) || !ids.insert(id))
         {
-            return Err("按钮 id 应在当前视图内唯一");
+            return Err("按钮与滑块的 id 应在当前视图内唯一");
+        }
+        if n.kind == NodeKind::Slider {
+            if n.id.is_none()
+                || n.text.trim().is_empty()
+                || n.text.chars().any(char::is_control)
+                || !matches!(n.value, Some(0..=100))
+                || n.action != WidgetAction::None
+            {
+                return Err("滑块需要 id、名称和 0–100 的整数值");
+            }
+        } else if n.value.is_some() || n.disabled {
+            return Err("只有滑块可指定数值和禁用状态");
+        }
+        if n.truncate && !matches!(n.kind, NodeKind::Heading | NodeKind::Text) {
+            return Err("只有标题和标签支持单行截断");
         }
         if n.text.chars().count() > 1024 || n.text.chars().any(|c| c.is_control() && c != '\n') {
             return Err("面板文字限 1024 个字符，可换行");

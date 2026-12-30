@@ -35,6 +35,20 @@ function make(kind, props) {
     if (["row", "column", "list"].includes(kind)) {
         node.children = children(rest.children);
         delete rest.children;
+    } else if (kind === "cover") {
+        // The native panel supplies the only permitted image source.
+    } else if (kind === "slider") {
+        const {id, label, value, disabled = false, onChange} = rest;
+        if (typeof id !== "string" || typeof label !== "string" || !Number.isInteger(value)
+            || value < 0 || value > 100 || typeof disabled !== "boolean"
+            || (onChange !== undefined && typeof onChange !== "function") || (!disabled && !onChange))
+            throw Error("Slider 需要 id、label、0–100 的整数 value 和 onChange");
+        node.id = id;
+        node.text = label;
+        node.value = value;
+        node.disabled = disabled;
+        if (onChange) handlers.set(node, onChange);
+        for (const key of ["id","label","value","disabled","onChange"]) delete rest[key];
     } else if (kind === "icon") {
         if (typeof rest.name !== "string") throw Error("Icon 需要 name");
         node.text = rest.name;
@@ -55,6 +69,11 @@ function make(kind, props) {
         }
         node.text = parts.join("");
         delete rest.children;
+        if ((kind === "heading" || kind === "text") && rest.truncate !== undefined) {
+            if (typeof rest.truncate !== "boolean") throw Error("truncate 应为布尔值");
+            node.truncate = rest.truncate;
+            delete rest.truncate;
+        }
         if (kind === "button") {
             const {id, action, onPress, icon} = rest;
             if (id !== undefined) {
@@ -83,10 +102,10 @@ function make(kind, props) {
 }
 
 // Match the native hit test order, even if child nodes were created out of order.
-function buttons(list, out = []) {
+function controls(list, kind, out = []) {
     for (const node of list) {
-        if (node.kind === "button") out.push(node);
-        if (node.children) buttons(node.children, out);
+        if (node.kind === kind) out.push(node);
+        if (node.children) controls(node.children, kind, out);
     }
     return out;
 }
@@ -95,7 +114,7 @@ function buttons(list, out = []) {
 // primitive values, so a frozen, prototype-free object is a read-only snapshot.
 const freeze = Object.freeze;
 const setPrototypeOf = Object.setPrototypeOf;
-export function render(Widget, {data, settings, buttonId: target}, state, event, button, surface, interactive) {
+export function render(Widget, {data, settings, buttonId: target, slider: change}, state, event, button, surface, interactive) {
     let action, media_command, subscriptions;
     function subscribe(...events) {
         subscriptions ??= { tick: false, media: false, visibility: false };
@@ -120,12 +139,18 @@ export function render(Widget, {data, settings, buttonId: target}, state, event,
     }
     if (data.player) freeze(data.player);
     const buttonId = event === "button" ? target ?? null : null;
-    const snapshot = freeze({...data, event, button, buttonId});
+    const slider = event === "slider" ? freeze(change) : null;
+    const snapshot = freeze({...data, event, button, buttonId, slider});
     freeze(setPrototypeOf(settings, null));
-    const ui = freeze({Row, Column, List, Label, Heading, Button, Divider, Icon, Progress});
-    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, surface, subscribe, request, controlMedia})));
+    const ui = freeze({Row, Column, List, Label, Heading, Button, Divider, Icon, Progress, Cover, Slider});
+    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, slider, surface, subscribe, request, controlMedia})));
+    if (slider) {
+        const node = controls(tree, "slider").find(n => n.id === slider.id);
+        if (!node || node.disabled) return {nodes:tree, skipped:true};
+        if (handlers.get(node)(slider.value)?.then) throw Error("onChange 仅支持同步函数");
+    }
     if (interactive && event === "button") {
-        const list = buttons(tree);
+        const list = controls(tree, "button");
         const node = buttonId === null ? list[button - 1] : list.find(n => n.id === buttonId);
         if (!node && buttonId !== null) return { nodes: tree, skipped: true };
         if (!node) throw Error("未找到指定按钮");
@@ -144,3 +169,5 @@ export const Button = props => make("button", props);
 export const Divider = props => make("divider", props);
 export const Icon = props => make("icon", props);
 export const Progress = props => make("progress", props);
+export const Cover = props => make("cover", props ?? {});
+export const Slider = props => make("slider", props);

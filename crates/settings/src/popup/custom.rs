@@ -1,14 +1,18 @@
 //! The editor and the panel use the same tree. Only a live panel gets a dock
 //! capability and a read-only stream of already evaluated bindings.
 use super::*;
+use ::ui::motion;
 use lattide_config::{CustomWidget, NodeKind, WidgetId, WidgetNode};
 use lattide_desktop_shell::widget::{Data, PanelData};
+use lattide_desktop_shell::widget::{cover::EDGE, tsx::slider_input};
+use nsh_core::element::ImageSrc;
 use std::{io::BufRead, rc::Rc};
 
 type Press = Rc<dyn Fn(u16)>;
 pub(crate) fn project(
     nodes: Vec<WidgetNode>,
     percent: Option<u8>,
+    sample_cover: bool,
     press: impl Fn(u16) + 'static,
 ) -> AnyElement {
     body(
@@ -19,13 +23,18 @@ pub(crate) fn project(
         }),
         Some(Rc::new(press)),
         true,
+        if sample_cover {
+            Artwork::Sample
+        } else {
+            Artwork::Empty
+        },
     )
     .into_element()
 }
 
 pub(crate) fn preview(widget: CustomWidget) -> impl IntoElement {
     let sample = Data::sample_for(&widget);
-    body(widget.panel, signal(sample), None, false)
+    body(widget.panel, signal(sample), None, false, Artwork::Empty)
 }
 
 pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
@@ -40,14 +49,21 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         return view().into_element();
     };
     let data = signal(Data::default());
+    let art = signal(None::<ImageSrc>);
     let nodes = signal((None::<Vec<WidgetNode>>, 0usize));
     let (tx, mut rx) = tokio::sync::watch::channel::<Option<PanelData>>(None);
     std::thread::spawn(move || {
+        let mut last_cover = None;
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
-            let Ok(value) = serde_json::from_str(&line) else {
+            let Ok(mut value) = serde_json::from_str::<PanelData>(&line) else {
                 break;
             };
+            if value.reuse_cover {
+                value.cover.clone_from(&last_cover);
+            } else {
+                last_cover.clone_from(&value.cover);
+            }
             if tx.send(Some(value)).is_err() {
                 break;
             }
@@ -56,10 +72,20 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     let dismiss = win.clone();
     // Wake the UI only on a new frame. A slow panel skips superseded frames.
     spawn(async move {
+        let mut last_cover = None;
         while rx.changed().await.is_ok() {
             let Some(value) = rx.borrow_and_update().clone() else {
                 continue;
             };
+            if last_cover != value.cover {
+                art.set(
+                    value
+                        .cover
+                        .as_ref()
+                        .map(|c| ImageSrc::rgba(EDGE, EDGE, c.pixels())),
+                );
+                last_cover = value.cover;
+            }
             data.set(value.data);
             let frame = (value.nodes, value.button_token);
             if nodes.get_untracked() != frame {
@@ -148,11 +174,13 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             let (current, button_token) = nodes.get();
             let current = current.unwrap_or_default();
             let press = press(button_token);
-            untracked(move || body(current, data, Some(press), true).into_element())
+            untracked(move || {
+                body(current, data, Some(press), true, Artwork::Live(art)).into_element()
+            })
         })
         .into_element()
     } else {
-        body(widget.panel, data, Some(press(0)), false).into_element()
+        body(widget.panel, data, Some(press(0)), false, Artwork::Empty).into_element()
     };
     view()
         .relative()
@@ -175,13 +203,79 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         .into_element()
 }
 
+#[derive(Clone, Copy)]
+enum Artwork {
+    Empty,
+    Sample,
+    Live(Signal<Option<ImageSrc>>),
+}
+impl Artwork {
+    fn view(self) -> AnyElement {
+        if let Self::Live(src) = self
+            && let Some(src) = src.get()
+        {
+            return image(src)
+                .test_id("widget-cover-image")
+                .size(px(72.))
+                .into_element();
+        }
+        if matches!(self, Self::Sample) {
+            return view()
+                .size_full()
+                .test_id("widget-cover-sample")
+                .bg(move || palette().primary)
+                .items_center()
+                .justify_center()
+                .child(
+                    view()
+                        .size(px(52.))
+                        .rounded_full()
+                        .bg(move || palette().panel)
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            view()
+                                .size(px(18.))
+                                .rounded_full()
+                                .bg(move || palette().primary)
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    view()
+                                        .size(px(5.))
+                                        .rounded_full()
+                                        .bg(move || palette().panel),
+                                ),
+                        ),
+                )
+                .into_element();
+        }
+        view()
+            .size_full()
+            .test_id("widget-cover-fallback")
+            .items_center()
+            .justify_center()
+            .bg(move || palette().panel)
+            .text_color(move || palette().muted)
+            .child(icon::symbol(Lucide::Music, 28.))
+            .into_element()
+    }
+}
+
+#[derive(Default)]
+struct Ordinal {
+    button: u16,
+    slider: u16,
+}
+
 fn body(
     nodes: Vec<WidgetNode>,
     data: Signal<Data>,
     press: Option<Press>,
     literal: bool,
+    art: Artwork,
 ) -> impl IntoElement {
-    let mut ordinal = 0;
+    let mut ordinal = Ordinal::default();
     let mut layout = view().gap_3();
     if nodes.is_empty() {
         layout = layout.child(
@@ -190,7 +284,14 @@ fn body(
         );
     }
     for node in nodes {
-        layout = layout.child(render(node, data, press.clone(), literal, &mut ordinal));
+        layout = layout.child(render(
+            node,
+            data,
+            press.clone(),
+            literal,
+            art,
+            &mut ordinal,
+        ));
     }
     layout
 }
@@ -205,7 +306,8 @@ fn render(
     data: Signal<Data>,
     press: Option<Press>,
     literal: bool,
-    ordinal: &mut u16,
+    art: Artwork,
+    ordinal: &mut Ordinal,
 ) -> AnyElement {
     use NodeKind::*;
     let fg = color(node.style.foreground);
@@ -246,11 +348,14 @@ fn render(
                     root = root.justify_center();
                 }
             }
+            let has_slider = node.children.iter().any(|child| child.kind == Slider);
             for (i, child) in node.children.into_iter().enumerate() {
-                let icon = child.kind == Icon || child.icon.is_some();
-                let item = render(child, data, press.clone(), literal, ordinal);
-                if node.kind == Row && !icon {
-                    root = root.child(view().flex_1().child(item));
+                let fixed = matches!(child.kind, Icon | Cover)
+                    || child.icon.is_some()
+                    || (has_slider && child.kind == Text && !child.truncate);
+                let item = render(child, data, press.clone(), literal, art, ordinal);
+                if node.kind == Row && !fixed {
+                    root = root.child(view().flex_1().min_w(px(0.)).child(item));
                 } else {
                     if node.kind == List && i > 0 {
                         root = root.child(view().h(px(1.)).bg(move || palette().hairline));
@@ -280,9 +385,46 @@ fn render(
                         })),
                 );
         }
+        Cover => {
+            root = root
+                .test_id("widget-cover")
+                .size(px(72.))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(dynamic(move || art.view()));
+        }
+        Slider => {
+            ordinal.slider += 1;
+            let index = ordinal.slider;
+            let name = label();
+            let disabled = node.disabled || press.is_none() || !literal;
+            let current = signal(f64::from(node.value.unwrap_or(0)));
+            let slider = ::ui::slider(
+                (0., 100., 1.),
+                move || current.get(),
+                move || disabled,
+                move || name.clone().into(),
+                move |v| current.set(v),
+                move |v| {
+                    if !disabled && let Some(f) = &press {
+                        f(slider_input(index, v.round() as u8));
+                    }
+                },
+                ::ui::SliderStyle {
+                    colors: move || ::ui::slider_colors(palette()),
+                    thickness: 6.,
+                    duration: || motion::FAST_MS,
+                },
+            );
+            root = root
+                .w_full()
+                .role(AccessibilityRole::Group)
+                .test_id(&format!("widget-slider-{}", node.id.unwrap().as_str()))
+                .child(slider);
+        }
         Button => {
-            *ordinal += 1;
-            let n = *ordinal;
+            ordinal.button += 1;
+            let n = ordinal.button;
             let spoken = label.clone();
             let content = if let Some(name) = &node.icon {
                 root = root.w(px(36.)).flex_shrink_0();
@@ -334,6 +476,9 @@ fn render(
                 .test_id("widget-text")
                 .text_color(ink)
                 .text_size(scaled_text(if heading { 17. } else { 14. }));
+            if node.truncate {
+                value = value.truncate();
+            }
             if heading {
                 value = value.font_weight(FontWeight::SEMIBOLD);
             }
@@ -365,5 +510,103 @@ pub(crate) fn symbol(name: &str) -> icon::Icon {
         "check" => Lucide::Check,
         "pin" => Lucide::Pin,
         _ => Lucide::Layers,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[component]
+    fn PanelControls() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("main")
+            .content(controls)
+            .into_element()
+    }
+    fn controls() -> impl IntoElement {
+        let nodes = serde_json::from_str(
+            r#"[
+            {"kind":"cover"},
+            {"kind":"slider","id":"locked","text":"不可用","value":10,"disabled":true},
+            {"kind":"slider","id":"position","text":"播放进度","value":40},
+            {"kind":"slider","id":"volume","text":"播放器音量","value":35}
+        ]"#,
+        )
+        .unwrap();
+        let last = signal(0_u16);
+        view()
+            .child(project(nodes, None, false, move |v| last.set(v)))
+            .child(text(move || format!("commit {}", last.get())))
+    }
+    #[test]
+    fn keyboard_skips_disabled_sliders_and_commits_to_the_focused_control() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<PanelControls>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        // NSH headless currently delivers raw KeyUp events only in Linux mode.
+        cfg.environment.os = nsh_core::platform::Os::Linux;
+        cfg.viewport = Size::new(px(260.), px(320.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let wait = std::time::Duration::from_secs(2);
+        app.wait_for_within("id:widget-cover-fallback", wait)
+            .unwrap();
+        app.press_key("tab").unwrap();
+        for (key, index, value) in [("right", 2, 41), ("end", 3, 100)] {
+            app.press_key(key).unwrap();
+            app.wait_for_within(&format!("commit {}", slider_input(index, value)), wait)
+                .unwrap();
+            app.press_key("tab").unwrap();
+        }
+    }
+
+    #[component]
+    fn NarrowPanel() -> impl IntoElement {
+        nsh_core::element::desktop::window().id("main").content(|| {
+            let nodes = serde_json::from_str(r#"[{"kind":"row","style":{"gap":12},"children":[
+                {"kind":"cover","style":{"radius":12}},
+                {"kind":"column","children":[
+                    {"kind":"heading","truncate":true,"text":"这是一个很长很长很长的曲目标题 · 现场版 · Long session title"},
+                    {"kind":"text","truncate":true,"text":"沿海观察站和午后电台联合制作的特别节目"}
+                ]}
+            ]}]"#).unwrap();
+            let image = signal(None);
+            view().child(body(nodes,signal(Data::default()),None,true,Artwork::Live(image)))
+                .child(view().test_id("load-art").on_press(move || {
+                    image.set(Some(ImageSrc::rgba(EDGE,EDGE,vec![255; (EDGE*EDGE*4) as usize])));
+                }).child(text("Load")))
+        }).into_element()
+    }
+
+    #[test]
+    fn late_artwork_keeps_the_title_in_place_on_narrow_panels() {
+        for ratio in [1., 2.] {
+            let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<NarrowPanel>());
+            cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            cfg.environment.os = nsh_core::platform::Os::Windows;
+            cfg.environment.pixel_ratio = ratio;
+            cfg.environment.reduce_motion = true;
+            cfg.viewport = Size::new(px(240.), px(210.));
+            let mut app = nsh_testing::Headless::start(cfg).unwrap();
+            app.wait_for("id:widget-cover-fallback").unwrap();
+            let title = "id:widget-text >> nth=0";
+            let before = app.screen().layout(title).unwrap().unwrap().bounds;
+            assert!(
+                before.size.width.0 > 0.
+                    && before.size.width.0 <= 156.
+                    && before.size.height.0 < 32.,
+                "{before:?}"
+            );
+            app.press("id:load-art").unwrap();
+            app.wait_for("id:widget-cover-image").unwrap();
+            assert_eq!(app.screen().layout(title).unwrap().unwrap().bounds, before);
+            assert_eq!(
+                app.screen()
+                    .layout("id:widget-cover")
+                    .unwrap()
+                    .unwrap()
+                    .bounds
+                    .size,
+                Size::new(px(72.), px(72.))
+            );
+        }
     }
 }

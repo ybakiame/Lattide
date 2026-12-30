@@ -1,5 +1,5 @@
 use crate::{Diagnostic, Frame, MAX_FRAME, Request, Surface};
-use lattide_config::{WidgetAction, WidgetNode, validate_widget_nodes};
+use lattide_config::{NodeKind, WidgetAction, WidgetNode, validate_widget_nodes};
 use rquickjs::{Context, Ctx, Function, Module, Runtime, Value};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
@@ -10,6 +10,7 @@ pub struct Engine {
     module: String,
     state: String,
     buttons: [Vec<Option<lattide_config::WidgetId>>; 3],
+    sliders: [Vec<lattide_config::WidgetId>; 3],
 }
 
 #[derive(Deserialize, Default)]
@@ -29,11 +30,23 @@ impl Engine {
             module,
             state: "{}".into(),
             buttons: Default::default(),
+            sliders: Default::default(),
         }
     }
 
     pub fn render(&mut self, mut req: Request) -> Result<String, Diagnostic> {
         let source = req.surface;
+        if let Some(change) = &req.slider {
+            if req.event != "slider" || req.button != 0 || change.value > 100 {
+                return Err(source.error("无效滑块事件"));
+            }
+            if !self.sliders[source as usize].contains(&change.id) {
+                req.event = "render".into();
+                req.slider = None;
+            }
+        } else if req.event == "slider" {
+            return Err(source.error("缺少滑块数据"));
+        }
         if req.event == "button" {
             let previous = &self.buttons[source as usize];
             if let Some(id) = req.button_id {
@@ -54,7 +67,9 @@ impl Engine {
         let interactive = match req.event.as_str() {
             "button" if req.button > 0 => true,
             "click" | "right" | "middle" | "scroll_up" | "scroll_down" if req.button == 0 => true,
-            "init" | "tick" | "render" | "media" | "visibility" | "resume" if req.button == 0 => {
+            "init" | "tick" | "render" | "media" | "visibility" | "slider" | "resume"
+                if req.button == 0 =>
+            {
                 false
             }
             _ => return Err(source.error("未知事件或无效的按钮编号")),
@@ -125,6 +140,13 @@ impl Engine {
             let view: View =
                 serde_json::from_str(&json).map_err(|_| file.error("节点、样式或动作无效"))?;
             validate_widget_nodes(&view.nodes).map_err(|err| file.error(err))?;
+            if file == Surface::Bar
+                && [NodeKind::Slider, NodeKind::Cover]
+                    .into_iter()
+                    .any(|kind| !WidgetNode::of_kind(&view.nodes, kind).is_empty())
+            {
+                return Err(file.error("Slider 和 Cover 仅用于弹窗和侧栏"));
+            }
             Ok((view, next))
         };
         let restored = req
@@ -152,7 +174,7 @@ impl Engine {
         };
         let mut original = first;
         for file in Surface::ALL {
-            let view = if file == source && req.event != "button" {
+            let view = if file == source && !matches!(req.event.as_str(), "button" | "slider") {
                 std::mem::take(&mut original)
             } else {
                 run(file, &state, false)?.0
@@ -182,6 +204,11 @@ impl Engine {
             .into_iter()
             .enumerate()
         {
+            self.sliders[i] = WidgetNode::of_kind(nodes, NodeKind::Slider)
+                .into_iter()
+                .filter(|n| !n.disabled)
+                .filter_map(|n| n.id)
+                .collect();
             self.buttons[i] = WidgetNode::buttons(nodes)
                 .into_iter()
                 .map(|n| n.id)

@@ -87,6 +87,22 @@ impl Instance {
         if self.compiled {
             let frame = self.tsx.frame.as_ref()?;
             Some(PanelData {
+                reuse_cover: false,
+                cover: if self
+                    .data
+                    .player
+                    .as_ref()
+                    .is_some_and(|p| p.generation == frame.generation)
+                    && !lattide_config::WidgetNode::of_kind(
+                        frame.panel(pinned),
+                        lattide_config::NodeKind::Cover,
+                    )
+                    .is_empty()
+                {
+                    media_widget::cover(frame.generation)
+                } else {
+                    None
+                },
                 button_token: self.button_token(pinned),
                 data: Data {
                     percent: self.data.percent,
@@ -96,6 +112,8 @@ impl Instance {
             })
         } else {
             Some(PanelData {
+                reuse_cover: false,
+                cover: None,
                 button_token: self.button_token(pinned),
                 data: self.data.clone(),
                 nodes: None,

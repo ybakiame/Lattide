@@ -29,16 +29,24 @@ struct Stream {
 impl Stream {
     fn new(definition: CustomWidget, child: &mut Child) -> std::io::Result<Self> {
         let (sender, rx) = sync_channel(1);
-        let pending = Arc::new(Mutex::new(None));
+        let pending = Arc::new(Mutex::new(None::<Data>));
         let reader = pending.clone();
         let mut pipe = child.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
         std::thread::Builder::new()
             .name("widget-view".into())
             .spawn(move || {
+                let mut last_cover = None;
                 for () in rx {
-                    let Some(data) = reader.lock().unwrap().take() else {
+                    let Some(mut data) = reader.lock().unwrap().take() else {
                         continue;
                     };
+                    // Compare only frames actually written. Coalesced updates may have skipped a change.
+                    if data.cover.is_some() && data.cover == last_cover {
+                        data.reuse_cover = true;
+                        data.cover = None;
+                    } else {
+                        last_cover.clone_from(&data.cover);
+                    }
                     if serde_json::to_writer(&mut pipe, &data).is_err()
                         || pipe.write_all(b"\n").is_err()
                     {
@@ -181,6 +189,7 @@ impl Bar {
         Some(panel.stream.as_ref()?.definition.id)
     }
     pub(super) fn refresh_custom_panels(&mut self, config: &Config) {
+        let mut artwork = false;
         for index in 2..self.panels.len() {
             let Some(stream) = self.panels[index].as_mut().and_then(|a| a.stream.as_mut()) else {
                 continue;
@@ -192,6 +201,10 @@ impl Bar {
                 })
             {
                 if let Some(data) = instance.panel_data(index == 3) {
+                    artwork |= data.nodes.as_ref().is_some_and(|nodes| {
+                        !lattide_config::WidgetNode::of_kind(nodes, lattide_config::NodeKind::Cover)
+                            .is_empty()
+                    });
                     stream.publish(&data);
                 } else {
                     self.detach(index);
@@ -199,6 +212,9 @@ impl Bar {
             } else {
                 self.detach(index);
             }
+        }
+        if !artwork {
+            media_widget::release_cover();
         }
     }
     pub fn toggle_panel(
