@@ -2,14 +2,17 @@
 mod bar;
 mod builtin;
 pub use builtin::builtin_settings;
+pub mod widget_data;
 mod widget_settings;
-pub use widget_settings::{SettingType, WidgetSetting, WidgetValue, WidgetValues};
+pub use widget_settings::{
+    SettingType, WidgetSetting, WidgetValue, WidgetValues, validate as validate_widget_settings,
+};
 mod build_source;
 pub use build_source::BuildSource;
 mod custom;
 pub use custom::{
-    CustomWidget, MAX_SHARE_BYTES, MAX_WIDGET_SCRIPT_BYTES, MAX_WIDGET_SOURCES, MAX_WIDGETS,
-    NodeKind, WIDGET_ICONS, WidgetAction, WidgetId, WidgetNode, WidgetPermission, WidgetProject,
+    CustomWidget, ExtensionRef, MAX_SHARE_BYTES, MAX_WIDGET_SCRIPT_BYTES, MAX_WIDGET_SOURCES,
+    MAX_WIDGETS, NodeKind, WIDGET_ICONS, WidgetAction, WidgetId, WidgetNode, WidgetPermission,
     validate_widget_nodes,
 };
 mod window_groups;

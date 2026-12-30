@@ -51,8 +51,8 @@ impl Instance {
         }
     }
     fn render(&mut self, w: &CustomWidget, input: Data, grant: Option<BuildSource>, enabled: bool) {
-        self.compiled = w.tsx.is_some();
-        if let Some(p) = &w.tsx {
+        self.compiled = w.extension.is_some();
+        if let Some(p) = &w.extension {
             self.worker = None;
             self.grant = None;
             self.result = Output::default();
@@ -182,7 +182,7 @@ impl Bar {
             _ => false,
         };
         let instance = self.instances.0.get_mut(&id)?;
-        let binding = if let Some(project) = &w.tsx {
+        let binding = if let Some(project) = &w.extension {
             if !config.external_enabled
                 || !w.script_enabled
                 || !instance.tsx.matches(project)
@@ -300,7 +300,7 @@ impl Bar {
             active
                 .iter()
                 .filter(|w| {
-                    w.tsx.as_ref().is_none_or(|p| {
+                    w.extension.as_ref().is_none_or(|p| {
                         w.script_enabled && p.permissions.contains(&Permission::Feed)
                     })
                 })
@@ -339,7 +339,7 @@ impl Bar {
                 w.source.filter(|s| config.source_enabled(*s)),
                 config.external_enabled,
             );
-            let label = if w.tsx.is_some() {
+            let label = if w.extension.is_some() {
                 if let Some(frame) = instance.tsx.frame.as_ref() {
                     m.compiled.insert(
                         w.id,

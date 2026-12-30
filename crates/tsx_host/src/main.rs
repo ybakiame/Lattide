@@ -1,14 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 //! One process per widget. Only the validated JSON state crosses requests.
-mod compiler;
+
 mod runtime;
 
 use lattide_config::{WidgetAction, WidgetNode};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read, Write};
 
-const MAX_LINE: usize = 320 * 1024;
+const MAX_LINE: usize = 2 * 1024 * 1024;
 const MAX_FRAME: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -21,11 +21,11 @@ enum Surface {
 
 impl Surface {
     const ALL: [Self; 3] = [Self::Bar, Self::Popup, Self::Sidebar];
-    fn filename(self) -> &'static str {
+    fn key(self) -> &'static str {
         match self {
-            Self::Bar => "bar.tsx",
-            Self::Popup => "popup.tsx",
-            Self::Sidebar => "sidebar.tsx",
+            Self::Bar => "bar",
+            Self::Popup => "popup",
+            Self::Sidebar => "sidebar",
         }
     }
     fn error(self, msg: &str) -> Diagnostic {
@@ -46,13 +46,10 @@ struct Diagnostic {
     error: String,
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct Sources {
-    bar: String,
-    popup: String,
-    sidebar: String,
-    check: bool,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bundle {
+    module: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -90,14 +87,13 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 .map_err(|_| Surface::Bar.error("无效的事件数据"))
                 .and_then(|request| runtime::Engine::render(worker, request))
         } else {
-            serde_json::from_str::<Sources>(&line)
-                .map_err(|_| Surface::Bar.error("无效的 TSX 文件数据"))
-                .and_then(|sources| {
-                    let check = sources.check;
-                    let worker = runtime::Engine::new(sources)?;
-                    if !check {
-                        engine = Some(worker)
+            serde_json::from_str::<Bundle>(&line)
+                .map_err(|_| Surface::Bar.error("无效的扩展模块"))
+                .and_then(|bundle| {
+                    if bundle.module.is_empty() || bundle.module.len() > 256 * 1024 {
+                        return Err(Surface::Bar.error("模块为空或过大"));
                     }
+                    engine = Some(runtime::Engine::extension(bundle.module));
                     Ok(r#"{"ready":true}"#.to_string())
                 })
         };

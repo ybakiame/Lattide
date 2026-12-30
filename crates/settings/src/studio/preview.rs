@@ -18,17 +18,27 @@ pub(crate) struct Preview {
     pub surface: Signal<usize>,
     pub restart: Signal<usize>,
     sample: Stored<Data>,
+    pub validated: Signal<Option<ExtensionRef>>,
 }
 impl Preview {
     pub fn new(
-        project: impl Fn() -> WidgetProject + 'static,
+        project: impl Fn() -> ExtensionRef + 'static,
         name: String,
         settings: impl Fn() -> WidgetValues + 'static,
+    ) -> Self {
+        Self::draft(project, name, settings, None)
+    }
+    pub fn draft(
+        project: impl Fn() -> ExtensionRef + 'static,
+        name: String,
+        settings: impl Fn() -> WidgetValues + 'static,
+        files: Option<Signal<Files>>,
     ) -> Self {
         // A draft can change without changing the source. Keep the live VM and
         // its state while the runtime refreshes views with new sample settings.
         let project = computed(project);
         let this = Self {
+            validated: signal(None),
             runtime: stored(Runtime::default()),
             sample: stored(Data::sample(&name)),
             frame: signal(None),
@@ -46,6 +56,10 @@ impl Preview {
         let pending = stored(None);
         effect(move || {
             let p = project.get();
+            if let Some(f) = files {
+                f.with(|_| ());
+            }
+            this.validated.set(None);
             let run = this.running.get();
             this.restart.get();
             if !run {
@@ -70,10 +84,14 @@ impl Preview {
                 return;
             }
             if let Some((_, p, run)) = pending.replace(None) {
-                if let Err(error) = p.validate() {
+                let valid = match files {
+                    Some(f) => f.with_untracked(reference).and_then(|r| r.validate()),
+                    None => p.validate(),
+                };
+                if let Err(error) = valid {
                     let diagnostic = Diagnostic {
                         error,
-                        file: String::new(),
+                        file: "manifest.toml".into(),
                         line: 1,
                         column: 1,
                     };
@@ -86,7 +104,10 @@ impl Preview {
                     this.busy.set(false);
                     return;
                 }
-                this.runtime.with(|r| r.load(&p, &this.sample.get(), !run));
+                let draft =
+                    files.map(|f| f.with_untracked(|files| serde_json::to_string(files).unwrap()));
+                this.runtime
+                    .with(|r| r.load_draft(&p, &this.sample.get(), !run, draft));
                 this.log.set(
                     if run {
                         "正在构建预览…"
@@ -100,6 +121,9 @@ impl Preview {
                 let _ = r.poll(&this.sample.get());
                 if !r.pending() && this.busy.get_untracked() {
                     this.busy.set(false);
+                    if r.error.is_none() {
+                        this.validated.set(Some(project.get_untracked()));
+                    }
                     this.log.set(
                         if r.error.is_some() {
                             "检查失败"
@@ -131,11 +155,18 @@ impl Preview {
         if !self.ready() {
             return;
         }
-        self.runtime
-            .with(|r| r.event(&self.sample.get(), ev, FILES[surface].0, n, false));
+        self.runtime.with(|r| {
+            r.event(
+                &self.sample.get(),
+                ev,
+                ["bar", "popup", "sidebar"][surface],
+                n,
+                false,
+            )
+        });
         self.log.set(format!(
             "{} · {ev}{} · 仅模拟",
-            FILES[surface].1,
+            ["顶栏", "弹窗", "侧栏"][surface],
             if n > 0 {
                 format!(" #{n}")
             } else {
@@ -155,14 +186,12 @@ impl Preview {
     pub fn status(self) -> impl IntoElement {
         text(move || {
             if let Some(d) = self.error.get() {
-                let at = if d.file.is_empty() {
-                    String::new()
-                } else {
-                    let file = FILES
-                        .iter()
-                        .find(|(key, _)| *key == d.file)
-                        .map_or(d.file.as_str(), |(_, name)| *name);
-                    format!("{file}  {}:{}  ", d.line, d.column)
+                let at = match d.file.as_str() {
+                    "" => String::new(),
+                    "bar" => "顶栏 · ".into(),
+                    "popup" => "弹窗 · ".into(),
+                    "sidebar" => "侧栏 · ".into(),
+                    file => format!("{file}  {}:{}  ", d.line, d.column),
                 };
                 format!("{at}{}", d.error)
             } else {
@@ -179,7 +208,7 @@ impl Preview {
             }
         })
     }
-    pub fn views(self, p: impl Fn() -> WidgetProject + Copy + 'static) -> impl IntoElement {
+    pub fn views(self, p: impl Fn() -> ExtensionRef + Copy + 'static) -> impl IntoElement {
         view()
             .gap_3()
             .child(view().items_start().child(self.surfaces()))
@@ -200,7 +229,7 @@ impl Preview {
             .child(tab("tsx-show-popup", "弹窗", 1))
             .child(tab("tsx-show-sidebar", "侧栏", 2))
     }
-    pub(super) fn canvas(self, p: impl Fn() -> WidgetProject + Copy + 'static) -> impl IntoElement {
+    pub(super) fn canvas(self, p: impl Fn() -> ExtensionRef + Copy + 'static) -> impl IntoElement {
         view()
             .gap_3()
             .child(

@@ -1,7 +1,7 @@
 //! Shared transport for the authoring preview and the desktop. Compiling is
 //! also out of process. Only a validated first frame can replace a live view.
 use super::Data;
-use lattide_config::{WidgetAction, WidgetNode, WidgetPermission as Permission, WidgetProject};
+use lattide_config::{ExtensionRef, WidgetAction, WidgetNode, WidgetPermission as Permission};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -59,7 +59,7 @@ pub struct Diagnostic {
     pub column: usize,
 }
 impl Diagnostic {
-    fn new(e: impl ToString) -> Self {
+    pub(super) fn new(e: impl ToString) -> Self {
         Self {
             error: e.to_string(),
             file: String::new(),
@@ -69,41 +69,10 @@ impl Diagnostic {
     }
 }
 
-pub fn filtered(project: &WidgetProject, input: &Data) -> Data {
-    use Permission::*;
-    let mut d = Data {
-        name: input.name.clone(),
-        clock: input.clock.clone(),
-        date: input.date.clone(),
-        time: input.time.clone(),
-        state: input.state,
-        ..Default::default()
-    };
-    if project.permissions.contains(&Desktop) {
-        d.title.clone_from(&input.title);
-        d.workspace = input.workspace;
-        d.windows = input.windows;
-    }
-    if project.permissions.contains(&System) {
-        d.cpu.clone_from(&input.cpu);
-        d.memory.clone_from(&input.memory);
-        d.volume.clone_from(&input.volume);
-    }
-    if project.permissions.contains(&Media) {
-        d.media.clone_from(&input.media);
-    }
-    if project.permissions.contains(&Feed) {
-        d.value.clone_from(&input.value);
-        d.detail.clone_from(&input.detail);
-        d.percent = input.percent;
-        d.status.clone_from(&input.status);
-        d.build.clone_from(&input.build);
-    }
-    d
-}
+pub use lattide_config::widget_data::filtered;
 
 type Reply = Result<Option<Frame>, Diagnostic>;
-struct Process(Child);
+pub(super) struct Process(pub(super) Child);
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -150,7 +119,6 @@ fn response(pipe: &mut impl BufRead, ready: bool) -> Reply {
 }
 fn run(
     source: String,
-    check: bool,
     requests: Receiver<(String, bool)>,
     replies: &SyncSender<Reply>,
     stop: &AtomicBool,
@@ -210,30 +178,33 @@ fn run(
         if !allow && let Some(f) = result.as_mut() {
             f.action = None;
         }
-        if (!ready || check) && replies.try_send(Ok(result)).is_err() {
+        if !ready && replies.try_send(Ok(result)).is_err() {
             break;
         }
-        if check {
-            break;
-        }
+
         ready = false;
     }
     Ok(())
 }
 
 impl Worker {
-    fn new(p: &WidgetProject, check: bool) -> Result<Self, Diagnostic> {
+    fn new(p: &ExtensionRef, check: bool, draft: Option<String>) -> Result<Self, Diagnostic> {
         let (send, requests) = mpsc::sync_channel(8);
         let (out, replies) = mpsc::sync_channel(8);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        let source =
-            serde_json::json!({"bar":p.bar,"popup":p.popup,"sidebar":p.sidebar,"check":check})
-                .to_string();
+        let reference = p.clone();
         thread::Builder::new()
             .name("tsx-supervisor".into())
             .spawn(move || {
-                if let Err(d) = run(source, check, requests, &out, &flag) {
+                let result = super::compile::compile(&reference, draft, &flag).and_then(|source| {
+                    if check {
+                        let _ = out.try_send(Ok(None));
+                        return Ok(());
+                    }
+                    run(source, requests, &out, &flag)
+                });
+                if let Err(d) = result {
                     let _ = out.try_send(Err(d));
                 }
             })
@@ -253,7 +224,7 @@ impl Worker {
     }
     fn submit(
         &self,
-        p: &WidgetProject,
+        p: &ExtensionRef,
         d: &Data,
         event: &str,
         surface: &str,
@@ -270,7 +241,7 @@ impl Worker {
 
 #[derive(Default)]
 pub struct Runtime {
-    project: Option<WidgetProject>,
+    project: Option<ExtensionRef>,
     live: Option<Worker>,
     next: Option<Worker>,
     pub frame: Option<Frame>,
@@ -282,15 +253,24 @@ impl Runtime {
     pub fn pending(&self) -> bool {
         self.next.is_some()
     }
-    pub fn matches(&self, p: &WidgetProject) -> bool {
+    pub fn matches(&self, p: &ExtensionRef) -> bool {
         self.project.as_ref() == Some(p)
     }
-    pub fn load(&mut self, p: &WidgetProject, data: &Data, check: bool) {
+    pub fn load(&mut self, p: &ExtensionRef, data: &Data, check: bool) {
+        self.load_draft(p, data, check, None)
+    }
+    pub fn load_draft(
+        &mut self,
+        p: &ExtensionRef,
+        data: &Data,
+        check: bool,
+        draft: Option<String>,
+    ) {
         // Revoke the old instance before its previous grants can leak.
         if self
             .project
             .as_ref()
-            .is_some_and(|old| old.permissions != p.permissions)
+            .is_some_and(|old| old.id != p.id || old.permissions != p.permissions)
         {
             *self = Self::default();
         }
@@ -301,7 +281,7 @@ impl Runtime {
             self.live = None;
             self.frame = None;
         }
-        match Worker::new(p, check) {
+        match Worker::new(p, check, draft) {
             Ok(worker) => {
                 if !check {
                     self.settings.clone_from(&data.settings);
@@ -367,7 +347,7 @@ mod tests {
     use super::*;
     #[test]
     fn permissions_are_independent() {
-        let mut p = WidgetProject::default();
+        let mut p = ExtensionRef::default();
         let sample = Data::sample("example");
         let d = filtered(&p, &sample);
         assert_eq!(

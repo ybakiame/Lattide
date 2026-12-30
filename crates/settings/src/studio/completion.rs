@@ -1,0 +1,164 @@
+//! Lattide symbols and static imports. The editor owns filtering, UI and keys.
+use super::{CodeLanguage, Files};
+use ::ui::code_editor::{CodeCompletion as C, CompletionContext};
+use lattide_config::WidgetSetting;
+
+pub(super) fn suggest(
+    files: &Files,
+    settings: &[WidgetSetting],
+    ctx: CompletionContext<'_>,
+) -> Vec<C> {
+    let line = ctx.line_prefix().unwrap_or_default();
+    let modules = || {
+        files.keys().filter(|name| {
+            *name != ctx.document && (name.ends_with(".ts") || name.ends_with(".tsx"))
+        })
+    };
+    if let Some((statement, prefix)) = line.rsplit_once(['\'', '"'])
+        && matches!(
+            statement.split_whitespace().next_back(),
+            Some("from" | "import")
+        )
+    {
+        let start = ctx.column - prefix.encode_utf16().count();
+        return modules()
+            .map(|name| relative(ctx.document, name))
+            .filter(|path| path.starts_with(prefix))
+            .map(|path| C::new(path, "包内模块路径").replace(ctx.line, start, ctx.column))
+            .collect();
+    }
+    let before = line.strip_suffix(ctx.query).unwrap_or(line);
+    let tsx = ctx.language == CodeLanguage::Tsx;
+    if tsx && before.ends_with('<') {
+        // Include the trigger in the replacement so snippets keep one opening bracket.
+        let start = before.encode_utf16().count();
+        return tags()
+            .into_iter()
+            .map(|item| item.replace(ctx.line, start, ctx.column))
+            .collect();
+    }
+    let owner = before.strip_suffix('.').map(|part| {
+        part.trim_end_matches('?')
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or_default()
+    });
+    let mut items = Vec::new();
+    let mut member = |group: &str, key: &str, description: &str| {
+        if owner == Some(group) {
+            items.push(C::new(key.to_owned(), description.to_owned()));
+        } else if owner.is_none() {
+            items.push(C::new(format!("{group}.{key}"), description.to_owned()));
+        }
+    };
+    for (key, description) in [
+        ("clock", "本地时分"),
+        ("time", "时间（含秒）"),
+        ("date", "日期"),
+        ("name", "当前实例名"),
+        ("title", "当前窗口 · desktop"),
+        ("windows", "窗口数 · desktop"),
+        ("workspace", "工作区 · desktop"),
+        ("cpu", "CPU · system"),
+        ("memory", "内存 · system"),
+        ("volume", "音量 · system"),
+        ("media", "媒体标题 · media"),
+        ("status", "来源状态 · feed"),
+        ("percent", "百分比 · feed"),
+        ("build", "构建 · feed"),
+        ("value", "来源值 · feed"),
+        ("detail", "来源详情 · feed"),
+        ("state", "内置开关值"),
+    ] {
+        member("data", key, description);
+    }
+    for key in [
+        "Row", "Column", "List", "Label", "Heading", "Progress", "Icon", "Divider", "Button",
+    ] {
+        member("ui", key, "从 ui 解构后用于 JSX");
+    }
+    for setting in settings {
+        member("settings", &setting.key, &setting.label);
+    }
+    if owner.is_some() {
+        return items;
+    }
+    if tsx {
+        items.extend(tags());
+        items.push(C::snippet(
+            "Widget",
+            "export default function Widget({ data, state, settings, ui: { Label } }) {\n  return <Label>{${1:data.clock}}</Label>\n}",
+            "组件入口",
+        ));
+        items.push(C::snippet(
+            "surfacePopup",
+            "if (surface === \"popup\") return <Column>${1:}</Column>",
+            "弹窗视图",
+        ));
+    }
+    for (label, desc) in [
+        ("surface", "当前视图 · bar / popup / sidebar"),
+        ("button", "手势对应的按钮序号"),
+        ("WidgetContext", "组件上下文类型"),
+        ("onPress", "同步按钮回调"),
+        ("action", "预定义桌面动作 · actions"),
+        ("state", "实例共享 JSON 对象"),
+        ("settings", "当前实例的只读参数"),
+        ("event", "当前手势或更新事件"),
+        ("request", "动作请求 · actions"),
+        ("background", "背景色 #RRGGBB"),
+        ("foreground", "前景色 #RRGGBB"),
+        ("radius", "圆角 0–18"),
+        ("gap", "间距 0–16"),
+    ] {
+        items.push(C::new(label, desc));
+    }
+    items.push(C::snippet(
+        "actionOverview",
+        "request(\"overview\")",
+        "用户手势 · 需 actions 权限",
+    ));
+    for name in lattide_config::WIDGET_ICONS {
+        items.push(C::new(name, "图标名称"));
+    }
+    for name in modules() {
+        let rel = relative(ctx.document, name);
+        items.push(C::snippet(
+            format!("import {name}"),
+            format!("import ${{1:Part}} from \"{rel}\"$0"),
+            "包内模块",
+        ));
+    }
+    items
+}
+
+fn tags() -> [C; 9] {
+    [
+        C::snippet("Row", "<Row gap={8}>${1:}</Row>$0", "横排容器"),
+        C::snippet("Column", "<Column gap={8}>${1:}</Column>$0", "竖排容器"),
+        C::snippet("List", "<List gap={6}>${1:}</List>$0", "带分隔线列表"),
+        C::snippet("Label", "<Label>{${1:data.clock}}</Label>$0", "文字"),
+        C::snippet("Heading", "<Heading>${1:标题}</Heading>$0", "标题"),
+        C::snippet("Progress", "<Progress value={${1:65}} />$0", "进度 0–100"),
+        C::snippet("Icon", "<Icon name=\"${1:clock}\" />$0", "图标"),
+        C::snippet("Divider", "<Divider />$0", "分隔线"),
+        C::snippet(
+            "Button",
+            "<Button onPress={() => ${1:state.n = 1}}>${2:按钮}</Button>$0",
+            "响应面板点击",
+        ),
+    ]
+}
+
+fn relative(from: &str, to: &str) -> String {
+    let mut base: Vec<_> = from.split('/').collect();
+    base.pop();
+    let target: Vec<_> = to.split('/').collect();
+    let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let prefix = if common == base.len() {
+        "./".to_owned()
+    } else {
+        "../".repeat(base.len() - common)
+    };
+    format!("{prefix}{}", target[common..].join("/"))
+}

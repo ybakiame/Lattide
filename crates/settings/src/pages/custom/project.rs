@@ -2,14 +2,14 @@ use super::*;
 use crate::studio::{Preview, requested};
 
 pub(super) fn preview(item: Instance) -> Preview {
-    let project = move || item.read(|w| w.tsx.clone().unwrap_or_default());
+    let project = move || item.read(|w| w.extension.clone().unwrap_or_default());
     Preview::new(project, item.read(|w| w.name.clone()), move || {
         item.read(CustomWidget::resolved_settings)
     })
 }
 
 pub(super) fn properties(item: Instance, preview: Preview) -> impl IntoElement {
-    let project = move || item.read(|w| w.tsx.clone().unwrap_or_default());
+    let project = move || item.read(|w| w.extension.clone().unwrap_or_default());
     let message = item.editor.message;
     let id = item.id;
     let launch = move || {
@@ -40,7 +40,7 @@ pub(super) fn properties(item: Instance, preview: Preview) -> impl IntoElement {
                     format!(
                         "版本 {} · API {} · {}",
                         project.version,
-                        project.api,
+                        2,
                         requested(&project)
                     )
                 })

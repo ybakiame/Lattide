@@ -1,4 +1,4 @@
-use crate::{Diagnostic, Frame, MAX_FRAME, Request, Sources, Surface, compiler};
+use crate::{Diagnostic, Frame, MAX_FRAME, Request, Surface};
 use lattide_config::{WidgetAction, WidgetNode, validate_widget_nodes};
 use rquickjs::{Context, Ctx, Function, Module, Runtime, Value};
 use serde::Deserialize;
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 const MAX_STATE: usize = 4096;
 
 pub struct Engine {
-    modules: [String; 3],
+    module: String,
     state: String,
 }
 
@@ -19,16 +19,11 @@ struct View {
 }
 
 impl Engine {
-    pub fn new(source: Sources) -> Result<Self, Diagnostic> {
-        use Surface::*;
-        Ok(Self {
-            modules: [
-                compiler::compile(Bar, &source.bar)?,
-                compiler::compile(Popup, &source.popup)?,
-                compiler::compile(Sidebar, &source.sidebar)?,
-            ],
+    pub fn extension(module: String) -> Self {
+        Self {
+            module,
             state: "{}".into(),
-        })
+        }
     }
 
     pub fn render(&mut self, req: Request) -> Result<String, Diagnostic> {
@@ -44,10 +39,6 @@ impl Engine {
         // Only the originating view handles this event. Secondary renders get
         // a separate realm, so globals and pending jobs cannot cross surfaces.
         let run = |file: Surface, state: &str, dispatch: bool| {
-            let module = &self.modules[file as usize];
-            if module.is_empty() {
-                return Ok((View::default(), state.to_owned()));
-            }
             let event = if dispatch { &req.event } else { "render" };
             let button = if dispatch { req.button } else { 0 };
             let runtime = Runtime::new().map_err(|_| file.error("无法创建脚本环境"))?;
@@ -65,14 +56,14 @@ impl Engine {
                         .ok_or(rquickjs::Error::WouldBlock)??;
                     let render: Function = bridge.get("render")?;
                     let (widget, pending) =
-                        Module::declare(ctx.clone(), file.filename(), module.as_str())?.eval()?;
+                        Module::declare(ctx.clone(), "index.tsx", self.module.as_str())?.eval()?;
                     pending
                         .result::<()>()
                         .ok_or(rquickjs::Error::WouldBlock)??;
                     let widget: Function = widget.get("default")?;
                     let input = ctx.json_parse(payload.as_str())?;
                     let state = ctx.json_parse(state)?;
-                    let surface = file.filename().trim_end_matches(".tsx");
+                    let surface = file.key();
                     let view = render.call::<_, Value>((
                         widget,
                         input,

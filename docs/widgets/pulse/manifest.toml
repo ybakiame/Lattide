@@ -1,0 +1,41 @@
+id = "org.lattide.pulse"
+name = "潮汐计数"
+version = "1.0.0"
+api = 2
+entry = "index.tsx"
+permissions = []
+
+[[settings]]
+key = "accent"
+label = "强调色"
+type = "color"
+default = "#185C55"
+
+[[settings]]
+key = "radius"
+label = "圆角"
+type = "number"
+min = 0
+max = 18
+default = 8
+
+[[settings]]
+key = "target"
+label = "每日目标"
+type = "number"
+min = 1
+max = 100
+default = 8
+
+[[settings]]
+key = "showClock"
+label = "显示时钟"
+type = "boolean"
+default = true
+
+[[settings]]
+key = "icon"
+label = "侧栏图标"
+type = "icon"
+options = ["check", "star", "clock", "activity", "pin"]
+default = "check"

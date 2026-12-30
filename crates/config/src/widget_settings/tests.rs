@@ -2,15 +2,11 @@ use super::*;
 use crate::{DEFAULT, WidgetId, WidgetValue::*};
 
 const PACKAGE: &str = r#"
-version = 2
+version = 1
 [widget]
 id = 'mood'
 name = '心情'
 label = 'Mood'
-[widget.tsx]
-version = '1.0.0'
-api = 1
-bar = 'export default function Widget() { return <Label>Mood</Label> }'
 [[widget.settings]]
 key = 'accent'
 label = '强调色'

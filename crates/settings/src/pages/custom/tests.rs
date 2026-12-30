@@ -230,8 +230,8 @@ fn visual_editor_roundtrip() {
         .unwrap();
     press(&mut app, &["settings-save"]);
     assert_eq!(disk().custom_widgets.len(), 1);
-    let file = tmp.path().join("pulse.toml");
-    std::fs::write(&file, crate::studio::EXAMPLE).unwrap();
+    let file = tmp.path().join("pulse.lattide");
+    lattide_ext::archive::pack(&crate::studio::example().unwrap(), &file).unwrap();
     app.on_open_dialog(vec![file]).unwrap();
     press(
         &mut app,
@@ -244,7 +244,7 @@ fn visual_editor_roundtrip() {
     );
     let imported = disk();
     let pulse = imported.custom_widgets.last().unwrap();
-    assert!(pulse.tsx.is_some());
+    assert!(pulse.extension.is_some());
     assert!(!pulse.script_enabled);
     app.wait_for_within("id:tsx-run", WAIT).unwrap();
     press(&mut app, &["custom-actions"]);
@@ -261,7 +261,7 @@ fn visual_editor_roundtrip() {
     );
     let copied = disk();
     assert_eq!(copied.custom_widgets.len(), 3);
-    assert_eq!(copied.custom_widgets[2].tsx, pulse.tsx);
+    assert_eq!(copied.custom_widgets[2].extension, pulse.extension);
     assert!(!copied.custom_widgets[2].script_enabled);
 }
 

@@ -15,7 +15,7 @@ pub(super) enum Filter {
 fn kind(config: &Config, w: Widget) -> &'static str {
     match w {
         Widget::Custom(id) => match config.custom(id) {
-            Some(item) if item.tsx.is_some() => "TSX",
+            Some(item) if item.extension.is_some() => "TSX",
             Some(item) if !item.script.is_empty() => "脚本",
             _ => "自定义",
         },
@@ -53,7 +53,7 @@ pub(in crate::pages) fn summary(config: &Config, w: Widget) -> String {
                 return String::new();
             };
             let mut info = format!("{} · {}", kind(config, w), id.as_str());
-            if item.tsx.is_some() || !item.script.is_empty() {
+            if item.extension.is_some() || !item.script.is_empty() {
                 info.push_str(if !item.script_enabled {
                     " · 未授权"
                 } else if !config.external_enabled {
@@ -220,7 +220,7 @@ impl Editor {
                             if let Some(t) = template {
                                 templates::create(c, t)
                             } else {
-                                c.import_custom(crate::studio::EXAMPLE)
+                                crate::studio::insert_example(c, Some(&self.config_path.get()))
                             }
                         })
                     },
@@ -250,7 +250,7 @@ impl Editor {
             ))
             .child(make(
                 "custom-tsx",
-                "潮汐计数 · TSX",
+                "潮汐计数 · 扩展工程",
                 "在工作台编辑顶栏、弹窗和侧栏",
                 None,
             ))
@@ -288,7 +288,7 @@ impl Editor {
                         "添加到右区后可调整位置。定位不会改变顺序。"
                     }
                 })
-                .trailing(tool("custom-import", "导入 TOML", move || {
+                .trailing(tool("custom-import", "导入组件", move || {
                     sharing::import(self)
                 }))
                 .child(
@@ -399,7 +399,7 @@ mod tests {
             .id("library")
             .content(|| {
                 let mut c = Config::parse(lattide_config::DEFAULT).unwrap();
-                let pulse = c.import_custom(crate::studio::EXAMPLE).unwrap();
+                let pulse = crate::studio::insert_example(&mut c, None).unwrap();
                 c.place_widget(Widget::Custom(pulse), None, 0);
                 let draft = signal(c);
                 view()

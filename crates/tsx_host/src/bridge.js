@@ -94,7 +94,8 @@ export function render(Widget, {data, settings}, state, event, button, surface, 
     }
     const snapshot = freeze({...data, event, button});
     freeze(setPrototypeOf(settings, null));
-    const tree = children(Widget(freeze({data: snapshot, settings, state, event, button, surface, request})));
+    const ui = freeze({Row, Column, List, Label, Heading, Button, Divider, Icon, Progress});
+    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, surface, request})));
     if (interactive && event === "button") {
         const node = buttons(tree)[button - 1];
         if (!node) throw Error("未找到指定按钮");

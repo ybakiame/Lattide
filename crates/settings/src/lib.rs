@@ -57,6 +57,9 @@ fn save_preferences(
     Ok(s)
 }
 
+#[derive(Clone, Copy)]
+struct SettingsPath(Stored<PathBuf>);
+
 pub fn editor(path: PathBuf) -> impl IntoElement {
     let input = open(&path);
     let initial = input
@@ -76,6 +79,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let undo_theme = signal(None);
     let status = signal(SharedString::from(""));
     let path = stored(path);
+    provide_context(SettingsPath(path));
     let history = signal(History::with_details(pages::Page::Layout));
     provide_context(SettingsHistory(history));
     provide_context(Baseline(saved));

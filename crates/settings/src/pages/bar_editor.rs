@@ -617,7 +617,7 @@ impl Board {
         let title = draft.with_untracked(|c| {
             let w = selected.get_untracked();
             let kind = match w {
-                Custom(id) if c.custom(id).is_some_and(|v| v.tsx.is_some()) => "TSX 组件",
+                Custom(id) if c.custom(id).is_some_and(|v| v.extension.is_some()) => "TSX 组件",
                 Custom(_) => "自定义组件",
                 _ => "内置组件",
             };
@@ -698,7 +698,7 @@ impl Board {
             )
             .child(when(custom, gap))
             .child(when(
-                move || matches!(selected.get(), Custom(id) if draft.with(|c| c.custom(id).is_some_and(|v| v.tsx.is_none()))),
+                move || matches!(selected.get(), Custom(id) if draft.with(|c| c.custom(id).is_some_and(|v| v.extension.is_none()))),
                 move || setting_row(palette, "顶栏预览", preview()).divided(true),
             ))
             .child(when(

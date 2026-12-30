@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "tools/extension"]
 exclude = ["vendor/nsh-ui"]
 resolver = "3"
 

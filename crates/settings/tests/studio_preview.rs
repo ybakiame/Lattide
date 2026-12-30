@@ -1,4 +1,4 @@
-//! Run the test executable next to lattide-tsx with a disposable LATTIDE_CONFIG.
+//! Run the test executable next to lattide-ext and lattide-tsx with a disposable LATTIDE_CONFIG.
 use nsh_core::prelude::*;
 use nsh_testing::Headless;
 use std::time::Duration;
@@ -12,7 +12,7 @@ fn TestStudio() -> impl IntoElement {
 }
 
 #[test]
-#[ignore = "requires a sibling lattide-tsx executable and an unused LATTIDE_CONFIG path"]
+#[ignore = "requires sibling lattide-ext and lattide-tsx executables and an unused LATTIDE_CONFIG path"]
 fn edit_break_and_repair_live_preview() {
     let path = std::path::PathBuf::from(std::env::var_os("LATTIDE_CONFIG").unwrap());
     assert!(!path.exists());
@@ -27,11 +27,11 @@ fn edit_break_and_repair_live_preview() {
     cfg.environment.os = nsh_core::platform::Os::Windows;
     cfg.viewport = Size::new(px(1240.), px(820.));
     let mut app = Headless::start(cfg).unwrap();
-    let wait = Duration::from_secs(5);
+    let wait = Duration::from_secs(12);
     app.wait_for_within("id:tsx-run", wait).unwrap();
     let before = std::fs::read(&path).unwrap();
     app.press("id:tsx-run").unwrap();
-    app.press("id:studio-popup").unwrap();
+    app.press("id:tsx-show-popup").unwrap();
     app.wait_for_within("今日进度 · 0 / 8", wait).unwrap();
     let mut previous: Option<(f32, f32, f32)> = None;
     for id in [
@@ -64,28 +64,77 @@ fn edit_break_and_repair_live_preview() {
     app.wait_for_gone("id:tsx-click", wait).unwrap();
     app.press("id:studio-preview").unwrap();
     app.wait_for_within("今日进度 · 1 / 8", wait).unwrap();
-    let replace = |app: &mut Headless, source| {
+    let original = app
+        .screen()
+        .input_text("id:studio-source")
+        .unwrap()
+        .unwrap()
+        .to_owned();
+    let replace = |app: &mut Headless, source: &str| {
         app.type_text("id:studio-source", "").unwrap();
         app.press_key("ctrl+a").unwrap();
-        app.type_text("id:studio-source", source).unwrap();
+        app.paste("id:studio-source", &nsh_core::PasteEvent::new(source))
+            .unwrap();
+        assert_eq!(
+            app.screen().input_text("id:studio-source").unwrap(),
+            Some(source)
+        );
     };
     replace(&mut app, "export default () => <Bad/>");
     app.wait_for_within("id:studio-source-problem-0", wait)
         .unwrap();
     app.wait_for_within("今日进度 · 1 / 8", wait).unwrap();
+    app.press("id:studio-manifest").unwrap();
+    app.press("id:studio-error-file").unwrap();
+    app.wait_for_within("id:studio-source-problem-0", wait)
+        .unwrap();
+    assert_eq!(
+        app.screen().input_text("id:studio-source").unwrap(),
+        Some("export default () => <Bad/>")
+    );
     replace(
         &mut app,
-        "export default () => <Label>{'Repaired' + ' view'}</Label>",
+        "export default ({ui:{Label}}) => <Label>{'Repaired' + ' view'}</Label>",
     );
     app.wait_for_within("Repaired view", wait).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before);
+    replace(&mut app, &original);
+    app.wait_for_within("今日进度 · 0 / 8", wait).unwrap();
     app.press("id:tsx-stop").unwrap();
     app.wait_for_gone("Repaired view", wait).unwrap();
     app.wait_for_gone("id:tsx-click", wait).unwrap();
     app.wait_for_within("语法检查通过", wait).unwrap();
+    app.press("id:studio-readme").unwrap();
+    app.press("id:markdown-source").unwrap();
+    let readme = "# 计数器\n\n保留 **中文** 和空行。\n";
+    replace(&mut app, readme);
+    app.press("id:markdown-read").unwrap();
+    app.wait_for_gone("id:studio-source", wait).unwrap();
+    app.wait_for_within("id:markdown-preview", wait).unwrap();
+    app.press("id:markdown-block").unwrap();
+    app.press("id:markdown-source").unwrap();
+    assert_eq!(
+        app.screen().input_text("id:studio-source").unwrap(),
+        Some(readme)
+    );
+    app.wait_for_within("语法检查通过", wait).unwrap();
+    app.press("id:markdown-block").unwrap();
+    app.type_text("id:markdown-editor", "").unwrap();
     app.press_key("ctrl+s").unwrap();
     app.wait_for_within("已保存 · 尚未启用", wait).unwrap();
-    assert!(std::fs::read_to_string(&path).unwrap().contains("Repaired"));
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("export default"));
+    let config = lattide_config::Config::parse(&saved).unwrap();
+    let reference = config.custom_widgets[0].extension.as_ref().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(reference.directory(&path).unwrap().join("index.tsx")).unwrap(),
+        original
+    );
+    let dir = reference.directory(&path).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("README.md")).unwrap(),
+        readme
+    );
     drop(app);
 
     // The saved instance now belongs to the settings draft. Switching a
@@ -112,6 +161,58 @@ fn edit_break_and_repair_live_preview() {
     app.press("id:widget-done").unwrap();
     app.wait_for_gone("id:tsx-stop", wait).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), saved);
+    drop(app);
+
+    // The desktop worker must never start changed code under an old grant.
+    use lattide_desktop_shell::widget::{Data, tsx::Runtime};
+    let data = Data::sample_for(&config.custom_widgets[0]);
+    let settle = |runtime: &mut Runtime| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(12);
+        while runtime.pending() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+            assert!(runtime.poll(&data).is_empty());
+        }
+    };
+    let mut good = Runtime::default();
+    good.load(reference, &data, false);
+    settle(&mut good);
+    assert!(good.frame.is_some() && good.error.is_none());
+    std::fs::write(dir.join("index.tsx"), format!("{original}\n// changed")).unwrap();
+    let mut changed = Runtime::default();
+    changed.load(reference, &data, false);
+    settle(&mut changed);
+    assert!(changed.frame.is_none());
+    assert!(changed.error.unwrap().error.contains("权限已改变"));
+
+    // A failed candidate must not replace the already authorized live frame.
+    let mut files = lattide_ext::project::Project::from_dir(&dir).unwrap().files;
+    files.insert(
+        "index.tsx".into(),
+        "export default () => { throw Error('bad frame') }".into(),
+    );
+    let bad = lattide_ext::project::Project::from_files(files)
+        .unwrap()
+        .store(&path)
+        .unwrap();
+    good.load(&bad, &data, false);
+    settle(&mut good);
+    assert!(good.frame.is_some() && good.error.is_some());
+    good.event(&data, "button", "popup", 1, false);
+    let deadline = std::time::Instant::now() + wait;
+    while good.frame.as_ref().unwrap().sidebar[0].children[3].text != "已完成 1 次" {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(good.poll(&data).is_empty());
+    }
+    let mut new_permissions = bad;
+    new_permissions
+        .permissions
+        .push(lattide_config::WidgetPermission::System);
+    good.load(&new_permissions, &data, false);
+    assert!(good.frame.is_none());
+    settle(&mut good);
+    assert!(good.frame.is_none() && good.error.is_some());
 }
 
 #[component]

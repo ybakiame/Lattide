@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::collections::BTreeSet;
 
 mod project;
-pub use project::{MAX_WIDGET_SCRIPT_BYTES, WidgetPermission, WidgetProject};
+pub use project::{ExtensionRef, MAX_WIDGET_SCRIPT_BYTES, WidgetPermission};
 
 pub const MAX_WIDGET_SOURCES: usize = 16;
 pub const WIDGET_ICONS: [&str; 16] = [
@@ -178,7 +178,7 @@ pub struct CustomWidget {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub script: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tsx: Option<WidgetProject>,
+    pub extension: Option<ExtensionRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<WidgetSetting>,
     #[serde(default, skip_serializing_if = "WidgetValues::is_empty")]
@@ -209,7 +209,7 @@ impl CustomWidget {
             width: default_width(),
             source: None,
             script: String::new(),
-            tsx: None,
+            extension: None,
             settings: Vec::new(),
             values: WidgetValues::new(),
             script_enabled: false,
@@ -241,7 +241,7 @@ impl CustomWidget {
         if self.script.len() > MAX_WIDGET_SCRIPT_BYTES {
             return Err("组件脚本不能超过 16 KiB".into());
         }
-        if let Some(project) = &self.tsx {
+        if let Some(project) = &self.extension {
             if !self.script.is_empty() {
                 return Err("组件不能同时使用 JavaScript 脚本和 TSX 项目".into());
             }
@@ -259,10 +259,6 @@ impl CustomWidget {
         self.validate_settings()?;
         validate_widget_nodes(&self.panel)?;
         Ok(())
-    }
-
-    fn share_version(&self) -> u8 {
-        if self.tsx.is_some() { 2 } else { 1 }
     }
 }
 
@@ -373,6 +369,24 @@ impl Config {
         Ok(())
     }
 
+    pub fn add_extension(
+        &mut self,
+        reference: ExtensionRef,
+        name: String,
+        settings: Vec<WidgetSetting>,
+    ) -> Result<WidgetId, String> {
+        let mut item = CustomWidget::new(
+            WidgetId::parse(reference.id.rsplit('.').next().unwrap_or_default())
+                .unwrap_or(WidgetId::parse("extension")?),
+        );
+        item.name = name;
+        item.extension = Some(reference);
+        item.settings = settings;
+        item.panel.clear();
+        item.width = 154;
+        self.insert_custom(item, None)
+    }
+
     pub fn add_custom(&mut self) -> Result<WidgetId, String> {
         self.insert_custom(CustomWidget::new(WidgetId::parse("widget")?), None)
     }
@@ -395,6 +409,9 @@ impl Config {
 
     pub fn export_custom(&self, id: WidgetId) -> Result<String, String> {
         let mut widget = self.custom(id).ok_or("未找到组件")?.clone();
+        if widget.extension.is_some() {
+            return Err("请导出 .lattide 扩展包".into());
+        }
         widget.script_enabled = false;
         widget.values.clear();
         widget.validate()?;
@@ -403,7 +420,7 @@ impl Config {
             s.validate()?;
         }
         let src = toml::to_string(&SharedWidget {
-            version: widget.share_version(),
+            version: 1,
             widget,
             style,
         })
@@ -417,7 +434,7 @@ impl Config {
         // Avoid echoing an untrusted document or its script into the settings UI.
         let mut shared: SharedWidget =
             toml::from_str(src).map_err(|_| "组件分享包格式错误，请检查字段和动作")?;
-        if shared.version != shared.widget.share_version() {
+        if shared.version != 1 || shared.widget.extension.is_some() {
             return Err("不支持的组件分享版本".into());
         }
         shared.widget.values.clear();

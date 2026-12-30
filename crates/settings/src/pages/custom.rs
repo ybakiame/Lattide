@@ -21,6 +21,7 @@ use nsh_base::SelectItem;
 #[derive(Clone, Copy)]
 pub(super) struct Editor {
     active: Signal<BarTab>,
+    config_path: Stored<std::path::PathBuf>,
     history: crate::SettingsHistory,
     filter: Signal<catalog::Filter>,
     query: Signal<String>,
@@ -41,6 +42,9 @@ impl Editor {
             selected,
             active,
             history,
+            config_path: use_context::<crate::SettingsPath>()
+                .map(|p| p.0)
+                .unwrap_or_else(|| stored(lattide_config::path())),
             filter: signal(catalog::Filter::All),
             query: signal(String::new()),
             message: signal(String::new()),
@@ -126,7 +130,7 @@ impl Editor {
         // A program replaced by an external save needs a new opt-in preview.
         let inspected = computed(move || {
             draft.with(|c| match selected.get() {
-                Widget::Custom(id) => c.custom(id).map(|w| (id, w.tsx.clone())),
+                Widget::Custom(id) => c.custom(id).map(|w| (id, w.extension.clone())),
                 _ => None,
             })
         });
@@ -196,7 +200,7 @@ fn inspector(item: Instance) -> impl IntoElement {
     let editor = item.editor;
     // Keep the opt-in runtime alive across tabs, but scope it to this project.
     let preview = item
-        .read(|w| w.tsx.is_some())
+        .read(|w| w.extension.is_some())
         .then(|| project::preview(item));
     let tab = signal(Tab::Bar);
     let manage = signal(false);
@@ -274,6 +278,11 @@ fn operations(item: Instance) -> impl IntoElement {
     let Instance { editor, id } = item;
     let remove = signal(false);
     let trigger = element_ref();
+    let export_label = if item.read(|w| w.extension.is_some()) {
+        "导出扩展包"
+    } else {
+        "导出 TOML"
+    };
     let operations = view()
         .flex_row()
         .flex_wrap()
@@ -282,7 +291,7 @@ fn operations(item: Instance) -> impl IntoElement {
         .child(tool("custom-duplicate", "创建副本", move || {
             editor.insert(|c| c.duplicate_custom(id))
         }))
-        .child(tool("custom-export", "导出 TOML", move || {
+        .child(tool("custom-export", export_label, move || {
             sharing::export(item)
         }))
         .child(view().flex_1())
@@ -472,7 +481,7 @@ fn actions(item: Instance) -> impl IntoElement {
         )
     };
     section("顶栏操作")
-        .description(if item.read(|w| w.tsx.is_some()) {
+        .description(if item.read(|w| w.extension.is_some()) {
             "选择每个手势触发的桌面动作。"
         } else {
             "弹窗与侧栏共用面板。切换状态后可用 {state} 显示结果。"

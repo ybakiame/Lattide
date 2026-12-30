@@ -228,7 +228,7 @@ impl Bar {
                     ("{volume}", Widget::Volume),
                     ("{build}", Widget::Build),
                 ] {
-                    if let Some(p) = &item.tsx {
+                    if let Some(p) = &item.extension {
                         use lattide_config::WidgetPermission::*;
                         let permission = match kind {
                             Widget::Build => Feed,

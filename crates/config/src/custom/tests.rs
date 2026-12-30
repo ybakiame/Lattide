@@ -284,164 +284,25 @@ fn bundled_focus_widget_imports_twice_without_granting_permissions() {
     assert!(config.widget_sources.is_empty());
 }
 
-fn tsx_sample(c: &mut Config) -> WidgetId {
-    let id = sample(c);
-    let w = c.custom_mut(id).unwrap();
-    w.script.clear();
-    w.tsx = Some(WidgetProject {
-        version: "0.12.123".into(),
-        popup: "export default function Widget(){\n  return <Label>弹窗</Label>\n}".into(),
-        sidebar: "export default function Widget(){\r\n  return <Label>{\"侧栏\"}</Label>\r\n}"
-            .into(),
-        permissions: WidgetPermission::ALL.to_vec(),
-        ..Default::default()
-    });
-    id
-}
-
 #[test]
-fn bundled_pulse_imports_all_views_and_round_trips_without_authority() {
-    let mut config = Config::parse(DEFAULT).unwrap();
-    let sample = include_str!("../../../../docs/widgets/pulse.toml");
-    let id = config.import_custom(sample).unwrap();
-    let w = config.custom(id).unwrap();
-    assert_eq!(id.as_str(), "pulse");
-    assert!(!w.script_enabled);
-    let project = w.tsx.as_ref().unwrap();
-    assert!(project.permissions.is_empty());
-    assert!(!project.popup.is_empty() && !project.sidebar.is_empty());
-    let mut recipient = Config::parse(DEFAULT).unwrap();
-    let share = config.export_custom(id).unwrap();
-    recipient.import_custom(&share).unwrap();
-    assert_eq!(recipient, config);
-}
-
-#[test]
-fn tsx_shares_declarations_and_style_but_never_grants_consent() {
-    let mut sender = Config::parse(DEFAULT).unwrap();
-    let id = tsx_sample(&mut sender);
-    let source = sender.custom(id).unwrap().source.unwrap();
-    sender.set_widget_source(source, true).unwrap();
-    let text = sender.export_custom(id).unwrap();
-    assert!(text.starts_with("version = 2\n"));
-    assert!(text.contains("[widget.tsx]"));
-    for permission in WidgetPermission::ALL {
-        assert!(text.contains(&format!("\"{}\"", permission.key())));
-    }
-    assert!(!text.contains("script_enabled"));
-    assert!(!text.contains("widget_sources"));
-    let original = sender.custom(id).unwrap().clone();
-    assert!(original.script_enabled);
-    let copy = sender.duplicate_custom(id).unwrap();
-    assert!(!sender.custom(copy).unwrap().script_enabled);
-    assert_eq!(sender.custom(copy).unwrap().tsx, original.tsx);
-    assert_eq!(sender.custom(id).unwrap(), &original);
-
-    let mut target = Config::parse(DEFAULT).unwrap();
-    let forged = text.replace("[widget]", "[widget]\nscript_enabled = true");
-    let imported = target.import_custom(&forged).unwrap();
-    assert_eq!(id, imported);
-    assert_eq!(
-        target.widget_styles[&Widget::Custom(id)],
-        sender.widget_styles[&Widget::Custom(id)]
-    );
-    assert!(!target.source_enabled(source));
-    let mut expected = original;
-    expected.script_enabled = false;
-    assert_eq!(target.custom(id).unwrap(), &expected);
-
-    let before = target.clone();
-    for bad in [
-        text.replace("version = 2", "version = 1"),
-        text.replace("version = 2", "version = 3"),
-        text.replace("[widget]", "[widget]\nscript = 'return {};'"),
-        text.replace("[widget.tsx]", "[widget.tsx]\nscript_enabled = true"),
-        text.replace(
-            "[widget.tsx]",
-            "[widget.tsx]\nwidget_sources = ['local.ci']",
-        ),
-        text.replace("[widget.tsx]", "[widget.tsx]\nexternal_enabled = true"),
-        text.replace("\"actions\"", "\"unknown\""),
-        text.replace("\"actions\"", "\"desktop\""),
-        text.replace("api = 1", "api = 2"),
-        text.replace("version = \"0.12.123\"", "version = \"1.01.0\""),
-    ] {
-        assert_ne!(bad, text);
-        assert!(target.import_custom(&bad).is_err());
-        assert_eq!(target, before);
-    }
-}
-
-#[test]
-fn tsx_config_edits_preserve_nested_surfaces_and_other_widgets() {
+fn extensions_reference_a_revision_and_never_travel_in_widget_toml() {
     let mut c = Config::parse(DEFAULT).unwrap();
-    let first = tsx_sample(&mut c);
-    let middle = sample(&mut c);
-    let last = tsx_sample(&mut c);
-    c.custom_mut(last)
-        .unwrap()
-        .tsx
-        .as_mut()
-        .unwrap()
-        .sidebar
-        .clear();
-    let saved = c.edit(DEFAULT).unwrap();
-    assert_eq!(Config::parse(&saved).unwrap(), c);
-    assert_eq!(c.edit(&saved).unwrap(), saved);
-    let w = c.custom_mut(first).unwrap();
-    w.tsx.as_mut().unwrap().permissions.clear();
-    w.tsx.as_mut().unwrap().popup.push_str("\n// updated");
-    w.script_enabled = false;
-    let edited = c.edit(&saved).unwrap();
-    assert_eq!(Config::parse(&edited).unwrap(), c);
-    c.remove_custom(middle);
-    let removed = c.edit(&edited).unwrap();
-    assert_eq!(Config::parse(&removed).unwrap(), c);
-    c.custom_mut(first).unwrap().tsx = None;
-    let simple = c.edit(&removed).unwrap();
-    assert_eq!(Config::parse(&simple).unwrap(), c);
-    assert_eq!(simple.matches("[custom_widgets.tsx]").count(), 1);
-}
-
-#[test]
-fn tsx_checks_version_entrypoint_and_per_surface_byte_limits() {
-    let mut project = WidgetProject::default();
-    project.validate().unwrap();
-    for bad in [
-        "",
-        "1",
-        "0.0",
-        "1.2.3.4",
-        ".0.0",
-        "0..0",
-        "0.0.",
-        "01.1.0",
-        "0.+1.0",
-        "0.-1.0",
-        "0.0.0-rc",
-        "0.0.0+build",
-        "0.0.1 ",
-        "0.0.１",
-    ] {
-        project.version = bad.into();
-        assert!(project.validate().is_err(), "{bad}");
-    }
-    project.version = "0.0.0".into();
-    project.bar = " \n\t".into();
-    assert!(project.validate().is_err());
-    project.bar = "a".repeat(MAX_WIDGET_SCRIPT_BYTES);
-    project.popup = project.bar.clone();
-    project.sidebar = project.bar.clone();
-    project.validate().unwrap();
-    for i in 0..3 {
-        let mut too_big = project.clone();
-        let field = match i {
-            0 => &mut too_big.bar,
-            1 => &mut too_big.popup,
-            _ => &mut too_big.sidebar,
-        };
-        field.pop();
-        field.push('字');
-        assert!(too_big.validate().is_err());
-    }
+    let p = ExtensionRef {
+        id: "org.example.clock".into(),
+        version: "1.0.0".into(),
+        revision: "a".repeat(64),
+        permissions: vec![WidgetPermission::Media],
+    };
+    let id = c.add_extension(p.clone(), "Clock".into(), vec![]).unwrap();
+    c.custom_mut(id).unwrap().script_enabled = true;
+    let copy = c.duplicate_custom(id).unwrap();
+    assert!(!c.custom(copy).unwrap().script_enabled);
+    assert!(c.export_custom(id).is_err());
+    let src = c.edit(DEFAULT).unwrap();
+    assert!(src.contains("[custom_widgets.extension]"));
+    assert_eq!(Config::parse(&src).unwrap(), c);
+    assert!(Config::parse(&src.replace(&p.revision, "../other")).is_err());
+    assert!(Config::parse(&src.replace("org.example.clock", "../outside")).is_err());
+    c.custom_mut(copy).unwrap().script = "return {}".into();
+    assert!(c.custom(copy).unwrap().validate().is_err());
 }

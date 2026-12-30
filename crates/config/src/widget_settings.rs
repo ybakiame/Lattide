@@ -86,7 +86,7 @@ impl WidgetSetting {
         self.validate_value(&self.default)
     }
 
-    fn validate_value(&self, value: &WidgetValue) -> Result<(), &'static str> {
+    pub fn validate_value(&self, value: &WidgetValue) -> Result<(), &'static str> {
         use SettingType::*;
         match (self.kind, value) {
             (Boolean, WidgetValue::Bool(_)) => Ok(()),
@@ -115,7 +115,7 @@ impl WidgetSetting {
     }
 }
 
-fn validate(settings: &[WidgetSetting], values: &WidgetValues) -> Result<(), &'static str> {
+pub fn validate(settings: &[WidgetSetting], values: &WidgetValues) -> Result<(), &'static str> {
     if settings.len() > 24 {
         return Err("每个组件最多声明 24 个参数");
     }

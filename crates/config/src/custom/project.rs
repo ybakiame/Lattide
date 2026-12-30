@@ -33,59 +33,42 @@ impl WidgetPermission {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WidgetProject {
+pub struct ExtensionRef {
+    pub id: String,
     pub version: String,
-    pub api: u8,
-    pub bar: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub popup: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub sidebar: String,
+    pub revision: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<WidgetPermission>,
 }
 
-impl Default for WidgetProject {
-    fn default() -> Self {
-        Self {
-            version: "1.0.0".into(),
-            api: 1,
-            bar: "export default function Widget({data}: WidgetContext){return <Label>{data.clock}</Label>}".into(),
-            popup: String::new(),
-            sidebar: String::new(),
-            permissions: Vec::new(),
-        }
-    }
-}
-
-impl WidgetProject {
-    /// Check the manifest and source sizes. Syntax diagnostics belong to the TSX compiler.
+impl ExtensionRef {
     pub fn validate(&self) -> Result<(), String> {
-        if self.api != 1 {
-            return Err("仅支持组件 API 版本 1".into());
+        if self.id.len() > 80
+            || !self.id.contains('.')
+            || !self.id.split('.').all(|part| {
+                part.starts_with(|c: char| c.is_ascii_lowercase())
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+            })
+        {
+            return Err("扩展 ID 无效".into());
         }
-        let mut parts = self.version.split('.');
-        let valid = (0..3).all(|_| {
-            parts
-                .next()
-                .is_some_and(|part| part.parse::<u64>().is_ok_and(|n| n.to_string() == part))
-        });
-        if !valid || parts.next().is_some() {
-            return Err("组件版本应为 x.y.z，例如 1.0.0".into());
+        if self.revision.len() != 64
+            || !self
+                .revision
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err("扩展内容标识无效".into());
         }
-        if self.bar.trim().is_empty() {
-            return Err("顶栏 TSX 源码不能为空".into());
-        }
-        for (name, source) in [
-            ("顶栏", &self.bar),
-            ("弹窗", &self.popup),
-            ("侧栏", &self.sidebar),
-        ] {
-            if source.len() > MAX_WIDGET_SCRIPT_BYTES {
-                return Err(format!("{name} TSX 源码不能超过 16 KiB"));
-            }
+        if self.version.is_empty()
+            || self.version.len() > 128
+            || self.version.contains(char::is_control)
+        {
+            return Err("扩展版本无效".into());
         }
         for (i, permission) in self.permissions.iter().enumerate() {
             if self.permissions[..i].contains(permission) {
@@ -93,5 +76,13 @@ impl WidgetProject {
             }
         }
         Ok(())
+    }
+
+    pub fn directory(&self, config: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        self.validate()?;
+        Ok(crate::parent(config)
+            .join("extensions")
+            .join(&self.id)
+            .join(&self.revision))
     }
 }

@@ -137,7 +137,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         #[cfg(not(windows))]
         let _ = n;
     });
-    let content = if widget.tsx.is_some() {
+    let content = if widget.extension.is_some() {
         dynamic(move || {
             let current = nodes.get().unwrap_or_default();
             let press = press.clone();

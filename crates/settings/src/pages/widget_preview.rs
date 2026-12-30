@@ -12,7 +12,7 @@ pub(super) fn card(draft: Signal<Config>, selected: Signal<Widget>) -> impl Into
         };
         draft.with(|c| {
             let w = c.custom(id)?;
-            Some((widget, w.name.clone(), w.tsx.clone()?))
+            Some((widget, w.name.clone(), w.extension.clone()?))
         })
     });
     dynamic(move || {

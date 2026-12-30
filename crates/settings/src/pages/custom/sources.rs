@@ -275,7 +275,7 @@ pub(super) fn editor(item: Instance) -> impl IntoElement {
             ))
             .child(section_note(
                 "custom-source-fields",
-                if item.read(|w| w.tsx.is_some()) {
+                if item.read(|w| w.extension.is_some()) {
                     "声明来源权限后，可读取 data.value、data.detail、data.percent 和 data.status。"
                 } else {
                     "可用 {value}、{detail}、{percent} 和 {status} 显示来源数据。"

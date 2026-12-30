@@ -5,6 +5,8 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+lattide-ext = { path = "../../tools/extension" }
+toml_edit = "0.25"
 lattide-desktop-shell.workspace = true
 lattide-control.workspace = true
 lattide-config.workspace = true
@@ -13,7 +15,7 @@ nsh-base = { version = "=0.11.0", default-features = false }
 serde_json = "1"
 tempfile = "3"
 chrono = {version="0.4", default-features=false, features=["clock"]}
-ui = { package = "nsh-ui-components", features = ["lucide", "code-editor"], path = "../../vendor/nsh-ui/crates/components" }
+ui = { package = "nsh-ui-components", features = ["lucide", "code-editor", "rich-editor"], path = "../../vendor/nsh-ui/crates/components" }
 nsh-ui-palette = { path = "../../vendor/nsh-ui/crates/palette" }
 
 [target.'cfg(windows)'.dependencies]
