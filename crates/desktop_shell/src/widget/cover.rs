@@ -88,6 +88,7 @@ mod tests {
         ] {
             let cover = (color != 0).then(|| Cover(vec![color; PIXELS].into()));
             let mut frame = PanelData {
+                mode: crate::widget::PanelMode::Preview,
                 cover: cover.clone(),
                 reuse_cover: false,
                 button_token: 1,

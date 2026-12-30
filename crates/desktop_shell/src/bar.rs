@@ -1,4 +1,5 @@
 mod custom;
+mod hover;
 pub use crate::widget::state::{Store, Suspended};
 mod feeds;
 mod spans;
@@ -54,6 +55,7 @@ struct Model {
     underline: bool,
     hide_controls: bool,
     volume_step: i16,
+    fixed: Option<lattide_config::WidgetId>,
     compiled: BTreeMap<lattide_config::WidgetId, spans::BarView>,
     custom: BTreeMap<lattide_config::WidgetId, String>,
     echo: Option<String>,
@@ -92,6 +94,7 @@ impl Model {
     }
 }
 thread_local! {
+    static TRACKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODEL:RefCell<Model>=RefCell::default();
     static CLICK:RefCell<VecDeque<Action>>=const{RefCell::new(VecDeque::new())};
 }
@@ -126,6 +129,7 @@ pub struct Bar {
     echo: Option<(Instant, String)>,
     meter: usage::Meter,
     build: Option<build::Subscription>,
+    hover: hover::Hover,
     panels: [Option<switcher::Attached>; 4],
     instances: custom::Instances,
     suspended: Suspended,
@@ -134,6 +138,7 @@ pub struct Bar {
 impl Drop for Bar {
     fn drop(&mut self) {
         unsafe {
+            TRACKING.set(false);
             DestroyWindow(self.hwnd);
             MODEL.with_borrow_mut(|m| *m = Model::default());
             CLICK.with_borrow_mut(VecDeque::clear);
@@ -195,6 +200,7 @@ impl Bar {
                 echo: None,
                 meter: Default::default(),
                 build: None,
+                hover: Default::default(),
                 panels: [None, None, None, None],
                 instances: Default::default(),
                 suspended: Default::default(),
@@ -367,6 +373,7 @@ impl Bar {
             underline: builtin::text(config, Widget::Workspaces, "indicator") == "下划线",
             hide_controls: !builtin::flag(config, Widget::Media, "showControls"),
             volume_step: builtin::volume_step(config),
+            fixed: self.fixed_popup(),
             compiled: BTreeMap::new(),
             custom: BTreeMap::new(),
             build,
@@ -417,6 +424,7 @@ impl Bar {
             let moved = GetWindowRect(self.hwnd, &mut r) == 0
                 || [r.left, r.top, r.right - r.left, r.bottom - r.top] != [x, y, width, height];
             if !changed && !moved {
+                self.update_anchor(&m.slots);
                 return;
             }
             if self.floating
@@ -453,6 +461,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     match msg {
         switcher::BUTTON => {
             enqueue(Action::PanelButton(wp, lp as u16, (lp as usize) >> 16));
+            0
+        }
+        WM_MOUSEMOVE => {
+            TRACKING.set(true);
             0
         }
         WM_PAINT => {
@@ -648,6 +660,17 @@ fn paint(dc: HDC, m: &Model) {
                         );
                     } else if let Some(s) = m.custom.get(&id) {
                         label(s, l, r, gdi(colors.text));
+                    }
+                    if m.fixed == Some(id) {
+                        fill(
+                            RECT {
+                                left: l + 2,
+                                top: h - 3,
+                                right: r - 2,
+                                bottom: h - 1,
+                            },
+                            gdi(colors.accent),
+                        );
                     }
                 }
                 Widget::Launcher => label(&m.launcher, l, r, gdi(colors.accent)),

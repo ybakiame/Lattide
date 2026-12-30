@@ -3,7 +3,7 @@
 use super::*;
 use ::ui::motion;
 use lattide_config::{CustomWidget, NodeKind, WidgetId, WidgetNode};
-use lattide_desktop_shell::widget::{Data, PanelData};
+use lattide_desktop_shell::widget::{Data, PanelData, PanelMode};
 use lattide_desktop_shell::widget::{cover::EDGE, tsx::slider_input};
 use nsh_core::element::ImageSrc;
 use std::{io::BufRead, rc::Rc};
@@ -64,6 +64,16 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             }
         }
     });
+    let position = signal(dock.position);
+    // The first delivered frame may already be fixed if the user clicked
+    // during process startup. Keep the launch intent through coalescing.
+    let mode = signal(if dock.preview {
+        PanelMode::Preview
+    } else if dock.position.pinned() {
+        PanelMode::Sidebar
+    } else {
+        PanelMode::Popup
+    });
     let dismiss = win.clone();
     // Wake the UI only on a new frame. A slow panel skips superseded frames.
     spawn(async move {
@@ -72,6 +82,14 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             let Some(value) = rx.borrow_and_update().clone() else {
                 continue;
             };
+            let previous = mode.get_untracked();
+            if previous != value.mode {
+                mode.set(value.mode);
+                position.set(DockPosition::initial(value.mode == PanelMode::Sidebar));
+                if previous == PanelMode::Preview {
+                    dismiss.focus();
+                }
+            }
             if last_cover != value.cover {
                 art.set(
                     value
@@ -98,13 +116,16 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         },
         move |_| dismiss.close(),
     );
-    let position = signal(dock.position);
     let height = signal(484.);
-    dock.follow(position, || true, move || height.get());
-    let pin = move |value| {
+    dock.follow(
+        position,
+        move || mode.get_untracked() == PanelMode::Popup,
+        move || height.get(),
+    );
+    // Move only once the host has transferred the anchor and acknowledged it.
+    let pin = move || {
         #[cfg(windows)]
         lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, 0, 0);
-        position.set(crate::popup::DockPosition::initial(value));
     };
     let header = view()
         .flex_row()
@@ -130,23 +151,10 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         )
         .child(dynamic(move || {
             if position.get().pinned() {
-                icon::action(
-                    palette,
-                    "widget-unpin",
-                    "取消固定",
-                    Lucide::PinOff,
-                    move || pin(false),
-                )
-                .into_element()
+                icon::action(palette, "widget-unpin", "取消固定", Lucide::PinOff, pin)
+                    .into_element()
             } else {
-                icon::action(
-                    palette,
-                    "widget-pin",
-                    "固定到右侧",
-                    Lucide::Pin,
-                    move || pin(true),
-                )
-                .into_element()
+                icon::action(palette, "widget-pin", "固定到右侧", Lucide::Pin, pin).into_element()
             }
         }))
         .child(icon::action(

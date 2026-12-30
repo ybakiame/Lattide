@@ -1,6 +1,6 @@
 use super::*;
 use crate::widget::state::{Saved, Store, Suspended};
-use crate::widget::{Data, Gesture, PanelData, tsx};
+use crate::widget::{Data, Gesture, PanelData, PanelMode, tsx};
 use lattide_config::WidgetPermission as Permission;
 use lattide_config::{CustomWidget, WidgetAction, WidgetId};
 use lattide_widget_runtime::{Failure, Output, Worker};
@@ -83,14 +83,25 @@ impl Instance {
             .map_or(0, |frame| frame.button_token(pinned))
     }
 
+    pub(super) fn hover_enabled(&self, w: &CustomWidget) -> bool {
+        w.script_enabled
+            && w.on_click == WidgetAction::Popup
+            && w.extension
+                .as_ref()
+                .is_some_and(|p| p.hover_popup && self.tsx.matches(p))
+            && self.tsx.frame.as_ref().is_some_and(|f| !f.popup.is_empty())
+    }
+
     pub(super) fn panel_data(
         &self,
-        pinned: bool,
+        mode: PanelMode,
         read_cover: impl FnOnce(u64) -> Option<crate::widget::cover::Cover>,
     ) -> Option<PanelData> {
+        let pinned = mode == PanelMode::Sidebar;
         if self.compiled {
             let frame = self.tsx.frame.as_ref()?;
             Some(PanelData {
+                mode,
                 reuse_cover: false,
                 cover: frame
                     .cover_generation(pinned, &self.data)
@@ -104,6 +115,7 @@ impl Instance {
             })
         } else {
             Some(PanelData {
+                mode,
                 reuse_cover: false,
                 cover: None,
                 button_token: self.button_token(pinned),

@@ -3,6 +3,9 @@ pub mod audio;
 #[cfg(windows)]
 pub mod bar;
 #[cfg(all(test, not(windows)))]
+#[path = "bar/hover.rs"]
+mod bar_hover;
+#[cfg(all(test, not(windows)))]
 #[path = "bar/slots.rs"]
 mod bar_slots;
 #[cfg(windows)]

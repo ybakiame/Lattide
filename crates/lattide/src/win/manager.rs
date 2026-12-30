@@ -546,21 +546,19 @@ impl Manager {
             {
                 self.dispatch(Request::Overview);
             }
-            bar::Action::Open(panel) => {
-                if let Some(bar) = &mut self.bar {
-                    let mut command = panel_command(panel.mode())?;
-                    if panel == Panel::Switcher {
-                        command.arg(self.config.title_action.key());
-                    }
-                    if let Panel::Custom(id, pinned) = panel {
-                        command
-                            .arg(id.as_str())
-                            .arg(if pinned { "sidebar" } else { "popup" });
-                    }
-                    bar.toggle_panel(panel, &mut command, &self.config)
-                        .map_err(err)?;
-                }
-            }
+            bar::Action::Open(panel) => self.open_panel(panel, false)?,
+        }
+        Ok(())
+    }
+    fn open_panel(
+        &mut self,
+        panel: lattide_desktop_shell::switcher::Panel,
+        preview: bool,
+    ) -> Result<(), String> {
+        if let Some(bar) = &mut self.bar {
+            let mut command = panel_command(panel.mode())?;
+            bar.toggle_panel(panel, preview, &mut command, &self.config)
+                .map_err(err)?;
         }
         Ok(())
     }
@@ -824,6 +822,12 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         }
         while let Some(n) = bar::click() {
             if let Err(e) = m.bar_action(n) {
+                eprintln!("{e}");
+            }
+            due = Instant::now();
+        }
+        if let Some(panel) = m.bar.as_mut().and_then(|bar| bar.poll_hover(&m.config)) {
+            if let Err(e) = m.open_panel(panel, true) {
                 eprintln!("{e}");
             }
             due = Instant::now();

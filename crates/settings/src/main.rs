@@ -29,10 +29,19 @@ fn Settings() -> impl IntoElement {
 fn dock() -> Option<lattide_settings::popup::Dock> {
     use lattide_desktop_shell::switcher::Panel;
     let mut args = std::env::args().skip(2);
+    let mut preview = false;
     let kind = match mode().as_str() {
         "--widget" => Panel::Custom(
             lattide_config::WidgetId::parse(&args.next()?).ok()?,
-            args.next()? == "sidebar",
+            match args.next()?.as_str() {
+                "sidebar" => true,
+                "popup" => false,
+                "hover" => {
+                    preview = true;
+                    false
+                }
+                _ => return None,
+            },
         ),
         "--switcher" => Panel::Switcher,
         "--calendar" => Panel::Calendar,
@@ -41,6 +50,7 @@ fn dock() -> Option<lattide_settings::popup::Dock> {
     };
     Some(lattide_settings::popup::Dock {
         kind,
+        preview,
         position: lattide_settings::popup::DockPosition::initial(
             matches!(kind, Panel::Custom(_, true))
                 || (kind == Panel::Switcher && args.next()? == "sidebar"),
@@ -56,7 +66,8 @@ fn mode() -> String {
 #[cfg(windows)]
 fn main() -> impl std::process::Termination {
     use nsh_platform_windows as platform;
-    let initial = dock().and_then(|d| {
+    let panel = dock();
+    let initial = panel.and_then(|d| {
         let anchor = d.anchor()?;
         let style = std::fs::read_to_string(lattide_config::path())
             .ok()
@@ -106,6 +117,10 @@ fn main() -> impl std::process::Termination {
             px(y),
         )));
         options.default_size = Some(Size::new(px(w), px(h)));
+    }
+    if panel.is_some_and(|d| d.preview) {
+        // A preview must not take keyboard focus from the foreground application.
+        options.attributes.activate = Some(false);
     }
     options.attributes.level = Some(nsh_core::desktop::WindowLevel::Floating);
     platform::run_app(

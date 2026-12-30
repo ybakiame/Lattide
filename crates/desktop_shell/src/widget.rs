@@ -83,8 +83,19 @@ pub fn uses(nodes: &[WidgetNode], token: &str) -> bool {
         .any(|n| n.text.contains(token) || uses(&n.children, token))
 }
 
+/// Window lifetime is host-owned. Extensions only see popup/sidebar visibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelMode {
+    Popup,
+    Preview,
+    Fixed,
+    Sidebar,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelData {
+    pub mode: PanelMode,
     pub cover: Option<cover::Cover>,
     #[serde(default)]
     pub reuse_cover: bool,

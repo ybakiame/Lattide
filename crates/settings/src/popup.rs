@@ -7,6 +7,7 @@ use std::time::Duration;
 #[derive(Clone, Copy)]
 pub struct Dock {
     pub kind: Panel,
+    pub preview: bool,
     pub owner: usize,
     pub generation: usize,
     pub position: DockPosition,
