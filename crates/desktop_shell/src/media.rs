@@ -1,6 +1,8 @@
 //! One event subscription per active media service, shared by the bar and panels.
+use crate::widget::cover::Cover;
 pub use lattide_config::widget_data::MediaCommand as Action;
 use lattide_config::widget_data::PlayerSnapshot;
+mod artwork;
 use std::{
     sync::{
         Arc, Mutex, Weak,
@@ -35,6 +37,8 @@ pub struct Track {
     pub label: String,
     pub player: PlayerSnapshot,
     source: windows::core::HSTRING,
+    properties: Option<artwork::Properties>,
+    cover_key: u64,
     sampled: Instant,
     rate: f64,
 }
@@ -129,6 +133,8 @@ impl Track {
         let clean = |s: &str| s.chars().filter(|c| !c.is_control()).take(200).collect();
         Some(Self {
             source: s.SourceAppUserModelId().ok()?,
+            properties: Some(props),
+            cover_key: 0,
             label: clean(&label),
             sampled: Instant::now(),
             rate,
@@ -180,6 +186,7 @@ enum Message {
 struct Inbox {
     tx: SyncSender<Message>,
     dirty: AtomicBool,
+    artwork_changed: AtomicBool,
 }
 impl Inbox {
     fn invalidate(&self) {
@@ -202,11 +209,14 @@ impl Drop for Subscriptions {
     }
 }
 macro_rules! watch {
-    ($watch:expr, $source:expr, $inbox:expr, $add:ident, $remove:ident) => {{
+    ($watch:expr, $source:expr, $inbox:expr, $add:ident, $remove:ident, $art:expr) => {{
         let weak = $inbox.clone();
         let owner = $source.clone();
         if let Ok(token) = owner.$add(&TypedEventHandler::new(move |_, _| {
             if let Some(mailbox) = weak.upgrade() {
+                if $art {
+                    mailbox.artwork_changed.store(true, Ordering::Release);
+                }
                 mailbox.invalidate();
             }
             Ok(())
@@ -221,6 +231,8 @@ macro_rules! watch {
 pub struct Player {
     latest: Arc<Mutex<Option<Track>>>,
     inbox: Arc<Inbox>,
+    notify: crate::widget::tsx::Wake,
+    art: Option<artwork::Reader>,
 }
 impl Player {
     pub fn start(notify: crate::widget::tsx::Wake) -> Option<Self> {
@@ -237,19 +249,38 @@ impl Player {
         let inbox = Arc::new(Inbox {
             tx,
             dirty: AtomicBool::new(false),
+            artwork_changed: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&inbox);
+        let signal = notify.clone();
         std::thread::Builder::new()
             .name("lattide-media".into())
             .spawn(move || {
                 if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
                     return;
                 }
-                monitor(select, notify, state, weak, rx);
+                monitor(select, signal, state, weak, rx);
                 unsafe { RoUninitialize() };
             })
             .ok()?;
-        Some(Self { latest, inbox })
+        Some(Self {
+            latest,
+            inbox,
+            notify,
+            art: None,
+        })
+    }
+    pub fn cover(&mut self, generation: u64) -> Option<Cover> {
+        let track = self
+            .snapshot()
+            .filter(|t| t.player.generation == generation)?;
+        if self.art.is_none() {
+            self.art = artwork::Reader::start(self.notify.clone());
+        }
+        self.art.as_mut()?.get(track.cover_key, track.properties?)
+    }
+    pub fn release_cover(&mut self) {
+        self.art = None;
     }
     pub fn snapshot(&self) -> Option<Track> {
         self.latest.lock().ok()?.clone()
@@ -275,12 +306,14 @@ fn monitor(
     let mut global = Subscriptions::default();
     let mut local = Subscriptions::default();
     let mut settle = None;
+    let mut cover_key = 0;
     loop {
-        if let Some(m) = inbox.upgrade() {
+        let art_dirty = if let Some(m) = inbox.upgrade() {
             m.dirty.store(false, Ordering::Release);
+            m.artwork_changed.swap(false, Ordering::AcqRel)
         } else {
             break;
-        }
+        };
         if manager.is_none() {
             manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
             if let Some(m) = &manager {
@@ -289,9 +322,17 @@ fn monitor(
                     m,
                     inbox,
                     CurrentSessionChanged,
-                    RemoveCurrentSessionChanged
+                    RemoveCurrentSessionChanged,
+                    false
                 );
-                watch!(global, m, inbox, SessionsChanged, RemoveSessionsChanged);
+                watch!(
+                    global,
+                    m,
+                    inbox,
+                    SessionsChanged,
+                    RemoveSessionsChanged,
+                    false
+                );
             }
         }
         let session = manager.as_ref().and_then(&select);
@@ -304,21 +345,24 @@ fn monitor(
                     s,
                     inbox,
                     PlaybackInfoChanged,
-                    RemovePlaybackInfoChanged
+                    RemovePlaybackInfoChanged,
+                    false
                 );
                 watch!(
                     local,
                     s,
                     inbox,
                     MediaPropertiesChanged,
-                    RemoveMediaPropertiesChanged
+                    RemoveMediaPropertiesChanged,
+                    true
                 );
                 watch!(
                     local,
                     s,
                     inbox,
                     TimelinePropertiesChanged,
-                    RemoveTimelinePropertiesChanged
+                    RemoveTimelinePropertiesChanged,
+                    false
                 );
             }
             previous = session;
@@ -327,6 +371,18 @@ fn monitor(
         let changed = {
             let mut last = state.lock().unwrap();
             if let Some(current) = track.as_mut() {
+                if switched
+                    || art_dirty
+                    || last.as_ref().is_none_or(|old| {
+                        old.source != current.source
+                            || old.player.title != current.player.title
+                            || old.player.artist != current.player.artist
+                            || old.player.duration_ms != current.player.duration_ms
+                    })
+                {
+                    cover_key += 1;
+                }
+                current.cover_key = cover_key;
                 current.player.generation = match last.as_ref() {
                     Some(old) if !switched && current.same_target(old) => old.player.generation,
                     _ => NEXT.fetch_add(1, Ordering::Relaxed),
@@ -339,6 +395,8 @@ fn monitor(
         };
         if changed {
             settle = None;
+        }
+        if changed || art_dirty {
             notify();
         }
         // Some providers report acceptance before publishing playback info.
@@ -387,6 +445,8 @@ mod tests {
         let t = Track {
             label: "Demo".into(),
             source: Default::default(),
+            properties: None,
+            cover_key: 0,
             sampled: Instant::now(),
             rate: 1.,
             player: PlayerSnapshot {

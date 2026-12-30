@@ -1,6 +1,7 @@
 //! Data bindings shared by the native bar, panel and simulated previews.
 pub(crate) mod builtin;
 mod compile;
+pub mod cover;
 #[cfg(any(windows, test))]
 pub mod state;
 pub mod tsx;

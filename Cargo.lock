@@ -1898,6 +1898,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2165,6 +2167,8 @@ dependencies = [
 name = "lattide-desktop-shell"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "image",
  "lattide-config",
  "lattide-control",
  "lattide-widget-runtime",
@@ -2173,6 +2177,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "windows",
+ "windows-future",
  "windows-sys 0.61.2",
 ]
 
