@@ -508,6 +508,7 @@ fn fields(tree: Tree, color: Signal<Option<(bool, u32)>>) -> impl IntoElement {
                         n.text = String::new();
                     }
                     if target != Button {
+                        n.icon = None;
                         n.action = WidgetAction::None;
                     }
                     n.kind = target;

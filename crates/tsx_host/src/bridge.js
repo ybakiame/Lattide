@@ -56,7 +56,12 @@ function make(kind, props) {
         node.text = parts.join("");
         delete rest.children;
         if (kind === "button") {
-            const {action, onPress} = rest;
+            const {action, onPress, icon} = rest;
+            if (icon !== undefined) {
+                if (typeof icon !== "string") throw Error("按钮图标应为名称");
+                node.icon = icon;
+            }
+            delete rest.icon;
             if (action !== undefined) node.action = action;
             if (onPress !== undefined) {
                 if (typeof onPress !== "function" || action !== undefined)

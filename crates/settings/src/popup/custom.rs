@@ -239,9 +239,12 @@ fn render(
             root = root.gap(px(gap));
             if node.kind == Row {
                 root = root.flex_row().items_center();
+                if node.children.iter().all(|child| child.icon.is_some()) {
+                    root = root.justify_center();
+                }
             }
             for (i, child) in node.children.into_iter().enumerate() {
-                let icon = child.kind == Icon;
+                let icon = child.kind == Icon || child.icon.is_some();
                 let item = render(child, data, press.clone(), literal, ordinal);
                 if node.kind == Row && !icon {
                     root = root.child(view().flex_1().child(item));
@@ -278,20 +281,28 @@ fn render(
             *ordinal += 1;
             let n = *ordinal;
             let spoken = label.clone();
+            let content = if let Some(name) = &node.icon {
+                root = root.w(px(36.)).flex_shrink_0();
+                view()
+                    .text_color(ink)
+                    .child(icon::symbol(symbol(name), 18.))
+                    .into_element()
+            } else {
+                text(label)
+                    .truncate()
+                    .text_color(ink)
+                    .text_size(scaled_text(14.))
+                    .into_element()
+            };
             root = root.child(
                 ::ui::button::surface_button(palette)
                     .test_id("widget-action")
                     .height(36.)
                     .radius(radius)
-                    .padding(10., 0.)
+                    .padding(if node.icon.is_some() { 0. } else { 10. }, 0.)
                     .spoken(move || spoken().into())
                     .fill(move || bg.unwrap_or_else(|| palette().panel))
-                    .child(
-                        text(label)
-                            .truncate()
-                            .text_color(ink)
-                            .text_size(scaled_text(14.)),
-                    )
+                    .child(content)
                     .on_press(move || {
                         if let Some(f) = &press {
                             f(n)
@@ -332,6 +343,10 @@ pub(crate) fn symbol(name: &str) -> icon::Icon {
         "memory" => Lucide::MemoryStick,
         "volume" => Lucide::Volume2,
         "music" => Lucide::Music,
+        "skip-back" => Lucide::SkipBack,
+        "play" => Lucide::Play,
+        "pause" => Lucide::Pause,
+        "skip-forward" => Lucide::SkipForward,
         "window" => Lucide::AppWindow,
         "activity" => Lucide::Activity,
         "battery" => Lucide::Battery,

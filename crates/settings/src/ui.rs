@@ -415,6 +415,10 @@ pub fn widget_icon_item(name: &str) -> nsh_base::SelectItem {
         "设置",
         "对勾",
         "固定",
+        "上一曲",
+        "播放",
+        "暂停",
+        "下一曲",
     ];
     let title = WIDGET_ICONS
         .iter()

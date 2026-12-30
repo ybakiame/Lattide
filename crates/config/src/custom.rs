@@ -7,9 +7,27 @@ mod project;
 pub use project::{ExtensionRef, MAX_WIDGET_SCRIPT_BYTES, WidgetPermission};
 
 pub const MAX_WIDGET_SOURCES: usize = 16;
-pub const WIDGET_ICONS: [&str; 16] = [
-    "clock", "calendar", "cpu", "memory", "volume", "music", "layers", "window", "activity",
-    "battery", "cloud", "star", "terminal", "settings", "check", "pin",
+pub const WIDGET_ICONS: [&str; 20] = [
+    "clock",
+    "calendar",
+    "cpu",
+    "memory",
+    "volume",
+    "music",
+    "layers",
+    "window",
+    "activity",
+    "battery",
+    "cloud",
+    "star",
+    "terminal",
+    "settings",
+    "check",
+    "pin",
+    "skip-back",
+    "play",
+    "pause",
+    "skip-forward",
 ];
 pub const MAX_WIDGETS: usize = 32;
 const MAX_NODES: usize = 128;
@@ -151,6 +169,8 @@ pub struct WidgetNode {
     pub kind: NodeKind,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub action: WidgetAction,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -283,6 +303,14 @@ fn validate_nodes(
         }
         if n.kind == NodeKind::Icon && !WIDGET_ICONS.contains(&n.text.as_str()) {
             return Err("未知组件图标");
+        }
+        if let Some(icon) = &n.icon {
+            if n.kind != NodeKind::Button || !WIDGET_ICONS.contains(&icon.as_str()) {
+                return Err("按钮图标无效");
+            }
+            if n.text.trim().is_empty() {
+                return Err("图标按钮需要提供无障碍名称");
+            }
         }
         n.action.validate()?;
         n.style.validate()?;

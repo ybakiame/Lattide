@@ -219,3 +219,16 @@ fn media_requests_require_a_gesture_and_share_the_action_budget() {
             .contains("未知媒体指令")
     );
 }
+
+#[test]
+fn icon_button_needs_a_known_glyph_and_a_spoken_name() {
+    for props in [
+        "icon:'play'",
+        "icon:'pause',children:'  '",
+        "icon:'unknown',children:'play'",
+    ] {
+        let code = format!("export default ({{ui}}) => ui.Button({{{props}}})");
+        let frames = run(&[json!({"module":code}), request("init", "bar", 0)]);
+        assert!(frames[1].get("error").is_some(), "{props}");
+    }
+}

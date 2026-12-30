@@ -19,6 +19,10 @@ fn glyph(name: &str) -> &'static str {
         "memory" => "▥",
         "volume" => "◖",
         "music" => "♫",
+        "skip-back" => "│◀",
+        "play" => "▶",
+        "pause" => "Ⅱ",
+        "skip-forward" => "▶│",
         "layers" => "◈",
         "window" => "▢",
         "activity" => "∿",
@@ -58,6 +62,10 @@ impl BarView {
             }
             let label = match node.kind {
                 Icon => glyph(&node.text).to_owned(),
+                Button => node
+                    .icon
+                    .as_deref()
+                    .map_or_else(|| node.text.clone(), |name| glyph(name).to_owned()),
                 Divider => "│".to_owned(),
                 Progress => node
                     .text

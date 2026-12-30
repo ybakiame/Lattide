@@ -14,7 +14,7 @@ type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "cent
     | `workspace_${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 type WidgetIcon = "clock" | "calendar" | "cpu" | "memory" | "volume" | "music"
     | "layers" | "window" | "activity" | "battery" | "cloud" | "star" | "terminal"
-    | "settings" | "check" | "pin";
+    | "settings" | "check" | "pin" | "skip-back" | "play" | "pause" | "skip-forward";
 
 interface WidgetPlayer {
     readonly title: string;
@@ -101,7 +101,11 @@ type WidgetChild = JSX.Element | boolean | null | undefined | readonly WidgetChi
 type WidgetText = string | number | null | undefined | boolean | readonly WidgetText[];
 type WidgetGroupProps = WidgetStyle & { children?: WidgetChild };
 type WidgetTextProps = WidgetStyle & { children?: WidgetText };
-type WidgetButtonProps = WidgetTextProps & (
+/** With an icon, children supply the accessible name instead of visible text. */
+type WidgetButtonProps = WidgetStyle & (
+    { icon: WidgetIcon; children: WidgetText } |
+    { icon?: never; children?: WidgetText }
+) & (
     { action?: WidgetAction; onPress?: never } |
     { action?: never; onPress: () => void }
 );
