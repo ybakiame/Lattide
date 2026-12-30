@@ -191,6 +191,14 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         )
         .unwrap();
     }
+    for (surface, id, value) in [("popup", "position", 50), ("sidebar", "volume", 72)] {
+        writeln!(
+            input,
+            "{}",
+            serde_json::json!({"event":"slider","surface":surface,"slider":{"id":id,"value":value}})
+        )
+        .unwrap();
+    }
     drop(input);
     let out = cli.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -198,15 +206,25 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         .into_iter()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(frames.len(), 6);
-    for frame in frames {
+    assert_eq!(frames.len(), 8);
+    for (i, frame) in frames.into_iter().enumerate() {
         assert!(frame.get("subscriptions").is_none() && frame.get("checkpoint").is_none());
         assert_eq!(frame["bar"][0]["children"][1]["text"], "午后电台");
         assert_eq!(frame["sidebar"], frame["popup"]);
         let details = &frame["popup"][0]["children"];
-        assert_eq!(details[1]["text"], "沿海观察站");
-        assert_eq!(details[2]["children"][1]["text"], "1:12 / 3:46");
-        let buttons = &details[3]["children"];
+        let header = &details[0]["children"];
+        assert_eq!(header[0]["kind"], "cover");
+        assert_eq!(header[1]["children"][0]["truncate"], true);
+        assert_eq!(header[1]["children"][1]["text"], "沿海观察站");
+        assert_eq!(
+            details[1]["children"][1]["text"],
+            if i < 6 { "1:12 / 3:46" } else { "1:53 / 3:46" }
+        );
+        assert_eq!(
+            details[3]["children"][1]["value"],
+            if i < 7 { 35 } else { 72 }
+        );
+        let buttons = &details[2]["children"];
         assert_eq!(buttons[0]["icon"], "skip-back");
         assert_eq!(buttons[1]["icon"], "pause");
         assert_eq!(buttons[1]["id"], "toggle");

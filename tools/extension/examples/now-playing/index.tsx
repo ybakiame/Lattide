@@ -1,7 +1,9 @@
 import { compact, elapsed } from "./format.ts"
 
-export default function NowPlaying({ data, surface, ui, subscribe, controlMedia }: WidgetContext) {
-    const { Row, Column, Icon, Heading, Label, Progress, Button } = ui
+type PreviewState = { position?: number; volume?: number }
+
+export default function NowPlaying({ data, state, surface, ui, subscribe, controlMedia }: WidgetContext<PreviewState>) {
+    const { Row, Column, Icon, Heading, Label, Progress, Button, Cover, Slider } = ui
     subscribe("media", "visibility")
     const player = data.player
     if (!player) {
@@ -17,10 +19,15 @@ export default function NowPlaying({ data, surface, ui, subscribe, controlMedia 
         </Row>
     }
 
+    const previewPosition = data.preview ? state.position : undefined
     const timing = positionMs !== null && durationMs !== null && durationMs > 0
         ? <Column gap={4}>
-            <Progress value={Math.floor(positionMs * 100 / durationMs)} />
-            <Label>{elapsed(positionMs)} / {elapsed(durationMs)}</Label>
+            {data.preview
+                ? <Slider id="position" label="播放进度"
+                    value={previewPosition ?? Math.min(100, Math.floor(positionMs * 100 / durationMs))}
+                    onChange={value => { state.position = value }} />
+                : <Progress value={Math.min(100, Math.floor(positionMs * 100 / durationMs))} />}
+            <Label>{elapsed(previewPosition === undefined ? positionMs : durationMs * previewPosition / 100)} / {elapsed(durationMs)}</Label>
         </Column>
         : null
 
@@ -35,13 +42,25 @@ export default function NowPlaying({ data, surface, ui, subscribe, controlMedia 
         </Row>
         : null
 
+    const metadata = <Column gap={4}>
+        <Heading truncate>{title}</Heading>
+        {artist.length > 0 && <Label truncate>{artist}</Label>}
+    </Column>
+    const volume = state.volume ?? 35
+    const mixer = data.preview && <Row gap={8}>
+        <Icon name="volume" />
+        <Slider id="volume" label="播放器音量" value={volume}
+            onChange={value => { state.volume = value }} />
+        <Label>{volume}%</Label>
+    </Row>
+
     return <Column gap={10}>
-        <Row gap={8}>
-            <Icon name={playing ? "music" : "pause"} />
-            <Heading>{title}</Heading>
+        <Row gap={12}>
+            <Cover radius={12} />
+            {metadata}
         </Row>
-        {artist.length > 0 && <Label>{artist}</Label>}
         {timing}
         {transport}
+        {mixer}
     </Column>
 }

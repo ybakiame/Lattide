@@ -44,6 +44,20 @@ fn roundtrip() -> windows::core::Result<()> {
     update.SetType(MediaPlaybackType::Music)?;
     update.MusicProperties()?.SetTitle(&marker.clone().into())?;
     update.MusicProperties()?.SetArtist(&"Lattide".into())?;
+    use windows::Storage::Streams::{
+        DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference,
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(48, 48, image::Rgb([20, 90, 180]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
+    writer.WriteBytes(png.get_ref())?;
+    writer.StoreAsync()?.join()?;
+    writer.FlushAsync()?.join()?;
+    stream.Seek(0)?;
+    update.SetThumbnail(&RandomAccessStreamReference::CreateFromStream(&stream)?)?;
     update.Update()?;
     let times = Timeline::new()?;
     times.SetEndTime(TimeSpan {
@@ -55,7 +69,7 @@ fn roundtrip() -> windows::core::Result<()> {
     controls.UpdateTimelineProperties(&times)?;
     controls.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
     let (events, notifications) = mpsc::channel();
-    let broker = Player::start_with(
+    let mut broker = Player::start_with(
         move |manager| {
             manager.GetSessions().ok()?.into_iter().find(|s| {
                 Track::read(s)
@@ -115,7 +129,10 @@ fn roundtrip() -> windows::core::Result<()> {
                 && let Some(frame) = &runtime.frame
                 && frame.generation == generation
             {
-                assert_eq!(frame.popup[0].children[0].children[1].text, snapshot.title);
+                assert_eq!(
+                    frame.popup[0].children[0].children[1].children[0].text,
+                    snapshot.title
+                );
                 pressed = Instant::now();
                 runtime.event(&data, "button", "popup", button, true);
                 sent = true;
@@ -294,6 +311,26 @@ fn roundtrip() -> windows::core::Result<()> {
     restored.recv_timeout(Duration::from_secs(1)).unwrap();
     assert!(resumed.poll(&fresh).is_empty());
     assert_eq!(resumed.frame.unwrap().generation, playing.generation);
+    assert!(broker.cover(0).is_none());
+    let start = Instant::now();
+    let cover = loop {
+        if let Some(image) = broker.cover(playing.generation) {
+            break image;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(6),
+            "missing SMTC thumbnail"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        cover.pixels()[..3]
+            .iter()
+            .zip([20, 90, 180])
+            .all(|(a, b)| a.abs_diff(b) < 8)
+    );
+    assert_eq!(broker.cover(playing.generation), Some(cover));
+    broker.release_cover();
     let worker = Arc::downgrade(&broker.latest);
     drop(broker);
     let start = Instant::now();

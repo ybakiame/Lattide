@@ -282,7 +282,21 @@ fn preview_player(path: &std::path::Path, wait: Duration) {
             app.wait_for_within(control, wait).unwrap();
             app.press(control).unwrap();
         }
-        app.wait_for_within("1:12 / 3:46", wait).unwrap();
+        app.wait_for_within("id:widget-cover", wait).unwrap();
+        let position = "id:widget-slider-position >> role:adjustable[播放进度]";
+        let volume = "id:widget-slider-volume >> role:adjustable[播放器音量]";
+        app.wait_for_within(position, wait).unwrap();
+        app.wait_for_within(volume, wait).unwrap();
+        if surface == "id:tsx-show-popup" {
+            app.wait_for_within("1:12 / 3:46", wait).unwrap();
+            app.drag(position, Point::new(px(520.), px(0.)), Default::default())
+                .unwrap();
+            app.wait_for_within("3:46 / 3:46", wait).unwrap();
+            app.drag(volume, Point::new(px(520.), px(0.)), Default::default())
+                .unwrap();
+        }
+        app.wait_for_within("100%", wait).unwrap();
+        app.wait_for_within("3:46 / 3:46", wait).unwrap();
     }
     app.press("id:tsx-stop").unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
