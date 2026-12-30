@@ -2,13 +2,14 @@
 
 mod compiler;
 mod preview;
+mod watch;
 use lattide_ext::{archive, project};
 
 use anyhow::{Context, Result, ensure};
 use project::Project;
 use std::{env, io::Read, path::Path};
 
-const USAGE: &str = "lattide-ext new <目录> <扩展ID> | check <目录> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | compile <目录> | render <可信目录> [--events] | preview <可信目录>";
+const USAGE: &str = "lattide-ext new <目录> <扩展ID> | check <目录> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -22,6 +23,10 @@ fn main() -> Result<()> {
             let dir = Path::new(root).join(&project.manifest.id);
             project.publish(&dir)?;
             println!("{}", dir.display());
+        }
+        [cmd, dir] if cmd == "watch" && dir != "-" => watch::run(Path::new(dir), false)?,
+        [cmd, dir, flag] if cmd == "watch" && flag == "--events" && dir != "-" => {
+            watch::run(Path::new(dir), true)?;
         }
         [cmd, dir, flag] if cmd == "render" && flag == "--events" && dir != "-" => {
             let project = Project::from_dir(Path::new(dir))?;

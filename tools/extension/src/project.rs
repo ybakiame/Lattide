@@ -155,19 +155,33 @@ impl Project {
 
     pub fn from_dir(root: &Path) -> Result<Self> {
         ensure!(checked_meta(root)?.is_dir(), "请选择工程目录");
-        Self::load(|name| {
-            let mut path = root.to_owned();
-            for segment in name.split('/') {
-                path.push(segment);
-                match checked_meta(&path) {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                    Err(e) => return Err(e.into()),
-                    Ok(meta) if meta.is_dir() => continue,
-                    Ok(meta) => ensure!(meta.is_file(), "只支持普通文件"),
-                }
+        Self::load(|name| Self::read_source(root, name))
+    }
+
+    /// Compare bytes, not timestamps. A dependency graph can only change
+    /// when a known input changes or the optional README appears.
+    pub fn unchanged(&self, root: &Path) -> bool {
+        if !checked_meta(root).is_ok_and(|meta| meta.is_dir()) {
+            return false;
+        }
+        self.files.iter().all(|(name, text)|
+            matches!(Self::read_source(root, name), Ok(Some(value)) if value == *text))
+            && (self.files.contains_key(README) || matches!(Self::read_source(root, README), Ok(None)))
+    }
+
+    fn read_source(root: &Path, name: &str) -> Result<Option<String>> {
+        check_path(name)?;
+        let mut path = root.to_owned();
+        for segment in name.split('/') {
+            path.push(segment);
+            match checked_meta(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e.into()),
+                Ok(meta) if meta.is_dir() => continue,
+                Ok(meta) => ensure!(meta.is_file(), "只支持普通文件"),
             }
-            Ok(Some(read_text(fs::File::open(path)?)?))
-        })
+        }
+        Ok(Some(read_text(fs::File::open(path)?)?))
     }
 
     pub fn from_files(mut files: Files) -> Result<Self> {
