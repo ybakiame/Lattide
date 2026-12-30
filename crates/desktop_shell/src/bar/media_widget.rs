@@ -20,6 +20,13 @@ pub(super) fn snapshot(enabled: bool) -> Option<Track> {
         player.as_ref().and_then(Player::snapshot)
     })
 }
+pub(super) fn control(generation: u64, command: crate::media::Action) {
+    PLAYER.with_borrow(|player| {
+        if let Some(player) = player {
+            player.control(generation, command);
+        }
+    });
+}
 pub(super) struct MediaSlot {
     left: i32,
     controls: i32,
@@ -64,7 +71,7 @@ impl MediaSlot {
                     &track.label,
                     self.left,
                     self.controls,
-                    if track.playing {
+                    if track.player.playing {
                         gdi(colors.accent)
                     } else {
                         gdi(colors.text)
@@ -93,7 +100,7 @@ impl MediaSlot {
             let original = SelectObject(dc, icons);
             for (i, glyph) in [
                 "\u{e892}",
-                if track.playing {
+                if track.player.playing {
                     "\u{e769}"
                 } else {
                     "\u{e768}"

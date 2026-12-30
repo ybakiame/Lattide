@@ -1,6 +1,7 @@
 //! Shared transport for the authoring preview and the desktop. Compiling is
 //! also out of process. Only a validated first frame can replace a live view.
 use super::Data;
+use lattide_config::widget_data::MediaCommand;
 use lattide_config::{ExtensionRef, WidgetAction, WidgetNode, WidgetPermission as Permission};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,6 +27,10 @@ pub struct Frame {
     pub sidebar: Vec<WidgetNode>,
     #[serde(default)]
     pub action: Option<WidgetAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_command: Option<MediaCommand>,
+    #[serde(skip)]
+    pub generation: u64,
 }
 
 impl Frame {
@@ -79,8 +84,45 @@ impl Drop for Process {
         let _ = self.0.wait();
     }
 }
+#[derive(Debug, PartialEq, Eq)]
+pub enum Request {
+    Desktop(WidgetAction),
+    Media(u64, MediaCommand),
+}
+
+// Associate replies with the host's snapshot, never an identifier chosen by JS.
+#[derive(Default)]
+struct Permit {
+    actions: bool,
+    media: bool,
+    generation: u64,
+}
+impl Permit {
+    fn for_input(p: &ExtensionRef, d: &Data, allow: bool) -> Self {
+        let generation = d.player.as_ref().map_or(0, |t| t.generation);
+        Self {
+            actions: allow && p.permissions.contains(&Permission::Actions),
+            media: allow
+                && generation != 0
+                && p.permissions.contains(&Permission::Media)
+                && p.permissions.contains(&Permission::MediaControl),
+            generation,
+        }
+    }
+    fn apply(self, f: &mut Frame) {
+        f.generation = self.generation;
+        let conflict = f.action.is_some() && f.media_command.is_some();
+        if !self.actions || conflict {
+            f.action = None;
+        }
+        if !self.media || conflict {
+            f.media_command = None;
+        }
+    }
+}
+
 struct Worker {
-    send: SyncSender<(String, bool)>,
+    send: SyncSender<(String, Permit)>,
     replies: Receiver<Reply>,
     stop: Arc<AtomicBool>,
 }
@@ -119,7 +161,7 @@ fn response(pipe: &mut impl BufRead, ready: bool) -> Reply {
 }
 fn run(
     source: String,
-    requests: Receiver<(String, bool)>,
+    requests: Receiver<(String, Permit)>,
     replies: &SyncSender<Reply>,
     stop: &AtomicBool,
 ) -> Result<(), Diagnostic> {
@@ -155,7 +197,7 @@ fn run(
         })
         .map_err(Diagnostic::new)?;
     let mut ready = true;
-    for (line, allow) in std::iter::once((source, false)).chain(requests) {
+    for (line, permit) in std::iter::once((source, Permit::default())).chain(requests) {
         if stop.load(Ordering::Acquire) {
             break;
         }
@@ -175,8 +217,8 @@ fn run(
                 Err(_) => return Err(Diagnostic::new("组件宿主已退出")),
             }
         };
-        if !allow && let Some(f) = result.as_mut() {
-            f.action = None;
+        if let Some(f) = result.as_mut() {
+            permit.apply(f);
         }
         if !ready && replies.try_send(Ok(result)).is_err() {
             break;
@@ -231,11 +273,18 @@ impl Worker {
         button: u16,
         allow: bool,
     ) {
-        let msg = serde_json::json!({"data":filtered(p,d),"settings":d.settings,"event":event,"surface":surface,"button":button});
-        let _ = self.send.try_send((
-            msg.to_string(),
-            allow && p.permissions.contains(&Permission::Actions),
-        ));
+        let filtered = filtered(p, d);
+        let permit = Permit::for_input(
+            p,
+            &filtered,
+            allow
+                && matches!(
+                    event,
+                    "button" | "click" | "middle" | "right" | "scroll_up" | "scroll_down"
+                ),
+        );
+        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button});
+        let _ = self.send.try_send((msg.to_string(), permit));
     }
 }
 
@@ -243,6 +292,7 @@ impl Worker {
 pub struct Runtime {
     project: Option<ExtensionRef>,
     live: Option<Worker>,
+    live_project: Option<ExtensionRef>,
     next: Option<Worker>,
     pub frame: Option<Frame>,
     pub error: Option<Diagnostic>,
@@ -294,10 +344,21 @@ impl Runtime {
     }
     pub fn event(&self, data: &Data, event: &str, surface: &str, button: u16, allow: bool) {
         if let (Some(worker), Some(p)) = (&self.live, &self.project) {
-            worker.submit(p, data, event, surface, button, allow && !self.pending());
+            if allow && (self.live_project.as_ref() != Some(p) || self.pending()) {
+                return;
+            }
+            if allow
+                && p.permissions.contains(&Permission::Media)
+                && self.frame.as_ref().is_none_or(|f| {
+                    f.generation != data.player.as_ref().map_or(0, |t| t.generation)
+                })
+            {
+                return;
+            }
+            worker.submit(p, data, event, surface, button, allow);
         }
     }
-    pub fn poll(&mut self, data: &Data) -> Vec<WidgetAction> {
+    pub fn poll(&mut self, data: &Data) -> Vec<Request> {
         let mut actions = Vec::new();
         if let Some(reply) = self.next.as_ref().and_then(Worker::poll) {
             let candidate = self.next.take();
@@ -305,6 +366,7 @@ impl Runtime {
                 Ok(Some(frame)) => {
                     self.frame = Some(frame);
                     self.live = candidate;
+                    self.live_project.clone_from(&self.project);
                     self.tick = Some(Instant::now());
                 }
                 Ok(None) => {}
@@ -314,8 +376,20 @@ impl Runtime {
         while let Some(reply) = self.live.as_ref().and_then(Worker::poll) {
             match reply {
                 Ok(Some(mut f)) => {
+                    if self.live_project != self.project || self.pending() {
+                        f.action = None;
+                        f.media_command = None;
+                    }
                     if let Some(a) = f.action.take() {
-                        actions.push(a)
+                        actions.push(Request::Desktop(a))
+                    }
+                    if let Some(command) = f.media_command.take()
+                        && data
+                            .player
+                            .as_ref()
+                            .is_some_and(|t| t.generation == f.generation && t.supports(command))
+                    {
+                        actions.push(Request::Media(f.generation, command));
                     }
                     self.frame = Some(f);
                 }
@@ -350,13 +424,53 @@ mod tests {
         let mut p = ExtensionRef::default();
         let sample = Data::sample("example");
         let d = filtered(&p, &sample);
+        assert!(d.player.is_none());
         assert_eq!(
             (d.title, d.cpu, d.media, d.value, d.percent),
             ("".into(), "".into(), "".into(), "".into(), None)
         );
         p.permissions = vec![Permission::Desktop, Permission::Media];
         let d = filtered(&p, &sample);
+        assert_eq!(d.player, sample.player);
         assert_eq!((d.title, d.media), (sample.title, sample.media));
         assert_eq!((d.windows, d.workspace, d.percent), (3, 1, None));
+    }
+
+    #[test]
+    fn media_authorization_is_bound_to_host_input() {
+        let mut p = ExtensionRef {
+            permissions: vec![Permission::Media, Permission::Actions],
+            ..Default::default()
+        };
+        let mut data = Data::sample("player");
+        let authorize = |p: &ExtensionRef, data: &Data, allow, action| {
+            let mut f = Frame {
+                action,
+                generation: 999,
+                media_command: Some(MediaCommand::Toggle),
+                ..Default::default()
+            };
+            Permit::for_input(p, data, allow).apply(&mut f);
+            f
+        };
+        data.player.as_mut().unwrap().generation = 12;
+        assert!(authorize(&p, &data, true, None).media_command.is_none());
+        p.permissions.push(Permission::MediaControl);
+        assert!(authorize(&p, &data, false, None).media_command.is_none());
+        assert!(
+            authorize(&p, &Data::sample("preview"), true, None)
+                .media_command
+                .is_none()
+        );
+        let conflict = authorize(&p, &data, true, Some(WidgetAction::Popup));
+        assert!(conflict.media_command.is_none() && conflict.action.is_none());
+        let f = authorize(&p, &data, true, None);
+        assert_eq!(
+            (f.generation, f.media_command),
+            (12, Some(MediaCommand::Toggle))
+        );
+        let wire = serde_json::to_value(filtered(&p, &data)).unwrap();
+        assert!(wire["player"].get("generation").is_none());
+        assert_eq!(wire["player"]["positionMs"], 72000);
     }
 }

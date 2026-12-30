@@ -82,6 +82,7 @@ pub fn uses(nodes: &[WidgetNode], token: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelData {
+    pub media_token: usize,
     pub data: Data,
     pub nodes: Option<Vec<WidgetNode>>,
 }

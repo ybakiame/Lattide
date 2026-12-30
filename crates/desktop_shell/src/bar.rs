@@ -364,7 +364,7 @@ impl Bar {
         if !builtin::flag(config, Widget::Media, "showArtist")
             && let Some(track) = &mut m.track
         {
-            track.label.clone_from(&track.title);
+            track.label.clone_from(&track.player.title);
         }
         if m.slots.iter().any(|s| !self.shown(&s.widget)) {
             // A new visibility change will reclaim its space on the next tick.
@@ -412,7 +412,7 @@ impl Bar {
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         switcher::BUTTON => {
-            enqueue(Action::PanelButton(wp, lp as u16));
+            enqueue(Action::PanelButton(wp, lp as u16, (lp as usize) >> 16));
             0
         }
         WM_PAINT => {

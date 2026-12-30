@@ -24,10 +24,18 @@ pub(super) struct Instance {
 }
 
 impl Instance {
+    fn media_token(&self) -> usize {
+        self.tsx
+            .frame
+            .as_ref()
+            .map_or(0, |frame| frame.generation as usize & (usize::MAX >> 16))
+    }
+
     pub(super) fn panel_data(&self, pinned: bool) -> Option<PanelData> {
         if self.compiled {
             let frame = self.tsx.frame.as_ref()?;
             Some(PanelData {
+                media_token: self.media_token(),
                 data: Data {
                     percent: self.data.percent,
                     ..Default::default()
@@ -36,6 +44,7 @@ impl Instance {
             })
         } else {
             Some(PanelData {
+                media_token: self.media_token(),
                 data: self.data.clone(),
                 nodes: None,
             })
@@ -72,8 +81,16 @@ impl Instance {
                 self.tsx.load(p, &self.input, false)
             }
             for action in self.tsx.poll(&self.input) {
-                if action != WidgetAction::None {
-                    enqueue(Action::Requested(w.id, action));
+                match action {
+                    tsx::Request::Desktop(WidgetAction::None) => {}
+                    tsx::Request::Desktop(a) => enqueue(Action::Requested(w.id, a)),
+                    tsx::Request::Media(generation, command) => {
+                        if p.permissions.contains(&Permission::Media)
+                            && p.permissions.contains(&Permission::MediaControl)
+                        {
+                            media_widget::control(generation, command);
+                        }
+                    }
                 }
             }
             if self.tsx.error.is_some() {
@@ -163,11 +180,11 @@ impl Bar {
     ) -> Option<Action> {
         let (id, gesture) = match action {
             Action::Custom(id, g) => (id, g),
-            Action::PanelButton(generation, 0) => {
+            Action::PanelButton(generation, 0, _) => {
                 self.repin(generation);
                 return None;
             }
-            Action::PanelButton(generation, n) => {
+            Action::PanelButton(generation, n, _) => {
                 (self.custom_owner(generation)?, Gesture::Button(n))
             }
             Action::Requested(id, _) => (id, Gesture::Click),
@@ -178,10 +195,15 @@ impl Bar {
             return None;
         }
         let pinned = match action {
-            Action::PanelButton(g, _) => self.button_surface(g)?,
+            Action::PanelButton(g, _, _) => self.button_surface(g)?,
             _ => false,
         };
         let instance = self.instances.0.get_mut(&id)?;
+        if let Action::PanelButton(_, _, token) = action
+            && token != instance.media_token()
+        {
+            return None;
+        }
         let binding = if let Some(project) = &w.extension {
             if !config.external_enabled
                 || !w.script_enabled
@@ -201,7 +223,7 @@ impl Bar {
                 let mut button = 0;
                 let a = if let Gesture::Button(n) = gesture {
                     button = n;
-                    if let Action::PanelButton(_, _) = action {
+                    if let Action::PanelButton(..) = action {
                         let f = instance.tsx.frame.as_ref()?;
                         surface = if pinned && !f.sidebar.is_empty() {
                             "sidebar"
@@ -324,6 +346,16 @@ impl Bar {
                 memory: m.memory.clone(),
                 volume: m.volume.clone(),
                 title: m.title.chars().take(300).collect(),
+                player: w
+                    .extension
+                    .as_ref()
+                    .filter(|p| {
+                        config.external_enabled
+                            && w.script_enabled
+                            && p.permissions.contains(&Permission::Media)
+                    })
+                    .and(m.track.as_ref())
+                    .map(Track::snapshot),
                 media: m
                     .track
                     .as_ref()

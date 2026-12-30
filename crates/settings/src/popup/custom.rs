@@ -40,7 +40,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         return view().into_element();
     };
     let data = signal(Data::default());
-    let nodes = signal(None::<Vec<WidgetNode>>);
+    let nodes = signal((None::<Vec<WidgetNode>>, 0usize));
     let (tx, rx) = std::sync::mpsc::sync_channel::<PanelData>(1);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -57,8 +57,9 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     set_interval(Duration::from_millis(60), move || match rx.try_recv() {
         Ok(value) => {
             data.set(value.data);
-            if nodes.get_untracked() != value.nodes {
-                nodes.set(value.nodes)
+            let frame = (value.nodes, value.media_token);
+            if nodes.get_untracked() != frame {
+                nodes.set(frame)
             }
         }
         Err(std::sync::mpsc::TryRecvError::Disconnected) => dismiss.close(),
@@ -78,7 +79,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     dock.follow(position, || true, move || height.get());
     let pin = move |value| {
         #[cfg(windows)]
-        lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, 0);
+        lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, 0, 0);
         position.set(crate::popup::DockPosition::initial(value));
     };
     let header = view()
@@ -131,21 +132,24 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             Lucide::X,
             move || win.close(),
         ));
-    let press: Press = Rc::new(move |n| {
-        #[cfg(windows)]
-        lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, n);
-        #[cfg(not(windows))]
-        let _ = n;
-    });
+    let press = move |media_token: usize| -> Press {
+        Rc::new(move |n| {
+            #[cfg(windows)]
+            lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, n, media_token);
+            #[cfg(not(windows))]
+            let _ = (n, media_token);
+        })
+    };
     let content = if widget.extension.is_some() {
         dynamic(move || {
-            let current = nodes.get().unwrap_or_default();
-            let press = press.clone();
+            let (current, media_token) = nodes.get();
+            let current = current.unwrap_or_default();
+            let press = press(media_token);
             untracked(move || body(current, data, Some(press), true).into_element())
         })
         .into_element()
     } else {
-        body(widget.panel, data, Some(press), false).into_element()
+        body(widget.panel, data, Some(press(0)), false).into_element()
     };
     view()
         .relative()
