@@ -15,6 +15,7 @@ pub struct Engine {
 #[serde(deny_unknown_fields)]
 struct View {
     nodes: Vec<WidgetNode>,
+    subscriptions: Option<lattide_config::widget_data::Subscriptions>,
     action: Option<WidgetAction>,
     media_command: Option<lattide_config::widget_data::MediaCommand>,
 }
@@ -32,7 +33,9 @@ impl Engine {
         let interactive = match req.event.as_str() {
             "button" if req.button > 0 => true,
             "click" | "right" | "middle" | "scroll_up" | "scroll_down" if req.button == 0 => true,
-            "init" | "tick" | "render" if req.button == 0 => false,
+            "init" | "tick" | "render" | "media" | "visibility" | "resume" if req.button == 0 => {
+                false
+            }
             _ => return Err(source.error("未知事件或无效的按钮编号")),
         };
         let payload = serde_json::to_string(&req).map_err(|_| source.error("无效的事件数据"))?;
@@ -103,7 +106,20 @@ impl Engine {
             validate_widget_nodes(&view.nodes).map_err(|err| file.error(err))?;
             Ok((view, next))
         };
-        let (first, state) = run(source, &self.state, true)?;
+        let restored = req
+            .restore
+            .as_ref()
+            .map(|value| serde_json::to_string(value).unwrap());
+        if restored.is_some() != (req.event == "resume")
+            || restored.as_ref().is_some_and(|s| s.len() > MAX_STATE)
+        {
+            return Err(source.error("无效的恢复状态"));
+        }
+        let prior = restored.as_ref().unwrap_or(&self.state);
+        let (first, mut state) = run(source, prior, true)?;
+        if req.event == "render" {
+            state.clone_from(&self.state);
+        }
         let mut frame = Frame {
             action: if interactive { first.action } else { None },
             media_command: if interactive {
@@ -113,23 +129,33 @@ impl Engine {
             },
             ..Default::default()
         };
-        let mut original = first.nodes;
+        let mut original = first;
         for file in Surface::ALL {
-            let nodes = if file == source && req.event != "button" {
+            let view = if file == source && req.event != "button" {
                 std::mem::take(&mut original)
             } else {
-                run(file, &state, false)?.0.nodes
+                run(file, &state, false)?.0
             };
             match file {
-                Surface::Bar => frame.bar = nodes,
-                Surface::Popup => frame.popup = nodes,
-                Surface::Sidebar => frame.sidebar = nodes,
+                Surface::Bar => {
+                    frame.subscriptions = view.subscriptions;
+                    frame.bar = view.nodes;
+                }
+                Surface::Popup => frame.popup = view.nodes,
+                Surface::Sidebar => frame.sidebar = view.nodes,
             }
         }
         let json = serde_json::to_string(&frame).map_err(|_| source.error("无效的组件输出"))?;
         if json.len() + 1 > MAX_FRAME {
             return Err(source.error("组件输出超过 64 KiB"));
         }
+        let json = if req.capture {
+            frame.checkpoint =
+                Some(serde_json::from_str(&state).map_err(|_| source.error("状态无效"))?);
+            serde_json::to_string(&frame).map_err(|_| source.error("状态无效"))?
+        } else {
+            json
+        };
         // A failed secondary view must not commit a half-rendered change.
         if req.event != "render" {
             self.state = state;

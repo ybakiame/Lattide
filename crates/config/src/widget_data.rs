@@ -12,6 +12,15 @@ pub enum MediaCommand {
     Next,
 }
 
+/// Explicit event selection by the bar view. Other surfaces use the same instance.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Subscriptions {
+    pub tick: bool,
+    pub media: bool,
+    pub visibility: bool,
+}
+
 /// Native identity stays in the broker. The generation only travels with local requests.
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +71,7 @@ pub struct Data {
     pub build: String,
     pub media: String,
     pub player: Option<PlayerSnapshot>,
+    pub panel: Option<String>,
     pub event: String,
     pub button: u16,
 }
@@ -165,6 +175,7 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
     use Permission::*;
     let mut d = Data {
         name: input.name.clone(),
+        panel: input.panel.clone(),
         clock: input.clock.clone(),
         date: input.date.clone(),
         time: input.time.clone(),

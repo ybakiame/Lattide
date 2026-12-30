@@ -1,7 +1,7 @@
 //! Shared transport for the authoring preview and the desktop. Compiling is
 //! also out of process. Only a validated first frame can replace a live view.
 use super::Data;
-use lattide_config::widget_data::MediaCommand;
+use lattide_config::widget_data::{MediaCommand, Subscriptions};
 use lattide_config::{ExtensionRef, WidgetAction, WidgetNode, WidgetPermission as Permission};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,7 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_FRAME: usize = 64 * 1024 + 1;
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+// Up to 64 KiB of UI plus an optional 4 KiB state object and its envelope.
+const MAX_FRAME: usize = 68 * 1024 + 32;
+pub type Checkpoint = serde_json::Map<String, serde_json::Value>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 pub struct Frame {
@@ -31,6 +35,9 @@ pub struct Frame {
     pub media_command: Option<MediaCommand>,
     #[serde(skip)]
     pub generation: u64,
+    pub subscriptions: Option<Subscriptions>,
+    #[serde(skip_serializing)]
+    pub checkpoint: Option<Checkpoint>,
 }
 
 impl Frame {
@@ -46,6 +53,13 @@ impl Frame {
         }
     }
     fn validate(&self) -> Result<(), Diagnostic> {
+        if self
+            .checkpoint
+            .as_ref()
+            .is_some_and(|v| serde_json::to_vec(v).map_or(true, |s| s.len() > 4096))
+        {
+            return Err(Diagnostic::new("状态超限"));
+        }
         for nodes in [&self.bar, &self.popup, &self.sidebar] {
             lattide_config::validate_widget_nodes(nodes).map_err(Diagnostic::new)?;
         }
@@ -121,7 +135,27 @@ impl Permit {
     }
 }
 
+struct Input<'a> {
+    event: &'a str,
+    surface: &'a str,
+    button: u16,
+    allow: bool,
+    restore: Option<Checkpoint>,
+}
+impl<'a> Input<'a> {
+    fn refresh(event: &'a str) -> Self {
+        Self {
+            event,
+            surface: "bar",
+            button: 0,
+            allow: false,
+            restore: None,
+        }
+    }
+}
+
 struct Worker {
+    capture: bool,
     send: SyncSender<(String, Permit)>,
     replies: Receiver<Reply>,
     stop: Arc<AtomicBool>,
@@ -164,6 +198,7 @@ fn run(
     requests: Receiver<(String, Permit)>,
     replies: &SyncSender<Reply>,
     stop: &AtomicBool,
+    wake: &Option<Wake>,
 ) -> Result<(), Diagnostic> {
     let exe = std::env::current_exe()
         .map_err(Diagnostic::new)?
@@ -220,8 +255,13 @@ fn run(
         if let Some(f) = result.as_mut() {
             permit.apply(f);
         }
-        if !ready && replies.try_send(Ok(result)).is_err() {
-            break;
+        if !ready {
+            if replies.try_send(Ok(result)).is_err() {
+                break;
+            }
+            if let Some(wake) = wake {
+                wake();
+            }
         }
 
         ready = false;
@@ -230,12 +270,18 @@ fn run(
 }
 
 impl Worker {
-    fn new(p: &ExtensionRef, check: bool, draft: Option<String>) -> Result<Self, Diagnostic> {
+    fn new(
+        p: &ExtensionRef,
+        check: bool,
+        draft: Option<String>,
+        wake: Option<Wake>,
+    ) -> Result<Self, Diagnostic> {
         let (send, requests) = mpsc::sync_channel(8);
         let (out, replies) = mpsc::sync_channel(8);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let reference = p.clone();
+        let capture = wake.is_some();
         thread::Builder::new()
             .name("tsx-supervisor".into())
             .spawn(move || {
@@ -244,14 +290,18 @@ impl Worker {
                         let _ = out.try_send(Ok(None));
                         return Ok(());
                     }
-                    run(source, requests, &out, &flag)
+                    run(source, requests, &out, &flag, &wake)
                 });
                 if let Err(d) = result {
                     let _ = out.try_send(Err(d));
+                    if let Some(wake) = wake {
+                        wake();
+                    }
                 }
             })
             .map_err(Diagnostic::new)?;
         Ok(Self {
+            capture,
             send,
             replies,
             stop,
@@ -264,15 +314,14 @@ impl Worker {
             Err(_) => Some(Err(Diagnostic::new("组件宿主已关闭"))),
         }
     }
-    fn submit(
-        &self,
-        p: &ExtensionRef,
-        d: &Data,
-        event: &str,
-        surface: &str,
-        button: u16,
-        allow: bool,
-    ) {
+    fn submit(&self, p: &ExtensionRef, d: &Data, input: Input<'_>) -> bool {
+        let Input {
+            event,
+            surface,
+            button,
+            allow,
+            restore,
+        } = input;
         let filtered = filtered(p, d);
         let permit = Permit::for_input(
             p,
@@ -283,13 +332,14 @@ impl Worker {
                     "button" | "click" | "middle" | "right" | "scroll_up" | "scroll_down"
                 ),
         );
-        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button});
-        let _ = self.send.try_send((msg.to_string(), permit));
+        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"capture":self.capture,"restore":restore});
+        self.send.try_send((msg.to_string(), permit)).is_ok()
     }
 }
 
 #[derive(Default)]
 pub struct Runtime {
+    wake: Option<Wake>,
     project: Option<ExtensionRef>,
     live: Option<Worker>,
     live_project: Option<ExtensionRef>,
@@ -297,9 +347,35 @@ pub struct Runtime {
     pub frame: Option<Frame>,
     pub error: Option<Diagnostic>,
     tick: Option<Instant>,
+    toggled: bool,
+    last_generation: u64,
+    last_second: Option<u64>,
+    panel: Option<String>,
+    restore: Option<Checkpoint>,
     settings: lattide_config::WidgetValues,
 }
+fn generation(data: &Data) -> u64 {
+    data.player.as_ref().map_or(0, |p| p.generation)
+}
+fn second(data: &Data) -> Option<u64> {
+    data.player.as_ref()?.position_ms.map(|ms| ms / 1000)
+}
 impl Runtime {
+    pub fn take_checkpoint(&mut self) -> Option<(ExtensionRef, Checkpoint)> {
+        if self.pending() || self.live.is_none() || self.live_project != self.project {
+            return None;
+        }
+        Some((
+            self.live_project.clone()?,
+            self.frame.as_mut()?.checkpoint.take()?,
+        ))
+    }
+    pub fn restore(&mut self, state: Checkpoint) {
+        self.restore = Some(state);
+    }
+    pub fn set_wake(&mut self, wake: Wake) {
+        self.wake = Some(wake);
+    }
     pub fn pending(&self) -> bool {
         self.next.is_some()
     }
@@ -322,7 +398,10 @@ impl Runtime {
             .as_ref()
             .is_some_and(|old| old.id != p.id || old.permissions != p.permissions)
         {
-            *self = Self::default();
+            *self = Self {
+                wake: self.wake.take(),
+                ..Default::default()
+            };
         }
         self.project = Some(p.clone());
         self.next = None;
@@ -331,11 +410,20 @@ impl Runtime {
             self.live = None;
             self.frame = None;
         }
-        match Worker::new(p, check, draft) {
+        match Worker::new(p, check, draft, self.wake.clone()) {
             Ok(worker) => {
                 if !check {
                     self.settings.clone_from(&data.settings);
-                    worker.submit(p, data, "init", "bar", 0, false);
+                    self.toggled = data.state;
+                    self.last_generation = generation(data);
+                    self.last_second = second(data);
+                    self.panel.clone_from(&data.panel);
+                    let mut first = Input::refresh("init");
+                    if let Some(state) = self.restore.take() {
+                        first.event = "resume";
+                        first.restore = Some(state);
+                    }
+                    worker.submit(p, data, first);
                 }
                 self.next = Some(worker);
             }
@@ -348,14 +436,24 @@ impl Runtime {
                 return;
             }
             if allow
-                && p.permissions.contains(&Permission::Media)
+                && p.permissions.contains(&Permission::MediaControl)
                 && self.frame.as_ref().is_none_or(|f| {
                     f.generation != data.player.as_ref().map_or(0, |t| t.generation)
                 })
             {
                 return;
             }
-            worker.submit(p, data, event, surface, button, allow);
+            worker.submit(
+                p,
+                data,
+                Input {
+                    event,
+                    surface,
+                    button,
+                    allow,
+                    restore: None,
+                },
+            );
         }
     }
     pub fn poll(&mut self, data: &Data) -> Vec<Request> {
@@ -401,17 +499,53 @@ impl Runtime {
                 Ok(None) => break,
             }
         }
-        if self.live.is_some() && !self.pending() && self.settings != data.settings {
-            // Render with new parameters without advancing user timers or replacing the VM.
-            self.event(data, "render", "bar", 0, false);
-            self.settings.clone_from(&data.settings);
-        } else if self.live.is_some()
-            && self
-                .tick
-                .is_none_or(|v| v.elapsed() >= Duration::from_millis(500))
+        if !self.pending()
+            && let (Some(worker), Some(p), Some(frame)) = (&self.live, &self.project, &self.frame)
         {
-            self.event(data, "tick", "bar", 0, false);
-            self.tick = Some(Instant::now());
+            let selection = frame.subscriptions;
+            let subs = selection.unwrap_or(Subscriptions {
+                tick: true,
+                ..Default::default()
+            });
+            let media = p.permissions.contains(&Permission::Media);
+            let changed = media && self.last_generation != generation(data);
+            let progress =
+                media && subs.media && data.panel.is_some() && self.last_second != second(data);
+            let visibility = self.panel != data.panel;
+            let event = if changed && subs.media {
+                Some("media")
+            } else if visibility && subs.visibility {
+                Some("visibility")
+            } else if self.toggled != data.state
+                || self.settings != data.settings
+                || progress
+                || (changed
+                    && (selection.is_none() || p.permissions.contains(&Permission::MediaControl)))
+            {
+                Some("render")
+            } else if subs.tick
+                && self
+                    .tick
+                    .is_none_or(|v| v.elapsed() >= Duration::from_millis(500))
+            {
+                Some("tick")
+            } else {
+                None
+            };
+            if let Some(event) = event
+                && worker.submit(p, data, Input::refresh(event))
+            {
+                if event == "tick" {
+                    self.tick = Some(Instant::now());
+                }
+                if event != "media" || !subs.visibility {
+                    self.panel.clone_from(&data.panel);
+                }
+                self.last_generation = generation(data);
+                self.last_second = second(data);
+                self.settings.clone_from(&data.settings);
+                self.toggled = data.state;
+            }
         }
         actions
     }
@@ -472,5 +606,58 @@ mod tests {
         let wire = serde_json::to_value(filtered(&p, &data)).unwrap();
         assert!(wire["player"].get("generation").is_none());
         assert_eq!(wire["player"]["positionMs"], 72000);
+    }
+
+    #[test]
+    fn event_driven_instance_coalesces_updates_and_sleeps_when_hidden() {
+        let (send, incoming) = mpsc::sync_channel(1);
+        let (_out, replies) = mpsc::sync_channel(1);
+        let project = ExtensionRef {
+            permissions: vec![Permission::Media],
+            ..Default::default()
+        };
+        let mut runtime = Runtime {
+            project: Some(project.clone()),
+            live_project: Some(project),
+            live: Some(Worker {
+                capture: false,
+                send,
+                replies,
+                stop: Default::default(),
+            }),
+            frame: Some(Frame {
+                subscriptions: Some(Subscriptions {
+                    media: true,
+                    visibility: true,
+                    tick: false,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut data = Data::sample("test");
+        let next =
+            || serde_json::from_str::<serde_json::Value>(&incoming.try_recv().unwrap().0).unwrap();
+        runtime.poll(&data);
+        assert!(incoming.try_recv().is_err());
+        data.panel = Some("popup".into());
+        data.player.as_mut().unwrap().generation = 2;
+        runtime.poll(&data);
+        runtime.poll(&data); // Full queue must not lose the pending visibility change.
+        assert_eq!(next()["event"], "media");
+        runtime.poll(&data);
+        assert_eq!(next()["event"], "visibility");
+        data.player.as_mut().unwrap().position_ms = Some(19000);
+        runtime.poll(&data);
+        assert_eq!(next()["event"], "render");
+        data.panel = None;
+        runtime.poll(&data);
+        assert_eq!(next()["event"], "visibility");
+        data.player.as_mut().unwrap().position_ms = Some(22000);
+        runtime.poll(&data);
+        assert!(incoming.try_recv().is_err());
+        data.player = None;
+        runtime.poll(&data);
+        assert_eq!(next()["event"], "media");
     }
 }

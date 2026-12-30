@@ -31,6 +31,7 @@ struct Event {
     button: u16,
     #[serde(default)]
     settings: WidgetValues,
+    panel: Option<String>,
 }
 
 fn read_line(stream: &mut impl BufRead) -> Result<Option<String>> {
@@ -43,7 +44,7 @@ fn read_line(stream: &mut impl BufRead) -> Result<Option<String>> {
 }
 
 pub fn render(project: &Project, module: &str, interactive: bool) -> Result<()> {
-    let data = filtered(&project.reference(), &Data::sample(&project.manifest.name));
+    let mut data = filtered(&project.reference(), &Data::sample(&project.manifest.name));
     let mut settings: WidgetValues = project
         .manifest
         .settings
@@ -68,9 +69,17 @@ pub fn render(project: &Project, module: &str, interactive: bool) -> Result<()> 
         surface: "bar".into(),
         button: 0,
         settings: Default::default(),
+        panel: None,
     };
     let mut events = io::stdin().lock();
     loop {
+        if next.event == "visibility" {
+            ensure!(
+                matches!(next.panel.as_deref(), None | Some("popup" | "sidebar")),
+                "无效面板"
+            );
+            data.panel = next.panel;
+        }
         settings.extend(next.settings);
         validate_widget_settings(&project.manifest.settings, &settings)
             .map_err(anyhow::Error::msg)?;
@@ -84,6 +93,7 @@ pub fn render(project: &Project, module: &str, interactive: bool) -> Result<()> 
         let result = frame.as_object_mut().context("预览响应无效")?;
         result.remove("action");
         result.remove("media_command");
+        result.remove("subscriptions");
         println!("{frame}");
         io::stdout().flush()?;
         ensure!(frame.get("error").is_none(), "预览失败");

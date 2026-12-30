@@ -90,7 +90,15 @@ function buttons(list, out = []) {
 const freeze = Object.freeze;
 const setPrototypeOf = Object.setPrototypeOf;
 export function render(Widget, {data, settings}, state, event, button, surface, interactive) {
-    let action, media_command;
+    let action, media_command, subscriptions;
+    function subscribe(...events) {
+        subscriptions ??= { tick: false, media: false, visibility: false };
+        for (const name of events) {
+            if (name !== "tick" && name !== "media" && name !== "visibility")
+                throw Error("未知订阅事件");
+            subscriptions[name] = true;
+        }
+    }
     function request(key) {
         if (!interactive) return;
         if (typeof key !== "string") throw Error("动作名称必须是字符串");
@@ -108,7 +116,7 @@ export function render(Widget, {data, settings}, state, event, button, surface, 
     const snapshot = freeze({...data, event, button});
     freeze(setPrototypeOf(settings, null));
     const ui = freeze({Row, Column, List, Label, Heading, Button, Divider, Icon, Progress});
-    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, surface, request, controlMedia})));
+    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, surface, subscribe, request, controlMedia})));
     if (interactive && event === "button") {
         const node = buttons(tree)[button - 1];
         if (!node) throw Error("未找到指定按钮");
@@ -116,7 +124,7 @@ export function render(Widget, {data, settings}, state, event, button, surface, 
         const handler = handlers.get(node);
         if (handler && handler()?.then) throw Error("onPress 仅支持同步函数");
     }
-    return {nodes: tree, action, media_command};
+    return {nodes: tree, action, media_command, subscriptions};
 }
 export const Row = props => make("row", props);
 export const Column = props => make("column", props);

@@ -61,6 +61,10 @@ struct Request {
     event: String,
     surface: Surface,
     button: u16,
+    #[serde(default)]
+    capture: bool,
+    #[serde(default, skip_serializing)]
+    restore: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Default, Serialize)]
@@ -68,6 +72,10 @@ struct Frame {
     bar: Vec<WidgetNode>,
     popup: Vec<WidgetNode>,
     sidebar: Vec<WidgetNode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subscriptions: Option<lattide_config::widget_data::Subscriptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checkpoint: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     action: Option<WidgetAction>,
     #[serde(skip_serializing_if = "Option::is_none")]

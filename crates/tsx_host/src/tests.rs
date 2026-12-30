@@ -232,3 +232,48 @@ fn icon_button_needs_a_known_glyph_and_a_spoken_name() {
         assert!(frames[1].get("error").is_some(), "{props}");
     }
 }
+
+#[test]
+fn subscriptions_restore_only_valid_state_and_never_grant_actions() {
+    let module = r#"export default ({ui, subscribe, event, state, controlMedia, request}) => {
+        subscribe("media");
+        subscribe("visibility", "media");
+        request("center");
+        controlMedia("toggle");
+        if (event !== "render") state.n++;
+        return ui.Label({children: state.n})
+    }"#;
+    let mut resume = request("resume", "bar", 0);
+    resume["capture"] = json!(true);
+    resume["restore"] = json!({"n": 40});
+    let mut oversized = resume.clone();
+    oversized["restore"]["extra"] = json!("a".repeat(4096));
+    let results = run(&[
+        json!({"module":module}),
+        resume,
+        request("media", "bar", 0),
+        request("visibility", "bar", 0),
+        request("resume", "bar", 0),
+    ]);
+    for (i, n) in [(1, "41"), (2, "42"), (3, "43")] {
+        let frame = &results[i];
+        assert_eq!(
+            frame["subscriptions"],
+            json!({"media":true,"visibility":true,"tick":false})
+        );
+        assert!(frame.get("action").is_none() && frame.get("media_command").is_none());
+        for surface in ["bar", "popup", "sidebar"] {
+            assert_eq!(frame[surface][0]["text"], n);
+        }
+    }
+    assert_eq!(results[1]["checkpoint"], json!({"n":41}));
+    assert!(results[2].get("checkpoint").is_none());
+    assert!(results[4]["error"].is_string());
+    let rejected = run(&[json!({"module":module}), oversized]);
+    assert!(rejected[1]["error"].is_string());
+    let invalid = run(&[
+        json!({"module":"export default ({subscribe})=>subscribe('other')"}),
+        request("init", "bar", 0),
+    ]);
+    assert!(invalid[1]["error"].as_str().unwrap().contains("未知订阅"));
+}
