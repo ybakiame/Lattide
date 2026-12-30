@@ -9,11 +9,14 @@ const MAX_STATE: usize = 4096;
 pub struct Engine {
     module: String,
     state: String,
+    buttons: [Vec<Option<lattide_config::WidgetId>>; 3],
 }
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct View {
+    #[serde(default)]
+    skipped: bool,
     nodes: Vec<WidgetNode>,
     subscriptions: Option<lattide_config::widget_data::Subscriptions>,
     action: Option<WidgetAction>,
@@ -25,11 +28,29 @@ impl Engine {
         Self {
             module,
             state: "{}".into(),
+            buttons: Default::default(),
         }
     }
 
-    pub fn render(&mut self, req: Request) -> Result<String, Diagnostic> {
+    pub fn render(&mut self, mut req: Request) -> Result<String, Diagnostic> {
         let source = req.surface;
+        if req.event == "button" {
+            let previous = &self.buttons[source as usize];
+            if let Some(id) = req.button_id {
+                // A queued gesture for a removed button cannot target its successor.
+                if let Some(index) = previous.iter().position(|v| *v == Some(id)) {
+                    req.button = index as u16 + 1;
+                } else {
+                    req.event = "render".into();
+                    req.button = 0;
+                    req.button_id = None;
+                }
+            } else if let Some(index) = req.button.checked_sub(1) {
+                req.button_id = previous.get(index as usize).copied().flatten();
+            }
+        } else if req.button_id.is_some() {
+            return Err(source.error("只有按钮事件可指定 buttonId"));
+        }
         let interactive = match req.event.as_str() {
             "button" if req.button > 0 => true,
             "click" | "right" | "middle" | "scroll_up" | "scroll_down" if req.button == 0 => true,
@@ -117,7 +138,7 @@ impl Engine {
         }
         let prior = restored.as_ref().unwrap_or(&self.state);
         let (first, mut state) = run(source, prior, true)?;
-        if req.event == "render" {
+        if req.event == "render" || first.skipped {
             state.clone_from(&self.state);
         }
         let mut frame = Frame {
@@ -157,6 +178,15 @@ impl Engine {
             json
         };
         // A failed secondary view must not commit a half-rendered change.
+        for (i, nodes) in [&frame.bar, &frame.popup, &frame.sidebar]
+            .into_iter()
+            .enumerate()
+        {
+            self.buttons[i] = WidgetNode::buttons(nodes)
+                .into_iter()
+                .map(|n| n.id)
+                .collect();
+        }
         if req.event != "render" {
             self.state = state;
         }

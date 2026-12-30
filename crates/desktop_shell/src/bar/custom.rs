@@ -78,18 +78,18 @@ impl Bar {
 }
 
 impl Instance {
-    fn media_token(&self) -> usize {
+    fn button_token(&self, pinned: bool) -> usize {
         self.tsx
             .frame
             .as_ref()
-            .map_or(0, |frame| frame.generation as usize & (usize::MAX >> 16))
+            .map_or(0, |frame| frame.button_token(pinned))
     }
 
     pub(super) fn panel_data(&self, pinned: bool) -> Option<PanelData> {
         if self.compiled {
             let frame = self.tsx.frame.as_ref()?;
             Some(PanelData {
-                media_token: self.media_token(),
+                button_token: self.button_token(pinned),
                 data: Data {
                     percent: self.data.percent,
                     ..Default::default()
@@ -98,7 +98,7 @@ impl Instance {
             })
         } else {
             Some(PanelData {
-                media_token: self.media_token(),
+                button_token: self.button_token(pinned),
                 data: self.data.clone(),
                 nodes: None,
             })
@@ -262,7 +262,7 @@ impl Bar {
         };
         let instance = self.instances.0.get_mut(&id)?;
         if let Action::PanelButton(_, _, token) = action
-            && token != instance.media_token()
+            && token != instance.button_token(pinned)
         {
             return None;
         }

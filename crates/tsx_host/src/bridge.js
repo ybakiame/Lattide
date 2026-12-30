@@ -56,7 +56,13 @@ function make(kind, props) {
         node.text = parts.join("");
         delete rest.children;
         if (kind === "button") {
-            const {action, onPress, icon} = rest;
+            const {id, action, onPress, icon} = rest;
+            if (id !== undefined) {
+                if (typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,23}$/.test(id))
+                    throw Error("按钮 id 应为 1–24 个小写字母、数字、短横线或下划线，以字母开头");
+                node.id = id;
+            }
+            delete rest.id;
             if (icon !== undefined) {
                 if (typeof icon !== "string") throw Error("按钮图标应为名称");
                 node.icon = icon;
@@ -89,7 +95,7 @@ function buttons(list, out = []) {
 // primitive values, so a frozen, prototype-free object is a read-only snapshot.
 const freeze = Object.freeze;
 const setPrototypeOf = Object.setPrototypeOf;
-export function render(Widget, {data, settings}, state, event, button, surface, interactive) {
+export function render(Widget, {data, settings, buttonId: target}, state, event, button, surface, interactive) {
     let action, media_command, subscriptions;
     function subscribe(...events) {
         subscriptions ??= { tick: false, media: false, visibility: false };
@@ -113,12 +119,15 @@ export function render(Widget, {data, settings}, state, event, button, surface, 
         media_command = command;
     }
     if (data.player) freeze(data.player);
-    const snapshot = freeze({...data, event, button});
+    const buttonId = event === "button" ? target ?? null : null;
+    const snapshot = freeze({...data, event, button, buttonId});
     freeze(setPrototypeOf(settings, null));
     const ui = freeze({Row, Column, List, Label, Heading, Button, Divider, Icon, Progress});
-    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, surface, subscribe, request, controlMedia})));
+    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, surface, subscribe, request, controlMedia})));
     if (interactive && event === "button") {
-        const node = buttons(tree)[button - 1];
+        const list = buttons(tree);
+        const node = buttonId === null ? list[button - 1] : list.find(n => n.id === buttonId);
+        if (!node && buttonId !== null) return { nodes: tree, skipped: true };
         if (!node) throw Error("未找到指定按钮");
         if (node.action !== undefined) request(node.action);
         const handler = handlers.get(node);

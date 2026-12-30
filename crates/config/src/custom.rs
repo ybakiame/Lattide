@@ -166,6 +166,8 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WidgetNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<WidgetId>,
     pub kind: NodeKind,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
@@ -177,6 +179,23 @@ pub struct WidgetNode {
     pub style: WidgetStyle,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<WidgetNode>,
+}
+
+impl WidgetNode {
+    /// Same depth-first order as native panel dispatch.
+    pub fn buttons(nodes: &[Self]) -> Vec<&Self> {
+        fn collect<'a>(nodes: &'a [WidgetNode], output: &mut Vec<&'a WidgetNode>) {
+            for node in nodes {
+                if node.kind == NodeKind::Button {
+                    output.push(node);
+                }
+                collect(&node.children, output);
+            }
+        }
+        let mut out = Vec::new();
+        collect(nodes, &mut out);
+        out
+    }
 }
 
 fn default_width() -> u16 {
@@ -285,19 +304,30 @@ impl CustomWidget {
 /// Apply the same limits to static panels and trees returned by the TSX host.
 pub fn validate_widget_nodes(nodes: &[WidgetNode]) -> Result<(), &'static str> {
     let mut remaining = MAX_NODES;
-    validate_nodes(nodes, 1, &mut remaining)
+    validate_nodes(
+        nodes,
+        1,
+        &mut remaining,
+        &mut std::collections::BTreeSet::new(),
+    )
 }
 
 fn validate_nodes(
     nodes: &[WidgetNode],
     depth: usize,
     remaining: &mut usize,
+    ids: &mut std::collections::BTreeSet<WidgetId>,
 ) -> Result<(), &'static str> {
     if depth > 6 || nodes.len() > *remaining {
         return Err("组件面板最多 6 层、128 个节点");
     }
     *remaining -= nodes.len();
     for n in nodes {
+        if let Some(id) = n.id
+            && (n.kind != NodeKind::Button || !ids.insert(id))
+        {
+            return Err("按钮 id 应在当前视图内唯一");
+        }
         if n.text.chars().count() > 1024 || n.text.chars().any(|c| c.is_control() && c != '\n') {
             return Err("面板文字限 1024 个字符，可换行");
         }
@@ -318,7 +348,7 @@ fn validate_nodes(
             if !matches!(n.kind, NodeKind::Row | NodeKind::Column | NodeKind::List) {
                 return Err("只有行、列和列表可以包含子节点");
             }
-            validate_nodes(&n.children, depth + 1, remaining)?;
+            validate_nodes(&n.children, depth + 1, remaining, ids)?;
         }
     }
     Ok(())

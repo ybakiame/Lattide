@@ -13,9 +13,9 @@ use std::{
 };
 pub(super) const BUTTON: u32 = WM_APP + 0x344;
 
-pub fn panel_button(owner: usize, generation: usize, index: u16, media_token: usize) {
-    // Keep the displayed player generation with this click across the panel pipe.
-    let payload = (media_token << 16) | usize::from(index);
+pub fn panel_button(owner: usize, generation: usize, index: u16, button_token: usize) {
+    // Keep the displayed button layout and player generation with this click across the panel pipe.
+    let payload = (button_token << 16) | usize::from(index);
     unsafe {
         PostMessageW(owner as HWND, BUTTON, generation, payload as isize);
     }

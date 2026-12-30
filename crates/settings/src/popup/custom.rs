@@ -61,7 +61,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
                 continue;
             };
             data.set(value.data);
-            let frame = (value.nodes, value.media_token);
+            let frame = (value.nodes, value.button_token);
             if nodes.get_untracked() != frame {
                 nodes.set(frame)
             }
@@ -135,19 +135,19 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             Lucide::X,
             move || win.close(),
         ));
-    let press = move |media_token: usize| -> Press {
+    let press = move |button_token: usize| -> Press {
         Rc::new(move |n| {
             #[cfg(windows)]
-            lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, n, media_token);
+            lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, n, button_token);
             #[cfg(not(windows))]
-            let _ = (n, media_token);
+            let _ = (n, button_token);
         })
     };
     let content = if widget.extension.is_some() {
         dynamic(move || {
-            let (current, media_token) = nodes.get();
+            let (current, button_token) = nodes.get();
             let current = current.unwrap_or_default();
-            let press = press(media_token);
+            let press = press(button_token);
             untracked(move || body(current, data, Some(press), true).into_element())
         })
         .into_element()
@@ -301,7 +301,10 @@ fn render(
             };
             root = root.child(
                 ::ui::button::surface_button(palette)
-                    .test_id("widget-action")
+                    .test_id(node.id.map_or_else(
+                        || "widget-action".to_owned(),
+                        |id| format!("widget-action-{}", id.as_str()),
+                    ))
                     .height(36.)
                     .radius(radius)
                     .padding(if node.icon.is_some() { 0. } else { 10. }, 0.)

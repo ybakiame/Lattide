@@ -61,6 +61,8 @@ struct Request {
     event: String,
     surface: Surface,
     button: u16,
+    #[serde(default, rename = "buttonId")]
+    button_id: Option<lattide_config::WidgetId>,
     #[serde(default)]
     capture: bool,
     #[serde(default, skip_serializing)]

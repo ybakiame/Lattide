@@ -52,6 +52,21 @@ impl Frame {
             &self.bar
         }
     }
+    /// Invalidate delayed ordinal clicks on repin, control changes or player replacement.
+    /// Progress-only updates leave the token intact.
+    pub fn button_token(&self, pinned: bool) -> usize {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        (self.generation, pinned).hash(&mut hash);
+        for node in WidgetNode::buttons(self.panel(pinned)) {
+            (node.id, node.action.key()).hash(&mut hash);
+            if node.id.is_none() {
+                (&node.text, &node.icon).hash(&mut hash);
+            }
+        }
+        hash.finish() as usize & (usize::MAX >> 16)
+    }
+
     fn validate(&self) -> Result<(), Diagnostic> {
         if self
             .checkpoint
@@ -139,6 +154,7 @@ struct Input<'a> {
     event: &'a str,
     surface: &'a str,
     button: u16,
+    button_id: Option<lattide_config::WidgetId>,
     allow: bool,
     restore: Option<Checkpoint>,
 }
@@ -148,6 +164,7 @@ impl<'a> Input<'a> {
             event,
             surface: "bar",
             button: 0,
+            button_id: None,
             allow: false,
             restore: None,
         }
@@ -319,6 +336,7 @@ impl Worker {
             event,
             surface,
             button,
+            button_id,
             allow,
             restore,
         } = input;
@@ -332,7 +350,7 @@ impl Worker {
                     "button" | "click" | "middle" | "right" | "scroll_up" | "scroll_down"
                 ),
         );
-        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"capture":self.capture,"restore":restore});
+        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"buttonId":button_id,"capture":self.capture,"restore":restore});
         self.send.try_send((msg.to_string(), permit)).is_ok()
     }
 }
@@ -443,6 +461,21 @@ impl Runtime {
             {
                 return;
             }
+            let mut button_id = None;
+            if event == "button" {
+                let Some(frame) = &self.frame else { return };
+                let nodes = match surface {
+                    "bar" => &frame.bar,
+                    "popup" => &frame.popup,
+                    "sidebar" => &frame.sidebar,
+                    _ => return,
+                };
+                let buttons = WidgetNode::buttons(nodes);
+                let Some(node) = buttons.get(usize::from(button).wrapping_sub(1)) else {
+                    return;
+                };
+                button_id = node.id;
+            }
             worker.submit(
                 p,
                 data,
@@ -450,6 +483,7 @@ impl Runtime {
                     event,
                     surface,
                     button,
+                    button_id,
                     allow,
                     restore: None,
                 },

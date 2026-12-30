@@ -118,6 +118,8 @@ pub(super) fn suggest(
         ("button", "手势对应的按钮序号"),
         ("WidgetContext", "组件上下文类型"),
         ("onPress", "同步按钮回调"),
+        ("buttonId", "当前按钮的稳定 id，其他事件为 null"),
+        ("id", "视图内唯一的按钮标识"),
         ("action", "预定义桌面动作 · actions"),
         ("state", "实例共享 JSON 对象"),
         ("settings", "当前实例的只读参数"),

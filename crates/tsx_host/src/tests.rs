@@ -277,3 +277,42 @@ fn subscriptions_restore_only_valid_state_and_never_grant_actions() {
     ]);
     assert!(invalid[1]["error"].as_str().unwrap().contains("未知订阅"));
 }
+
+#[test]
+fn named_buttons_follow_the_view_and_stale_gestures_are_inert() {
+    let code = r#"export default ({ui, buttonId, data, event, state, request}) => {
+        if (event === "button") state.last = buttonId;
+        return [
+            ui.Label({children: state.last ?? "none"}),
+            !state.hidden && ui.Button({id:"previous", children:"Back", onPress:()=>{state.hidden = true}}),
+            ui.Button({id:"toggle", children:"Play", onPress:()=>request(data.buttonId === "toggle" ? "center":"popup")})
+        ]
+    }"#;
+    let click = |id: &str| {
+        let mut req = request("button", "popup", 0);
+        req["buttonId"] = json!(id);
+        req
+    };
+    let frames = run(&[
+        json!({"module":code}),
+        request("init", "bar", 0),
+        click("previous"),
+        click("previous"),
+        click("toggle"),
+        request("button", "sidebar", 1),
+    ]);
+    assert_eq!(frames.len(), 6, "{frames:?}");
+    assert_eq!(frames[3]["bar"][0]["text"], "previous");
+    assert!(frames[3].get("action").is_none());
+    for frame in &frames[4..] {
+        assert_eq!(frame["action"], "center");
+        assert_eq!(frame["popup"][0]["text"], "toggle");
+    }
+    for id in ["invalid id", "toggle"] {
+        let code = format!(
+            r#"export default ({{ui}})=>[ui.Button({{id:"{id}"}}),ui.Button({{id:"toggle"}})]"#
+        );
+        let frames = run(&[json!({"module":code}), request("init", "bar", 0)]);
+        assert!(frames[1]["error"].is_string());
+    }
+}
