@@ -85,17 +85,25 @@ function buttons(list, out = []) {
 const freeze = Object.freeze;
 const setPrototypeOf = Object.setPrototypeOf;
 export function render(Widget, {data, settings}, state, event, button, surface, interactive) {
-    let action;
+    let action, media_command;
     function request(key) {
         if (!interactive) return;
         if (typeof key !== "string") throw Error("动作名称必须是字符串");
-        if (action !== undefined) throw Error("一次手势只能请求一个动作");
+        if (action !== undefined || media_command !== undefined) throw Error("一次手势只能请求一个动作");
         action = key;
     }
+    function controlMedia(command) {
+        if (!interactive) return;
+        if (command !== "previous" && command !== "toggle" && command !== "next")
+            throw Error("未知媒体指令");
+        if (action !== undefined || media_command !== undefined) throw Error("一次手势只能请求一个动作");
+        media_command = command;
+    }
+    if (data.player) freeze(data.player);
     const snapshot = freeze({...data, event, button});
     freeze(setPrototypeOf(settings, null));
     const ui = freeze({Row, Column, List, Label, Heading, Button, Divider, Icon, Progress});
-    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, surface, request})));
+    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, surface, request, controlMedia})));
     if (interactive && event === "button") {
         const node = buttons(tree)[button - 1];
         if (!node) throw Error("未找到指定按钮");
@@ -103,7 +111,7 @@ export function render(Widget, {data, settings}, state, event, button, surface, 
         const handler = handlers.get(node);
         if (handler && handler()?.then) throw Error("onPress 仅支持同步函数");
     }
-    return {nodes: tree, action};
+    return {nodes: tree, action, media_command};
 }
 export const Row = props => make("row", props);
 export const Column = props => make("column", props);

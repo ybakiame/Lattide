@@ -16,6 +16,7 @@ pub struct Engine {
 struct View {
     nodes: Vec<WidgetNode>,
     action: Option<WidgetAction>,
+    media_command: Option<lattide_config::widget_data::MediaCommand>,
 }
 
 impl Engine {
@@ -105,6 +106,11 @@ impl Engine {
         let (first, state) = run(source, &self.state, true)?;
         let mut frame = Frame {
             action: if interactive { first.action } else { None },
+            media_command: if interactive {
+                first.media_command
+            } else {
+                None
+            },
             ..Default::default()
         };
         let mut original = first.nodes;

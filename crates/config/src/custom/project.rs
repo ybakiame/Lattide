@@ -9,24 +9,40 @@ pub enum WidgetPermission {
     Desktop,
     System,
     Media,
+    #[serde(rename = "media_control")]
+    MediaControl,
     Feed,
     Actions,
 }
 
 impl WidgetPermission {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Desktop,
         Self::System,
         Self::Media,
+        Self::MediaControl,
         Self::Feed,
         Self::Actions,
     ];
+
+    pub fn validate(permissions: &[Self]) -> Result<(), String> {
+        for (i, permission) in permissions.iter().enumerate() {
+            if permissions[..i].contains(permission) {
+                return Err(format!("组件权限 {} 重复声明", permission.key()));
+            }
+        }
+        if permissions.contains(&Self::MediaControl) && !permissions.contains(&Self::Media) {
+            return Err("media_control 需要同时声明 media".into());
+        }
+        Ok(())
+    }
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Desktop => "desktop",
             Self::System => "system",
             Self::Media => "media",
+            Self::MediaControl => "media_control",
             Self::Feed => "feed",
             Self::Actions => "actions",
         }
@@ -70,12 +86,7 @@ impl ExtensionRef {
         {
             return Err("扩展版本无效".into());
         }
-        for (i, permission) in self.permissions.iter().enumerate() {
-            if self.permissions[..i].contains(permission) {
-                return Err(format!("组件权限 {} 重复声明", permission.key()));
-            }
-        }
-        Ok(())
+        WidgetPermission::validate(&self.permissions)
     }
 
     pub fn directory(&self, config: &std::path::Path) -> Result<std::path::PathBuf, String> {

@@ -188,3 +188,34 @@ fn extension_preview_rejects_unexpected_fields_and_never_issues_actions() {
     assert_eq!(valid[1]["bar"][0]["text"], "preview");
     assert!(valid[1].get("action").is_none());
 }
+
+#[test]
+fn media_requests_require_a_gesture_and_share_the_action_budget() {
+    let code = r#"
+        export default function Player({ui, event, controlMedia, request}) {
+            if(event !== "button") controlMedia("previous");
+            return ui.Row({children:[
+                ui.Button({children:"Pause", onPress:()=>controlMedia("toggle")}),
+                ui.Button({children:"Both", onPress:()=>{request("center");controlMedia("next")}}),
+                ui.Button({children:"Invalid", onPress:()=>controlMedia("open")})
+            ]});
+        }"#;
+    let frames = run(&[
+        json!({"module":code}),
+        request("init", "bar", 0),
+        request("tick", "bar", 0),
+        request("button", "popup", 1),
+        request("button", "sidebar", 2),
+    ]);
+    assert!(frames[1].get("media_command").is_none());
+    assert!(frames[2].get("media_command").is_none());
+    assert_eq!(frames[3]["media_command"], "toggle");
+    assert!(frames[4]["error"].as_str().unwrap().contains("一次手势"));
+    let invalid = run(&[json!({"module":code}), request("button", "popup", 3)]);
+    assert!(
+        invalid[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("未知媒体指令")
+    );
+}

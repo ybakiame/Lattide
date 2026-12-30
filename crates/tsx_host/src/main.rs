@@ -70,6 +70,8 @@ struct Frame {
     sidebar: Vec<WidgetNode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     action: Option<WidgetAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_command: Option<lattide_config::widget_data::MediaCommand>,
 }
 
 fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {

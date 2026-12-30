@@ -48,7 +48,8 @@ pub(crate) fn permission(p: WidgetPermission) -> &'static str {
     match p {
         Desktop => "窗口标题与工作区",
         System => "系统指标与音量",
-        Media => "正在播放的媒体",
+        Media => "读取媒体信息和进度",
+        MediaControl => "播放、暂停和切歌（需读取媒体）",
         Feed => "已授权来源与构建",
         Actions => "手势触发桌面动作",
     }
@@ -248,6 +249,17 @@ impl Document {
             self.message.set("请在 manifest.toml 修正声明".into());
             return;
         }
+        if enabled
+            && permission == WidgetPermission::MediaControl
+            && !r.permissions.contains(&WidgetPermission::Media)
+        {
+            self.message.set("请先开启读取媒体信息和进度".into());
+            return;
+        }
+        if !enabled && permission == WidgetPermission::Media {
+            r.permissions
+                .retain(|p| *p != WidgetPermission::MediaControl);
+        }
         r.permissions.retain(|other| *other != permission);
         if enabled {
             r.permissions.push(permission);
@@ -340,6 +352,7 @@ impl Document {
                             WidgetPermission::Feed => "studio-feed",
                             WidgetPermission::Actions => "studio-actions",
                             WidgetPermission::Media => "studio-media",
+                            WidgetPermission::MediaControl => "studio-media-control",
                         }),
                     ),
             );

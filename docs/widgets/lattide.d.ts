@@ -16,6 +16,17 @@ type WidgetIcon = "clock" | "calendar" | "cpu" | "memory" | "volume" | "music"
     | "layers" | "window" | "activity" | "battery" | "cloud" | "star" | "terminal"
     | "settings" | "check" | "pin";
 
+interface WidgetPlayer {
+    readonly title: string;
+    readonly artist: string;
+    readonly playing: boolean;
+    readonly canPrevious: boolean;
+    readonly canToggle: boolean;
+    readonly canNext: boolean;
+    readonly positionMs: number | null;
+    readonly durationMs: number | null;
+}
+
 /** Snapshot supplied by the desktop. Unavailable fields can be empty. */
 interface WidgetData {
     name: string;
@@ -36,6 +47,8 @@ interface WidgetData {
     volume: string;
     build: string;
     media: string;
+    /** Requires media. Null when no playing or paused session is available. */
+    player: WidgetPlayer | null;
     event: WidgetEvent;
     button: number;
 }
@@ -70,6 +83,8 @@ interface WidgetContext<
     readonly surface: WidgetSurface;
     /** Request one allowed action during a gesture. Requires local authorization. */
     request(action: WidgetAction): void;
+    /** One gesture may request one action. Requires media and media_control. */
+    controlMedia(command: "previous" | "toggle" | "next"): void;
 }
 
 interface WidgetStyle {

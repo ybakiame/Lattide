@@ -67,6 +67,7 @@ fn invalid_metadata_and_local_grants_cannot_enter_packages() {
         original.replace("index.tsx", "../escape.tsx"),
         original.replace("[]", "['unknown']"),
         original.replace("[]", "['media','media']"),
+        original.replace("[]", "['media_control']"),
         format!("{original}script_enabled = true"),
         format!("{original}[[settings]]\nkey='a'\nlabel='a'\ntype='number'\ndefault=1"),
     ] {

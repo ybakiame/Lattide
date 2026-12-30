@@ -63,6 +63,7 @@ pub(super) fn suggest(
         ("memory", "内存 · system"),
         ("volume", "音量 · system"),
         ("media", "媒体标题 · media"),
+        ("player", "当前播放器，可能为空 · media"),
         ("status", "来源状态 · feed"),
         ("percent", "百分比 · feed"),
         ("build", "构建 · feed"),
@@ -71,6 +72,21 @@ pub(super) fn suggest(
         ("state", "内置开关值"),
     ] {
         member("data", key, description);
+    }
+    if owner == Some("player") {
+        return [
+            ("title", "歌曲名称"),
+            ("artist", "作者"),
+            ("playing", "正在播放"),
+            ("positionMs", "进度毫秒，可为空"),
+            ("durationMs", "时长毫秒，可为空"),
+            ("canPrevious", "可切上一曲"),
+            ("canToggle", "可播放或暂停"),
+            ("canNext", "可切下一曲"),
+        ]
+        .into_iter()
+        .map(|(key, label)| C::new(key, label))
+        .collect();
     }
     for key in [
         "Row", "Column", "List", "Label", "Heading", "Progress", "Icon", "Divider", "Button",
@@ -106,6 +122,10 @@ pub(super) fn suggest(
         ("settings", "当前实例的只读参数"),
         ("event", "当前手势或更新事件"),
         ("request", "动作请求 · actions"),
+        (
+            "controlMedia",
+            "previous / toggle / next · media + media_control",
+        ),
         ("background", "背景色 #RRGGBB"),
         ("foreground", "前景色 #RRGGBB"),
         ("radius", "圆角 0–18"),

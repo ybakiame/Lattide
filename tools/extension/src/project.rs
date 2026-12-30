@@ -260,13 +260,7 @@ impl Manifest {
         );
         ensure!(manifest.version.len() <= 128, "扩展版本过长");
         semver::Version::parse(&manifest.version).context("版本无效")?;
-        for (i, p) in manifest.permissions.iter().enumerate() {
-            ensure!(
-                !manifest.permissions[..i].contains(p),
-                "重复权限 {}",
-                p.key()
-            );
-        }
+        WidgetPermission::validate(&manifest.permissions).map_err(anyhow::Error::msg)?;
         validate_widget_settings(&manifest.settings, &Default::default())
             .map_err(anyhow::Error::msg)?;
 

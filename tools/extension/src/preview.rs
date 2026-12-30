@@ -83,6 +83,7 @@ pub fn render(project: &Project, module: &str, interactive: bool) -> Result<()> 
         let mut frame: Value = serde_json::from_str(&line)?;
         let result = frame.as_object_mut().context("预览响应无效")?;
         result.remove("action");
+        result.remove("media_command");
         println!("{frame}");
         io::stdout().flush()?;
         ensure!(frame.get("error").is_none(), "预览失败");

@@ -4,6 +4,40 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaCommand {
+    Previous,
+    Toggle,
+    Next,
+}
+
+/// Native identity stays in the broker. The generation only travels with local requests.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerSnapshot {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub can_previous: bool,
+    pub can_toggle: bool,
+    pub can_next: bool,
+    pub position_ms: Option<u64>,
+    pub duration_ms: Option<u64>,
+    #[serde(skip)]
+    pub generation: u64,
+}
+
+impl PlayerSnapshot {
+    pub fn supports(&self, command: MediaCommand) -> bool {
+        match command {
+            MediaCommand::Previous => self.can_previous,
+            MediaCommand::Toggle => self.can_toggle,
+            MediaCommand::Next => self.can_next,
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Data {
@@ -27,6 +61,7 @@ pub struct Data {
     pub volume: String,
     pub build: String,
     pub media: String,
+    pub player: Option<PlayerSnapshot>,
     pub event: String,
     pub button: u16,
 }
@@ -56,6 +91,17 @@ impl Data {
             volume: "音量 35%".into(),
             build: "success".into(),
             media: "午后电台".into(),
+            player: Some(PlayerSnapshot {
+                title: "午后电台".into(),
+                artist: "沿海观察站".into(),
+                playing: true,
+                can_previous: true,
+                can_toggle: true,
+                can_next: true,
+                position_ms: Some(72_000),
+                duration_ms: Some(226_000),
+                generation: 0,
+            }),
             ..Default::default()
         }
     }
@@ -137,6 +183,7 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
     }
     if project.permissions.contains(&Media) {
         d.media.clone_from(&input.media);
+        d.player.clone_from(&input.player);
     }
     if project.permissions.contains(&Feed) {
         d.value.clone_from(&input.value);
