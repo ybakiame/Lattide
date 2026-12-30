@@ -70,6 +70,7 @@ pub(super) fn suggest(
         ("value", "来源值 · feed"),
         ("detail", "来源详情 · feed"),
         ("state", "内置开关值"),
+        ("panel", "当前面板 · popup / sidebar / null"),
     ] {
         member("data", key, description);
     }
@@ -120,7 +121,14 @@ pub(super) fn suggest(
         ("action", "预定义桌面动作 · actions"),
         ("state", "实例共享 JSON 对象"),
         ("settings", "当前实例的只读参数"),
-        ("event", "当前手势或更新事件"),
+        (
+            "event",
+            "手势、init、resume、media、visibility、tick 或 render",
+        ),
+        (
+            "subscribe",
+            "订阅 media、visibility 或 tick，空参数停止定时更新",
+        ),
         ("request", "动作请求 · actions"),
         (
             "controlMedia",

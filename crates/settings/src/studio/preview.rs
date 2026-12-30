@@ -51,7 +51,15 @@ impl Preview {
         };
         effect(move || {
             let values = settings();
-            this.sample.with(|data| data.settings = values);
+            let panel = match this.surface.get() {
+                1 => Some("popup".to_owned()),
+                2 => Some("sidebar".to_owned()),
+                _ => None,
+            };
+            this.sample.with(|data| {
+                data.settings = values;
+                data.panel = panel;
+            });
         });
         let pending = stored(None);
         effect(move || {

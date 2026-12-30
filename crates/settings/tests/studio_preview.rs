@@ -175,9 +175,27 @@ fn edit_break_and_repair_live_preview() {
         }
     };
     let mut good = Runtime::default();
+    good.set_wake(std::sync::Arc::new(|| {}));
     good.load(reference, &data, false);
     settle(&mut good);
     assert!(good.frame.is_some() && good.error.is_none());
+    good.event(&data, "button", "popup", 1, false);
+    let deadline = std::time::Instant::now() + wait;
+    while good.frame.as_ref().unwrap().sidebar[0].children[3].text != "已完成 1 次" {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(good.poll(&data).is_empty());
+    }
+    let (project, state) = good.take_checkpoint().unwrap();
+    assert_eq!(&project, reference);
+    let mut resumed = Runtime::default();
+    resumed.restore(state);
+    resumed.load(reference, &data, false);
+    settle(&mut resumed);
+    assert_eq!(
+        resumed.frame.unwrap().sidebar[0].children[3].text,
+        "已完成 1 次"
+    );
     std::fs::write(dir.join("index.tsx"), format!("{original}\n// changed")).unwrap();
     let mut changed = Runtime::default();
     changed.load(reference, &data, false);
@@ -198,9 +216,10 @@ fn edit_break_and_repair_live_preview() {
     good.load(&bad, &data, false);
     settle(&mut good);
     assert!(good.frame.is_some() && good.error.is_some());
+    assert!(good.take_checkpoint().is_none());
     good.event(&data, "button", "popup", 1, false);
     let deadline = std::time::Instant::now() + wait;
-    while good.frame.as_ref().unwrap().sidebar[0].children[3].text != "已完成 1 次" {
+    while good.frame.as_ref().unwrap().sidebar[0].children[3].text != "已完成 2 次" {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
         assert!(good.poll(&data).is_empty());
