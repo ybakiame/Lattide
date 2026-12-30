@@ -345,11 +345,12 @@ pub fn nav_button<P: Palette>(
 pub fn nav_button_named<P: Palette>(
     palette: P,
     id: &'static str,
-    label: &'static str,
+    label: impl IntoReactive<SharedString>,
     glyph_path: &'static str,
     selected: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> nsh_base::ButtonElement {
+    let label = label.into_reactive();
     let fill = move || {
         let p = palette();
         if selected() {
@@ -360,7 +361,7 @@ pub fn nav_button_named<P: Palette>(
     };
     nsh_base::button()
         .test_id(id)
-        .accessibility_label(move || Some(label.into()))
+        .accessibility_label(label.clone().map(Some))
         .selected(selected)
         .w_full()
         .h(|| px(ControlSize::Regular.height_points() + scale::space::XS))

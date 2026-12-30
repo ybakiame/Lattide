@@ -64,6 +64,9 @@ pub fn palette(id: ThemeId, seed: CustomPalette, dark: bool) -> Vec<(&'static st
     }
 }
 
+pub mod density;
+pub use density::Density;
+
 mod style;
 pub use style::{Style, resolve};
 

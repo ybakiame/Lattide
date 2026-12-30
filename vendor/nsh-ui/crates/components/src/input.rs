@@ -1,4 +1,4 @@
-//! Token-driven single-line text and search inputs built on `nsh_base::input`.
+//! Token-driven text inputs built on `nsh_base::input`.
 use crate::{
     Palette, chrome, motion,
     scale::{self, ControlSize},
@@ -12,8 +12,11 @@ type ChangeFn = Rc<dyn Fn(&str)>;
 
 pub struct Input<P> {
     palette: P,
-    label: SharedString,
-    placeholder: Option<String>,
+    label: Reactive<SharedString>,
+    placeholder: Option<Reactive<SharedString>>,
+    masked: Option<Reactive<bool>>,
+    max_length: Option<u32>,
+    lines: u8,
     test_id: Option<SharedString>,
     value: Option<ValueFn>,
     focus_ref: Option<ElementRef>,
@@ -30,10 +33,13 @@ pub struct Input<P> {
     on_submit: Option<ChangeFn>,
 }
 
-pub fn input<P: Palette>(palette: P, label: impl Into<SharedString>) -> Input<P> {
+pub fn input<P: Palette>(palette: P, label: impl IntoReactive<SharedString>) -> Input<P> {
     Input {
         palette,
-        label: label.into(),
+        label: label.into_reactive(),
+        masked: None,
+        max_length: None,
+        lines: 1,
         placeholder: None,
         test_id: None,
         value: None,
@@ -61,8 +67,25 @@ impl<P> Input<P> {
         self.focus_ref = Some(reference);
         self
     }
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.placeholder = Some(text.into());
+    pub fn placeholder(mut self, text: impl IntoReactive<SharedString>) -> Self {
+        self.placeholder = Some(text.into_reactive());
+        self
+    }
+    /// Native secure entry. Use masked for a host-controlled reveal button.
+    pub fn password(self) -> Self {
+        self.masked(true)
+    }
+    pub fn masked(mut self, masked: impl IntoReactive<bool>) -> Self {
+        self.masked = Some(masked.into_reactive());
+        self
+    }
+    pub fn max_length(mut self, limit: u32) -> Self {
+        self.max_length = Some(limit);
+        self
+    }
+    /// Reserve at least two rows. Return inserts a newline.
+    pub fn multiline(mut self, lines: u8) -> Self {
+        self.lines = lines.max(2);
         self
     }
     pub fn value(mut self, value: impl Fn() -> String + 'static) -> Self {
@@ -125,7 +148,7 @@ impl<P> Input<P> {
 impl<P: Palette> Input<P> {
     pub(crate) fn build(self) -> nsh_base::Input {
         let p = self.palette;
-        let label = self.label;
+        let lines = self.lines;
         let invalid = self.invalid;
         let size = self.size;
         let disabled = self.disabled;
@@ -144,8 +167,9 @@ impl<P: Palette> Input<P> {
                 invalid: invalid.get(),
                 ..Default::default()
             })
-            .label(move || label.clone())
-            .auto_correct(self.auto_correct)
+            .label(self.label)
+            .multiline(lines > 1)
+            .auto_correct(self.masked.is_none() && self.auto_correct)
             .placeholder_color(move || nsh_core::element::color(p().muted))
             .caret_color(move || nsh_core::element::color(edge()))
             .select_text_on_focus(self.select_on_focus)
@@ -163,10 +187,19 @@ impl<P: Palette> Input<P> {
             .active(move |s| s.bg(move || p().press(chrome::field_fill(p()))))
             .focus(move |s| chrome::field_focus(s, edge).bg(move || p().raised))
             .disabled_style(move |s| chrome::disabled_field(s, p))
-            .h(move || size.height())
+            .h(move || size.input_height(lines))
             .px(move || px(size.padding()))
             .rounded(move || size.radius())
             .text_size(crate::scaled_text(size.font()));
+        if lines > 1 {
+            el = el.py(px(scale::space::SM));
+        }
+        if let Some(masked) = self.masked {
+            el = el.masked(masked);
+        }
+        if let Some(limit) = self.max_length {
+            el = el.max_length(limit);
+        }
         if let Some(description) = self.description {
             el = el.accessibility_description(description);
         }
@@ -186,7 +219,7 @@ impl<P: Palette> Input<P> {
             el = el.element_ref(&reference);
         }
         if let Some(placeholder) = self.placeholder {
-            el = el.placeholder(placeholder);
+            el = el.placeholder(placeholder.map(|v| v.to_string()));
         }
         if let Some(value) = self.value {
             el = el.value(move || value());

@@ -1,6 +1,8 @@
 //! Sidebar group headings, counts and a measured selection indicator.
 mod desktop;
-pub use desktop::{Desktop, DesktopLabels, Destination, History, desktop};
+pub use desktop::{
+    Desktop, DesktopLabels, Destination, History, Sidebar, desktop, sidebar, sidebar_menu,
+};
 
 use crate::{
     Palette, feedback,

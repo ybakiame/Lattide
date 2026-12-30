@@ -12,10 +12,12 @@ unsafe_code = "forbid"
 [features]
 lucide = ["dep:nsh-icon-lucide"]
 default = []
-rich-editor = ["nsh-base/rich-editor"]
+rich-editor = ["nsh-base/rich-editor", "dep:markdown", "dep:serde_json"]
 code-editor = ["nsh-base/editor", "nsh-base/highlight"]
 
 [dependencies]
+markdown = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
 nsh-icon-lucide = { version = "=0.2.6", optional = true }
 nsh-core.workspace = true
 nsh-ui-color = { path = "../color" }

@@ -75,6 +75,8 @@ pub(super) fn parts(p: SurfacePalette) -> EditorStyles {
     ));
     parts.completion_menu = Some(PartStyle(
         StyleRefinement::default()
+            // NSH counts each full-width detail character as one monospace cell.
+            .min_w(px(18. * crate::scale::Type::Supporting.editor_metrics().0))
             .bg(p.raised)
             .border_color(p.border)
             .text_color(p.text)

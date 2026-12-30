@@ -1,16 +1,10 @@
 //! Shared desktop metrics in points. Host text and shape preferences stay live.
 use crate::{TextScale, scaled_text};
 use nsh_core::prelude::*;
-pub use nsh_ui_palette::VisualStyle;
-
-pub mod space {
-    pub const XS: f32 = 4.;
-    pub const SM: f32 = 8.;
-    pub const MD: f32 = 12.;
-    pub const LG: f32 = 16.;
-    pub const XL: f32 = 24.;
-    pub const XXL: f32 = 32.;
-}
+pub use nsh_ui_palette::{
+    Density, VisualStyle,
+    density::{Metrics, space},
+};
 
 /// Navigation glyphs have a little more room than inline actions.
 pub const NAV_ICON: f32 = 18.;
@@ -21,6 +15,8 @@ pub const DISABLED: f32 = 0.5;
 pub const PROSE: f32 = 680.;
 pub const FORM: f32 = 560.;
 pub const FORM_LABEL: f32 = 136.;
+pub const LONG_FORM_LABEL: f32 = 300.;
+pub const NUMERIC_INPUT: f32 = 100.;
 pub const DATA: f32 = 1080.;
 pub const SIDEBAR_MIN: f32 = 168.;
 pub const SIDEBAR_DEFAULT: f32 = 208.;
@@ -32,86 +28,6 @@ pub const READOUT: f32 = 68.;
 pub const FIELD: f32 = 228.;
 pub const MENU_MIN: f32 = 168.;
 pub const DIALOG: f32 = 440.;
-
-/// A host preference for spacing. Independent of shape, text scale and the
-/// local choice of a compact action, a regular control or a touch target.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Density {
-    Compact,
-    #[default]
-    Standard,
-    Comfortable,
-}
-
-impl Density {
-    pub const ALL: [Self; 3] = [Self::Compact, Self::Standard, Self::Comfortable];
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Compact => "compact",
-            Self::Standard => "standard",
-            Self::Comfortable => "comfortable",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|d| d.id() == id)
-    }
-
-    pub fn metrics(self) -> Metrics {
-        match self {
-            Self::Compact => Metrics {
-                regular: 32.,
-                action: 26.,
-                header: 28.,
-                row: 34.,
-                padding: 10.,
-                row_padding: 3.,
-                gap: space::SM,
-                field_gap: space::MD,
-                inset: space::LG,
-                narrow_inset: space::MD,
-            },
-            Self::Standard => Metrics {
-                regular: 36.,
-                action: 28.,
-                header: 32.,
-                row: 40.,
-                padding: space::MD,
-                row_padding: space::XS,
-                gap: space::MD,
-                field_gap: space::LG,
-                inset: space::XL,
-                narrow_inset: space::LG,
-            },
-            Self::Comfortable => Metrics {
-                regular: 40.,
-                action: 32.,
-                header: 36.,
-                row: 48.,
-                padding: 14.,
-                row_padding: 6.,
-                gap: space::LG,
-                field_gap: 20.,
-                inset: space::XXL,
-                narrow_inset: space::LG,
-            },
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Metrics {
-    pub regular: f32,
-    pub action: f32,
-    pub header: f32,
-    pub row: f32,
-    pub padding: f32,
-    pub row_padding: f32,
-    pub gap: f32,
-    pub field_gap: f32,
-    pub inset: f32,
-    pub narrow_inset: f32,
-}
 
 pub fn metrics() -> Metrics {
     global::<Density>().get().metrics()
@@ -169,6 +85,21 @@ pub(crate) fn confirmation_height() -> f32 {
 /// pages fall back to the window until an actual pane has been laid out.
 #[derive(Clone, Copy)]
 pub(crate) struct PaneWidth(pub Signal<f32>);
+
+/// Build a custom frame's content inside its own width scope. Pass a factory
+/// so descendants are constructed under this pane, including nested dialogs.
+pub fn content_pane<E: IntoElement>(content: impl Fn() -> E + 'static) -> nsh_core::element::View {
+    let width = signal(0.);
+    view()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
+        .child(dynamic(move || {
+            provide_context(PaneWidth(width));
+            untracked(&content)
+        }))
+}
 
 pub fn content_width() -> f32 {
     use_context::<PaneWidth>()
@@ -293,6 +224,11 @@ impl ControlSize {
         };
         let text = self.font() * global::<TextScale>().get().0;
         base.max((text * 1.5).ceil() + if self == Self::Compact { 6. } else { space::SM })
+    }
+
+    pub(crate) fn input_height(self, lines: u8) -> Length {
+        let line = (Type::Body.metrics().1 * global::<TextScale>().get().0).ceil();
+        px(self.height_points() + f32::from(lines - 1) * line).into()
     }
 
     pub fn padding(self) -> f32 {

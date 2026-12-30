@@ -64,12 +64,21 @@ pub fn preview_styles(p: SurfacePalette) -> TextViewStyles {
     }
 }
 
-/// Bind both the source and the palette reactively. The host handles link presses.
+/// Bind both the source and the palette reactively. Report links to the host
+/// and show image alternatives without reading local files or remote URLs.
 pub fn markdown_preview(
     markdown: impl Fn() -> SharedString + 'static,
     palette: impl Fn() -> SurfacePalette + Copy + 'static,
 ) -> TextViewElement {
+    use nsh_base::text_view::{Image, TextViewImageContext, TextViewLinks};
+    use nsh_core::element::InContext;
     nsh_base::text_view()
+        .links(TextViewLinks::Report)
+        .render_image(
+            |InContext(image, _): &InContext<Image, TextViewImageContext>| {
+                nsh_core::element::text(image.alt.clone())
+            },
+        )
         .markdown(move || Some(markdown()))
         .selectable(true)
         .classes(preview_classes())
@@ -176,6 +185,12 @@ pub fn has_lossy_constructs(source: &str) -> bool {
     false
 }
 
+#[cfg(feature = "rich-editor")]
+mod block;
+#[cfg(feature = "rich-editor")]
+mod slash;
+#[cfg(feature = "rich-editor")]
+pub use block::{MarkdownEditor, MarkdownError, MarkdownLabels, check_markdown};
 #[cfg(feature = "rich-editor")]
 pub use editor::*;
 

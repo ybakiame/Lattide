@@ -1,5 +1,85 @@
-use nsh_base::editor::{EditorCompletionItem, EditorCompletionKind};
+use super::{CodeLanguage, position};
+use nsh_base::{
+    EditorRange,
+    editor::{EditorCompletionItem, EditorCompletionKind, EditorCompletionRequest},
+};
 use nsh_core::prelude::SharedString;
+
+/// Snapshot at request time. Coordinates start at one, columns count UTF-16 units.
+pub struct CompletionContext<'a> {
+    pub document: &'a str,
+    pub source: &'a str,
+    pub language: CodeLanguage,
+    pub line: usize,
+    pub column: usize,
+    pub query: &'a str,
+    pub trigger: Option<&'a str>,
+}
+
+impl<'a> CompletionContext<'a> {
+    /// Text on the current line up to, but excluding, the caret.
+    pub fn line_prefix(&self) -> Option<&'a str> {
+        before_query(
+            self.source.split('\n').nth(self.line.checked_sub(1)?)?,
+            self.column.checked_sub(1)?,
+        )
+    }
+}
+
+type Provider = dyn Fn(CompletionContext<'_>) -> Vec<CodeCompletion>;
+pub(super) enum Source {
+    Static(Vec<CodeCompletion>),
+    Live(Box<dyn Fn() -> Vec<CodeCompletion>>),
+    Provider(Box<Provider>),
+}
+
+impl Source {
+    pub(super) fn enabled(&self) -> bool {
+        !matches!(self,Self::Static(items) if items.is_empty())
+    }
+    pub(super) fn request(
+        &self,
+        key: &str,
+        language: CodeLanguage,
+        source: &str,
+        req: &EditorCompletionRequest,
+    ) -> Vec<EditorCompletionItem> {
+        let pos = req.position;
+        let live;
+        let items = match self {
+            Self::Static(items) => items,
+            Self::Live(read) => {
+                live = read();
+                &live
+            }
+            Self::Provider(provide) => {
+                return provide(CompletionContext {
+                    document: key,
+                    source,
+                    language,
+                    line: pos.line as usize + 1,
+                    column: pos.column as usize + 1,
+                    query: &req.query,
+                    trigger: req.character.as_deref(),
+                })
+                .into_iter()
+                .map(|v| v.0)
+                .collect();
+            }
+        };
+        match language {
+            CodeLanguage::JavaScript | CodeLanguage::TypeScript | CodeLanguage::Tsx => suggestions(
+                items,
+                source,
+                pos.line,
+                pos.column,
+                &req.query,
+                language == CodeLanguage::Tsx,
+            ),
+            _ => items.iter().map(|item| item.0.clone()).collect(),
+        }
+    }
+}
 
 /// A host-provided symbol or snippet. NSH filters the menu as typing continues.
 #[derive(Clone)]
@@ -12,6 +92,23 @@ impl CodeCompletion {
         let mut item = EditorCompletionItem::new(label);
         item.detail = Some(detail.into());
         Self(item)
+    }
+
+    /// Replace a half-open range in one line, with one-based UTF-16 columns.
+    pub fn replace(mut self, line: usize, start: usize, end: usize) -> Self {
+        self.0.range = Some(EditorRange::new(position(line, start), position(line, end)));
+        self
+    }
+
+    pub fn insert_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.0.insert_text = Some(text.into());
+        self
+    }
+
+    /// Match a path segment independently from the displayed label.
+    pub fn filter_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.0.filter_text = Some(text.into());
+        self
     }
 
     /// Insert an LSP snippet with tab stops and an optional final caret ($0).
@@ -55,6 +152,7 @@ pub(super) fn suggestions(
     line: u32,
     column: u32,
     query: &str,
+    tsx: bool,
 ) -> Vec<EditorCompletionItem> {
     let start = (column as usize).saturating_sub(query.encode_utf16().count());
     let before = source
@@ -66,7 +164,7 @@ pub(super) fn suggestions(
     items
         .iter()
         .filter_map(|CodeCompletion(item)| {
-            if before.ends_with('<') {
+            if tsx && before.ends_with('<') {
                 // The trigger is outside NSH's replacement range.
                 let mut entry = item.clone();
                 if let Some(body) = item.insert_text.as_deref() {
@@ -105,11 +203,18 @@ mod tests {
         ];
         let line = "const 你 = '🌙'; data?.fo";
         let source = format!("one\r\n{line}");
-        let rows = suggestions(&items, &source, 1, line.encode_utf16().count() as u32, "fo");
+        let rows = suggestions(
+            &items,
+            &source,
+            1,
+            line.encode_utf16().count() as u32,
+            "fo",
+            false,
+        );
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].label.as_str(), "clock");
         assert_eq!(rows[1].insert_text.as_deref(), Some("format(${1:date})$0"));
-        assert_eq!(suggestions(&items, "da", 0, 2, "da").len(), 3);
+        assert_eq!(suggestions(&items, "da", 0, 2, "da", false).len(), 3);
         assert_eq!(before_query("🌙data.", 1), None);
     }
 
@@ -125,6 +230,7 @@ mod tests {
             0,
             5,
             "Ro",
+            true,
         );
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].insert_text.as_deref(), Some("Row>$0</Row>"));

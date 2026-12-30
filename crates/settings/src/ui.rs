@@ -642,11 +642,17 @@ mod tests {
         app.wait_for("1/1").unwrap();
     }
     #[test]
-    fn script_toolbar_opens_suggestions_from_the_search_field() {
+    fn script_search_closes_and_returns_focus_to_completion() {
         let mut app = start_script_editor();
-        app.type_text("id:custom-script-find", "return").unwrap();
-        app.press("id:custom-script-complete").unwrap();
-        app.wait_for("面板按钮，编号见 data.button").unwrap();
+        app.type_text("id:custom-script", "").unwrap();
+        app.press_key("ctrl+a").unwrap();
+        app.type_text("id:custom-script", "data.b").unwrap();
+        app.press_key("ctrl+f").unwrap();
+        app.wait_for("id:custom-script-find").unwrap();
+        app.press_key("escape").unwrap();
+        assert!(!app.screen().matches("id:custom-script-find").unwrap());
+        app.press_key("alt+/").unwrap();
+        app.wait_for("面板按钮编号，从 1 开始").unwrap();
     }
     #[test]
     fn script_snippet_accepts_chinese_in_the_first_placeholder() {

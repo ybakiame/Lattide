@@ -5,7 +5,7 @@ mod draft;
 mod layout;
 pub use choice::Choice;
 pub use draft::{Draft, SaveState};
-pub use layout::{FieldNote, aligned_row, disclosure};
+pub use layout::{FieldNote, aligned_row, aligned_row_with_width, disclosure};
 
 use crate::{
     Palette,

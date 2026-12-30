@@ -11,6 +11,56 @@ use crate::{
 use nsh_core::prelude::*;
 use std::rc::Rc;
 
+/// A custom shell supplies its own links and decides which page to mount.
+/// Only the links scroll. Use the fixed slots for scope and status controls.
+pub struct Sidebar<P> {
+    palette: P,
+    links: AnyElement,
+    leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+}
+
+pub fn sidebar<P: Palette>(palette: P, links: impl IntoElement) -> Sidebar<P> {
+    Sidebar {
+        palette,
+        links: links.into_element(),
+        leading: None,
+        trailing: None,
+    }
+}
+
+impl<P> Sidebar<P> {
+    pub fn leading(mut self, content: impl IntoElement) -> Self {
+        self.leading = Some(content.into_element());
+        self
+    }
+
+    pub fn trailing(mut self, content: impl IntoElement) -> Self {
+        self.trailing = Some(content.into_element());
+        self
+    }
+}
+
+impl<P: Palette> IntoElement for Sidebar<P> {
+    fn into_element(self) -> AnyElement {
+        let p = self.palette;
+        let fixed = |slot| view().flex_shrink_0().child(slot);
+        view()
+            .size_full()
+            .bg(move || p().sidebar)
+            .children(self.leading.map(fixed))
+            .child(
+                scroll()
+                    .test_id("nav.sidebar")
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.links),
+            )
+            .children(self.trailing.map(fixed))
+            .into_element()
+    }
+}
+
 /// A stable route. Keys and automation ids must each be unique within a window.
 /// Adjacent destinations with the same non-empty group share one heading.
 #[derive(Clone, Copy)]
@@ -244,17 +294,15 @@ impl IntoElement for Desktop {
     }
 }
 
-fn menu<K: Copy + Eq + 'static, D: Copy + Eq + 'static>(
+/// Compact counterpart to a custom sidebar. Add native menu items with
+/// stable IDs and use the same host-controlled selection as the sidebar.
+pub fn sidebar_menu(
     p: impl Palette,
-    items: &'static [Destination<K>],
-    commands: &[Command],
-    history: Signal<History<K, D>>,
-    labels: DesktopLabels,
-    status: impl Fn(K) -> Option<&'static str> + Copy + 'static,
-) -> impl IntoElement {
+    label: impl IntoReactive<SharedString>,
+) -> nsh_base::MenuElement {
     let trigger = view()
         .test_id("nav.menu")
-        .label(labels.menu)
+        .label(label)
         .size(|| ControlSize::Compact.height())
         .items_center()
         .justify_center()
@@ -264,7 +312,7 @@ fn menu<K: Copy + Eq + 'static, D: Copy + Eq + 'static>(
         .active(move |s| s.bg(move || p().press(p().background)))
         .focus_visible(move |s| chrome::focus_ring(s, p))
         .child(glyph(SIDEBAR_ICON, ControlSize::Regular.icon()));
-    let mut menu = nsh_base::menu()
+    nsh_base::menu()
         .trigger(trigger)
         .offset(px(space::XS))
         .margin(px(space::SM))
@@ -272,7 +320,18 @@ fn menu<K: Copy + Eq + 'static, D: Copy + Eq + 'static>(
             chrome::popup_surface(s.min_w(px(scale::MENU_MIN)).p(px(space::XS)), p, || {
                 ControlSize::Regular.radius()
             })
-        });
+        })
+}
+
+fn menu<K: Copy + Eq + 'static, D: Copy + Eq + 'static>(
+    p: impl Palette,
+    items: &'static [Destination<K>],
+    commands: &[Command],
+    history: Signal<History<K, D>>,
+    labels: DesktopLabels,
+    status: impl Fn(K) -> Option<&'static str> + Copy + 'static,
+) -> impl IntoElement {
+    let mut menu = sidebar_menu(p, labels.menu);
     let entry = move |id: &'static str, label: &'static str, icon: &'static str| {
         nsh_base::menu_item()
             .test_id(&format!("menu.{id}"))
@@ -467,13 +526,7 @@ fn frame<K: Copy + Eq + 'static, D: Copy + Eq + 'static>(
         ));
     }
 
-    let mut sidebar = view().size_full().bg(move || p().sidebar).child(
-        scroll()
-            .test_id("nav.sidebar")
-            .flex_1()
-            .min_h_0()
-            .child(links),
-    );
+    let mut sidebar = sidebar(p, links);
     if !commands.is_empty() {
         let mut footer = view()
             .flex_shrink_0()
@@ -492,7 +545,7 @@ fn frame<K: Copy + Eq + 'static, D: Copy + Eq + 'static>(
                 move || run(),
             ));
         }
-        sidebar = sidebar.child(footer);
+        sidebar = sidebar.trailing(footer);
     }
     let thumb = concat!(
         "opacity-0 group-hover:opacity-100 ",

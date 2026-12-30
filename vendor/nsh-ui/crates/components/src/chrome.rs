@@ -191,15 +191,64 @@ pub fn segmented_tab(
     palette: impl Fn() -> SurfacePalette + Copy + 'static,
     radius: impl Fn() -> f32 + 'static,
 ) -> TabElement {
+    counted_tab(label, || None, selected, on_press, palette, radius)
+}
+
+fn tab_ink(p: SurfacePalette, selected: bool) -> AdaptiveColor {
+    match (selected, scale::style()) {
+        (false, _) => p.muted,
+        (true, VisualStyle::Soft) => p.on_primary,
+        (true, _) => p.primary,
+    }
+}
+
+/// A filter with a live result count. Keep the count in the tab's accessible
+/// name without giving it a separate focus target.
+pub fn counted_tab<C: Into<Option<usize>>>(
+    label: impl Fn() -> SharedString + Clone + 'static,
+    count: impl Fn() -> C + 'static,
+    selected: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+    palette: impl crate::Palette,
+    radius: impl Fn() -> f32 + 'static,
+) -> TabElement {
+    counted_tab_sized(
+        label,
+        count,
+        selected,
+        on_press,
+        palette,
+        radius,
+        ControlSize::Regular,
+    )
+}
+
+/// Use Compact for an inline tab strip. None omits both the visible count
+/// and its spoken suffix. Some(0) is an observed empty result.
+pub fn counted_tab_sized<C: Into<Option<usize>>>(
+    label: impl Fn() -> SharedString + Clone + 'static,
+    count: impl Fn() -> C + 'static,
+    selected: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+    palette: impl crate::Palette,
+    radius: impl Fn() -> f32 + 'static,
+    size: ControlSize,
+) -> TabElement {
     let spoken = label.clone();
+    let count = computed(move || count().into());
     segment(tab(), Selection::Indicator, selected, move || {
         palette().segment_colors()
     })
     .selected(selected)
-    .accessibility_label(move || Some(spoken()))
+    .accessibility_label(move || {
+        Some(match count.get() {
+            Some(n) => format!("{} {n}", spoken()).into(),
+            None => spoken(),
+        })
+    })
     .on_press(on_press)
-    .px(|| px(ControlSize::Regular.padding()))
-    .min_h(|| px(ControlSize::Regular.height_points() - 2. * (INSET + scale::LINE)))
+    .px(move || px(size.padding()))
+    .min_h(move || px(size.height_points() - 2. * (INSET + scale::LINE)))
     .ease_out()
     .disabled_style(|s| s.opacity(scale::DISABLED))
     .rounded(move || inner_radius(radius()))
@@ -223,40 +272,25 @@ pub fn segmented_tab(
         },
     ))
     .child(
-        Type::Emphasis
-            .apply(label)
-            .text_color(move || tab_ink(palette(), selected())),
+        (if size == ControlSize::Regular {
+            Type::Emphasis
+        } else {
+            size.typography()
+        })
+        .apply(label)
+        .text_color(move || tab_ink(palette(), selected())),
     )
-}
-
-fn tab_ink(p: SurfacePalette, selected: bool) -> AdaptiveColor {
-    match (selected, scale::style()) {
-        (false, _) => p.muted,
-        (true, VisualStyle::Soft) => p.on_primary,
-        (true, _) => p.primary,
-    }
-}
-
-/// A filter with a live result count. Keep the count in the tab's accessible
-/// name without giving it a separate focus target.
-pub fn counted_tab(
-    label: impl Fn() -> SharedString + Clone + 'static,
-    count: impl Fn() -> usize + Copy + 'static,
-    selected: impl Fn() -> bool + Copy + 'static,
-    on_press: impl Fn() + 'static,
-    palette: impl crate::Palette,
-    radius: impl Fn() -> f32 + 'static,
-) -> TabElement {
-    segmented_tab(label.clone(), selected, on_press, palette, radius)
-        .accessibility_label(move || Some(format!("{} {}", label(), count()).into()))
-        .flex_row()
-        .items_center()
-        .gap(px(space::SM))
-        .child(
+    .flex_row()
+    .items_center()
+    .gap(px(space::SM))
+    .child(when(
+        move || count.get().is_some(),
+        move || {
             Type::Caption
-                .apply(move || count().to_string())
-                .text_color(move || tab_ink(palette(), selected())),
-        )
+                .apply(move || count.get().map(|n| n.to_string()).unwrap_or_default())
+                .text_color(move || tab_ink(palette(), selected()))
+        },
+    ))
 }
 
 /// Append segmented tabs with `.child(...)`. NSH owns focus and indicator motion.

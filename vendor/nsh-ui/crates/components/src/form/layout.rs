@@ -28,13 +28,31 @@ impl FieldNote {
 /// controls like switches use a flush setting_row instead.
 pub fn aligned_row(
     p: impl Palette,
-    label: impl Into<SharedString>,
+    label: impl IntoReactive<SharedString>,
+    marker: impl Fn() -> Option<&'static str> + Copy + 'static,
+    control: impl IntoElement,
+    note: impl Fn() -> Option<FieldNote> + 'static,
+) -> impl IntoElement {
+    aligned_row_with_width(p, label, scale::FORM_LABEL, marker, control, note)
+}
+
+/// Give related fields the same label width in points. On narrow rows the
+/// label moves above the control and no longer reserves a fixed column.
+pub fn aligned_row_with_width(
+    p: impl Palette,
+    label: impl IntoReactive<SharedString>,
+    label_width: f32,
     marker: impl Fn() -> Option<&'static str> + Copy + 'static,
     control: impl IntoElement,
     note: impl Fn() -> Option<FieldNote> + 'static,
 ) -> impl IntoElement {
     let width = signal(0.);
-    let stacked = move || scale::stack_field(width.get());
+    let stacked = move || {
+        let available = width.get();
+        scale::stack_field(available)
+            || (available > 0.
+                && available < label_width + scale::metrics().field_gap + scale::FIELD)
+    };
     let note = computed(note);
     let label = view()
         .flex_row()
@@ -42,14 +60,11 @@ pub fn aligned_row(
         .gap(px(space::SM))
         .style_when(
             move || !stacked(),
-            |s| {
-                s.w(px(scale::FORM_LABEL))
-                    .min_h(|| ControlSize::Regular.height())
-            },
+            move |s| s.w(px(label_width)).min_h(|| ControlSize::Regular.height()),
         )
         .child(
             Type::Label
-                .apply(label.into())
+                .apply(label)
                 .min_w_0()
                 .flex_shrink(1.)
                 .text_color(move || p().text),
