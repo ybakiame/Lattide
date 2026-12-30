@@ -284,6 +284,8 @@ fn render(
             let content = if let Some(name) = &node.icon {
                 root = root.w(px(36.)).flex_shrink_0();
                 view()
+                    .flex_1()
+                    .items_center()
                     .text_color(ink)
                     .child(icon::symbol(symbol(name), 18.))
                     .into_element()
