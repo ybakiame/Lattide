@@ -69,6 +69,7 @@ fn invalid_metadata_and_local_grants_cannot_enter_packages() {
         original.replace("[]", "['media','media']"),
         original.replace("[]", "['media_control']"),
         format!("{original}script_enabled = true"),
+        format!("{original}hover_popup = 1"),
         format!("{original}[[settings]]\nkey='a'\nlabel='a'\ntype='number'\ndefault=1"),
     ] {
         fs::write(&path, &invalid).unwrap();

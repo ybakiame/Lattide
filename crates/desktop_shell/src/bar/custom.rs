@@ -501,6 +501,7 @@ mod tests {
             id: "org.lattide.now-playing".into(),
             version: "0.2.1".into(),
             revision: "a".repeat(64),
+            hover_popup: false,
             permissions: vec![Permission::Media],
         };
         let id = config

@@ -58,6 +58,8 @@ pub struct ExtensionRef {
     pub id: String,
     pub version: String,
     pub revision: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hover_popup: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<WidgetPermission>,
 }

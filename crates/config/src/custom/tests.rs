@@ -291,6 +291,7 @@ fn extensions_reference_a_revision_and_never_travel_in_widget_toml() {
         id: "org.example.clock".into(),
         version: "1.0.0".into(),
         revision: "a".repeat(64),
+        hover_popup: false,
         permissions: vec![WidgetPermission::Media],
     };
     let id = c.add_extension(p.clone(), "Clock".into(), vec![]).unwrap();

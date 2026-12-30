@@ -27,6 +27,8 @@ pub struct Manifest {
     #[serde(default)]
     pub permissions: Vec<WidgetPermission>,
     #[serde(default)]
+    pub hover_popup: bool,
+    #[serde(default)]
     pub settings: Vec<WidgetSetting>,
 }
 
@@ -293,6 +295,7 @@ impl Manifest {
             id: self.id.clone(),
             version: self.version.clone(),
             permissions: self.permissions.clone(),
+            hover_popup: self.hover_popup,
             revision: format!("{:x}", hash.finalize()),
         }
     }

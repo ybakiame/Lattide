@@ -183,6 +183,7 @@ mod tests {
             id: "org.example.counter".into(),
             version: "1.0.0".into(),
             revision: "b".repeat(64),
+            hover_popup: false,
             permissions: if storage {
                 vec![WidgetPermission::Storage]
             } else {
