@@ -1,4 +1,5 @@
 use super::*;
+use crate::widget::state::{Saved, Store, Suspended};
 use crate::widget::{Data, Gesture, PanelData, tsx};
 use lattide_config::WidgetPermission as Permission;
 use lattide_config::{CustomWidget, WidgetAction, WidgetId};
@@ -23,16 +24,6 @@ pub(super) struct Instance {
     compiled: bool,
 }
 
-// Only committed JSON state survives a temporary loss of the slot.
-// Workers, panel handles and source subscriptions belong to the live bar.
-#[derive(Default)]
-pub struct Suspended(BTreeMap<WidgetId, Saved>);
-struct Saved {
-    project: lattide_config::ExtensionRef,
-    grant: Option<BuildSource>,
-    state: tsx::Checkpoint,
-    toggled: bool,
-}
 impl Suspended {
     fn capture(&mut self, id: WidgetId, instance: &mut Instance) {
         if let Some((project, state)) = instance.tsx.take_checkpoint() {
@@ -47,20 +38,27 @@ impl Suspended {
             );
         }
     }
-    pub fn retain(&mut self, config: &Config) {
-        if self.0.is_empty() {
-            return;
-        }
-        let zones = config.bar_zones();
-        self.0.retain(|id, saved| {
-            config.bar
-                && config.external_enabled
-                && zones.iter().any(|z| z.contains(&Widget::Custom(*id)))
-                && config.custom(*id).is_some_and(|w| {
-                    w.script_enabled
-                        && w.extension.as_ref() == Some(&saved.project)
-                        && w.source.filter(|s| config.source_enabled(*s)) == saved.grant
-                })
+}
+
+impl Store {
+    pub fn sync(&mut self, config: &Config, bar: Option<&Bar>) {
+        self.update(config, |records| {
+            let Some(bar) = bar else { return };
+            for (&id, instance) in &bar.instances.0 {
+                if let Some((project, state)) = instance.tsx.checkpoint()
+                    && project.permissions.contains(&Permission::Storage)
+                {
+                    records.0.insert(
+                        id,
+                        Saved {
+                            project: project.clone(),
+                            state: state.clone(),
+                            grant: instance.tsx_grant,
+                            toggled: instance.toggled,
+                        },
+                    );
+                }
+            }
         });
     }
 }

@@ -173,6 +173,7 @@ impl<'a> Input<'a> {
 
 struct Worker {
     capture: bool,
+    draft: bool,
     send: SyncSender<(String, Permit)>,
     replies: Receiver<Reply>,
     stop: Arc<AtomicBool>,
@@ -249,7 +250,22 @@ fn run(
         })
         .map_err(Diagnostic::new)?;
     let mut ready = true;
-    for (line, permit) in std::iter::once((source, Permit::default())).chain(requests) {
+    let mut init = Some((source, Permit::default()));
+    loop {
+        let (line, permit) = if let Some(first) = init.take() {
+            first
+        } else {
+            match requests.recv_timeout(Duration::from_secs(2)) {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if child.0.try_wait().map_err(Diagnostic::new)?.is_some() {
+                        return Err(Diagnostic::new("组件宿主已退出"));
+                    }
+                    continue;
+                }
+            }
+        };
         if stop.load(Ordering::Acquire) {
             break;
         }
@@ -298,7 +314,8 @@ impl Worker {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let reference = p.clone();
-        let capture = wake.is_some();
+        let is_draft = draft.is_some();
+        let capture = wake.is_some() || is_draft;
         thread::Builder::new()
             .name("tsx-supervisor".into())
             .spawn(move || {
@@ -319,6 +336,7 @@ impl Worker {
             .map_err(Diagnostic::new)?;
         Ok(Self {
             capture,
+            draft: is_draft,
             send,
             replies,
             stop,
@@ -366,6 +384,7 @@ pub struct Runtime {
     pub error: Option<Diagnostic>,
     tick: Option<Instant>,
     toggled: bool,
+    last_restart: Option<Instant>,
     last_generation: u64,
     last_second: Option<u64>,
     panel: Option<String>,
@@ -379,10 +398,21 @@ fn second(data: &Data) -> Option<u64> {
     data.player.as_ref()?.position_ms.map(|ms| ms / 1000)
 }
 impl Runtime {
-    pub fn take_checkpoint(&mut self) -> Option<(ExtensionRef, Checkpoint)> {
+    pub fn checkpoint(&self) -> Option<(&ExtensionRef, &Checkpoint)> {
         if self.pending() || self.live.is_none() || self.live_project != self.project {
             return None;
         }
+        Some((
+            self.live_project.as_ref()?,
+            self.frame.as_ref()?.checkpoint.as_ref()?,
+        ))
+    }
+    pub fn take_checkpoint(&mut self) -> Option<(ExtensionRef, Checkpoint)> {
+        // Another hide while a restore is starting must not lose its checkpoint.
+        if self.pending() {
+            return Some((self.project.clone()?, self.restore.take()?));
+        }
+        self.checkpoint()?;
         Some((
             self.live_project.clone()?,
             self.frame.as_mut()?.checkpoint.take()?,
@@ -421,6 +451,17 @@ impl Runtime {
                 ..Default::default()
             };
         }
+        let warm = draft.is_some()
+            && self.live.as_ref().is_some_and(|w| w.draft)
+            && self.live_project.as_ref().is_some_and(|old| {
+                old.id == p.id && old.version == p.version && old.permissions == p.permissions
+            });
+        if self.project.as_ref().is_some_and(|old| old != p) {
+            self.restore = None;
+        }
+        if warm && !check {
+            self.restore = self.frame.as_ref().and_then(|f| f.checkpoint.clone());
+        }
         self.project = Some(p.clone());
         self.next = None;
         self.error = None;
@@ -437,7 +478,7 @@ impl Runtime {
                     self.last_second = second(data);
                     self.panel.clone_from(&data.panel);
                     let mut first = Input::refresh("init");
-                    if let Some(state) = self.restore.take() {
+                    if let Some(state) = self.restore.clone() {
                         first.event = "resume";
                         first.restore = Some(state);
                     }
@@ -496,6 +537,7 @@ impl Runtime {
             let candidate = self.next.take();
             match reply {
                 Ok(Some(frame)) => {
+                    self.restore = None;
                     self.frame = Some(frame);
                     self.live = candidate;
                     self.live_project.clone_from(&self.project);
@@ -526,8 +568,26 @@ impl Runtime {
                     self.frame = Some(f);
                 }
                 Err(e) => {
-                    self.error = Some(e);
+                    // Only restart a previously healthy installed worker after transport
+                    // loss. Script diagnostics and failed candidate builds stay visible.
+                    let restart = e.file.is_empty()
+                        && self.live.as_ref().is_some_and(|w| !w.draft)
+                        && self
+                            .last_restart
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
+                    let saved = if restart && !self.pending() {
+                        self.take_checkpoint()
+                    } else {
+                        None
+                    };
                     self.live = None;
+                    if let Some((project, state)) = saved {
+                        self.last_restart = Some(Instant::now());
+                        self.restore(state);
+                        self.load(&project, data, false);
+                    } else {
+                        self.error = Some(e);
+                    }
                     break;
                 }
                 Ok(None) => break,
@@ -655,6 +715,7 @@ mod tests {
             live_project: Some(project),
             live: Some(Worker {
                 capture: false,
+                draft: false,
                 send,
                 replies,
                 stop: Default::default(),
@@ -693,5 +754,73 @@ mod tests {
         data.player = None;
         runtime.poll(&data);
         assert_eq!(next()["event"], "media");
+    }
+
+    #[test]
+    fn old_panel_clicks_cannot_address_a_reordered_button() {
+        let mut frame = Frame::default();
+        for key in ["previous", "toggle", "next"] {
+            frame.popup.push(WidgetNode {
+                kind: lattide_config::NodeKind::Button,
+                id: Some(lattide_config::WidgetId::parse(key).unwrap()),
+                ..Default::default()
+            });
+        }
+        let token = frame.button_token(false);
+        assert_ne!(frame.button_token(true), token);
+        frame.popup[1].text = "暂停".into();
+        assert_eq!(frame.button_token(false), token);
+        frame.generation += 1;
+        assert_ne!(frame.button_token(false), token);
+        frame.generation -= 1;
+        frame.popup.remove(0);
+        assert_ne!(frame.button_token(false), token);
+    }
+
+    #[test]
+    fn disconnect_restarts_once_from_a_committed_checkpoint_without_replaying_input() {
+        let mut runtime = Runtime::default();
+        let project = ExtensionRef::default();
+        let install = |r: &mut Runtime, diagnostic: Option<Diagnostic>| {
+            let (send, _requests) = mpsc::sync_channel(1);
+            let (tx, replies) = mpsc::sync_channel(1);
+            if let Some(e) = diagnostic {
+                tx.send(Err(e)).unwrap();
+            }
+            r.live = Some(Worker {
+                capture: true,
+                draft: false,
+                send,
+                replies,
+                stop: Default::default(),
+            });
+            r.live_project = Some(project.clone());
+            r.project = Some(project.clone());
+            r.frame = Some(Frame {
+                checkpoint: Some(Checkpoint::from_iter([("n".into(), 42.into())])),
+                ..Default::default()
+            });
+        };
+        let data = Data::default();
+        install(&mut runtime, None);
+        assert!(runtime.poll(&data).is_empty());
+        assert!(runtime.pending());
+        // A hide while restarting must still retain the last successful state.
+        assert_eq!(runtime.take_checkpoint().unwrap().1["n"], 42);
+        runtime.next = None;
+        install(&mut runtime, None);
+        assert!(runtime.poll(&data).is_empty());
+        assert!(runtime.error.is_some() && !runtime.pending());
+
+        let mut invalid = Runtime::default();
+        install(
+            &mut invalid,
+            Some(Diagnostic {
+                file: "popup".into(),
+                ..Diagnostic::new("脚本超时")
+            }),
+        );
+        invalid.poll(&data);
+        assert!(invalid.error.is_some() && !invalid.pending());
     }
 }

@@ -757,6 +757,11 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         drag: None,
         animate: true,
     };
+    let mut store = matches!(scope, scope::Scope::Desktop).then(|| {
+        let store = bar::Store::open(&lattide_config::path(), &m.config);
+        m.suspended = store.initial();
+        store
+    });
     let mut events = events::Events::new();
     let mut health = if matches!(scope, scope::Scope::Desktop) {
         health::Health::new()
@@ -893,6 +898,11 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         } else if bar_dirty {
             // A widget reply needs a shell pass, not desktop reconciliation.
             m.shell_layout();
+        }
+        if (refresh || bar_dirty)
+            && let Some(store) = store.as_mut()
+        {
+            store.sync(&m.config, m.bar.as_ref());
         }
         unsafe {
             MsgWaitForMultipleObjects(

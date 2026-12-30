@@ -13,16 +13,18 @@ pub enum WidgetPermission {
     MediaControl,
     Feed,
     Actions,
+    Storage,
 }
 
 impl WidgetPermission {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Desktop,
         Self::System,
         Self::Media,
         Self::MediaControl,
         Self::Feed,
         Self::Actions,
+        Self::Storage,
     ];
 
     pub fn validate(permissions: &[Self]) -> Result<(), String> {
@@ -45,6 +47,7 @@ impl WidgetPermission {
             Self::MediaControl => "media_control",
             Self::Feed => "feed",
             Self::Actions => "actions",
+            Self::Storage => "storage",
         }
     }
 }

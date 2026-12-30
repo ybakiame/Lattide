@@ -1,5 +1,5 @@
 mod custom;
-pub use custom::Suspended;
+pub use crate::widget::state::{Store, Suspended};
 mod feeds;
 mod spans;
 use crate::widget::{Gesture, builtin};

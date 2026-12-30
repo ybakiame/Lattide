@@ -52,6 +52,7 @@ pub(crate) fn permission(p: WidgetPermission) -> &'static str {
         MediaControl => "播放、暂停和切歌（需读取媒体）",
         Feed => "已授权来源与构建",
         Actions => "手势触发桌面动作",
+        Storage => "在本机保存实例状态（最多 4 KiB）",
     }
 }
 pub(crate) fn requested(p: &ExtensionRef) -> String {
@@ -351,6 +352,7 @@ impl Document {
                             WidgetPermission::System => "studio-system",
                             WidgetPermission::Feed => "studio-feed",
                             WidgetPermission::Actions => "studio-actions",
+                            WidgetPermission::Storage => "studio-storage",
                             WidgetPermission::Media => "studio-media",
                             WidgetPermission::MediaControl => "studio-media-control",
                         }),

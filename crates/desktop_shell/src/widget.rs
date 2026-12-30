@@ -1,6 +1,8 @@
 //! Data bindings shared by the native bar, panel and simulated previews.
 pub(crate) mod builtin;
 mod compile;
+#[cfg(any(windows, test))]
+pub mod state;
 pub mod tsx;
 pub use builtin::{builtin_sample, volume_step};
 use lattide_config::{CustomWidget, NodeKind, WidgetAction, WidgetNode};
