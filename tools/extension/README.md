@@ -36,6 +36,21 @@ cargo build --locked --workspace
 
 可发送 `{"event":"visibility","surface":"bar","panel":"popup"}` 模拟展开弹窗，传入 `"sidebar"` 模拟侧栏，传入 `null` 模拟关闭。发送 `{"event":"media","surface":"bar"}` 可检查媒体事件处理。命令行预览只响应输入，使用固定媒体样例，不订阅系统会话。
 
+### 监听开发目录
+
+运行 `lattide-ext watch <可信目录>`，首次编译和后续保存都会输出单行 JSON，新画面带 `revision`。以 Ctrl+C 停止。命令约每 350 毫秒比较一次清单、README、入口及其依赖的内容。没有变化时跳过编译。每次变更都重新解析依赖，未引用的文件不会加入工程。
+
+要同时测试点击和参数变化，运行 `lattide-ext watch tools/extension/examples/now-playing --events`。这种模式下标准输入关闭时退出。以下两行在模拟弹窗中按标识选择播放按钮。
+
+```jsonl
+{"event":"visibility","surface":"bar","panel":"popup"}
+{"event":"button","surface":"popup","buttonId":"toggle"}
+```
+
+`render --events` 同样支持 `buttonId`。若同时提供 `button`，优先使用标识。编辑器应持续读取输出，监听模式下源码变化和交互都可能产生画面。返回 `error` 时，`retained: true` 表示上一版仍在运行。修复并保存后会自动重试。
+
+新版本通过三个视图的首帧校验后才切换。工程 ID、版本和权限相同时保留预览状态、当前面板及仍有效的参数。发生改变时重新初始化。预览只使用模拟数据，不会替换桌面已授权的源码。要在桌面运行，请重新导入并核对授权。
+
 ## 当前媒体示例
 
 [听见](examples/now-playing/README.md) 通过公开 API 获取 Windows 当前媒体信息和播放状态。用 `lattide-ext render tools/extension/examples/now-playing` 预览固定样例。授权加入桌面后才能控制真实播放器。

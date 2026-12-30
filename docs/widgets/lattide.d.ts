@@ -53,6 +53,7 @@ interface WidgetData {
     player: WidgetPlayer | null;
     event: WidgetEvent;
     button: number;
+    buttonId: string | null;
 }
 
 /**
@@ -81,6 +82,7 @@ interface WidgetContext<
     readonly event: WidgetEvent;
     /** One-based button in depth-first display order, otherwise zero. */
     readonly button: number;
+    readonly buttonId: string | null;
     /** The view currently being rendered. */
     readonly surface: WidgetSurface;
     /** Declare automatic events in the bar view on each render. No call
@@ -107,7 +109,7 @@ type WidgetText = string | number | null | undefined | boolean | readonly Widget
 type WidgetGroupProps = WidgetStyle & { children?: WidgetChild };
 type WidgetTextProps = WidgetStyle & { children?: WidgetText };
 /** With an icon, children supply the accessible name instead of visible text. */
-type WidgetButtonProps = WidgetStyle & (
+type WidgetButtonProps = WidgetStyle & { id?: string } & (
     { icon: WidgetIcon; children: WidgetText } |
     { icon?: never; children?: WidgetText }
 ) & (
