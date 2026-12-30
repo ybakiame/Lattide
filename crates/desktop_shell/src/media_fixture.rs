@@ -103,7 +103,7 @@ fn roundtrip() -> windows::core::Result<()> {
                 && let Some(frame) = &runtime.frame
                 && frame.generation == generation
             {
-                assert_eq!(frame.popup[0].children[1].text, snapshot.title);
+                assert_eq!(frame.popup[0].children[0].children[1].text, snapshot.title);
                 runtime.event(&data, "button", "popup", button, true);
                 sent = true;
             }

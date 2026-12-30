@@ -155,3 +155,55 @@ fn render_stream_retains_state_and_never_forwards_actions() {
     );
     assert!(frames.iter().all(|f| f.get("action").is_none()));
 }
+
+#[test]
+#[ignore = "requires a sibling lattide-tsx executable"]
+fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
+    use std::{io::Write, process::Stdio};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/now-playing");
+    run(
+        root,
+        &["pack", source.to_str().unwrap(), "player.lattide"],
+        true,
+    );
+    run(root, &["install", "player.lattide", "installed"], true);
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_lattide-ext"))
+        .current_dir(root)
+        .args(["render", "installed/org.lattide.now-playing", "--events"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = cli.stdin.take().unwrap();
+    for button in 1..=3 {
+        writeln!(
+            input,
+            "{}",
+            serde_json::json!({"event":"button","surface":"popup","button":button})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let out = cli.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let frames: Vec<Value> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(frames.len(), 4);
+    for frame in frames {
+        assert_eq!(frame["bar"][0]["children"][1]["text"], "午后电台");
+        assert_eq!(frame["sidebar"], frame["popup"]);
+        let details = &frame["popup"][0]["children"];
+        assert_eq!(details[1]["text"], "沿海观察站");
+        assert_eq!(details[2]["children"][1]["text"], "1:12 / 3:46");
+        let buttons = &details[3]["children"];
+        assert_eq!(buttons[0]["icon"], "skip-back");
+        assert_eq!(buttons[1]["icon"], "pause");
+        assert_eq!(buttons[1]["text"], "暂停");
+        assert_eq!(buttons[2]["icon"], "skip-forward");
+        assert!(frame.get("media_command").is_none() && frame.get("action").is_none());
+    }
+}
