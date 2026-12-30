@@ -10,31 +10,29 @@ use std::{io::BufRead, rc::Rc};
 
 type Press = Rc<dyn Fn(u16)>;
 pub(crate) fn project(
-    nodes: Vec<WidgetNode>,
+    nodes: impl Fn() -> Vec<WidgetNode> + 'static,
     percent: Option<u8>,
     sample_cover: bool,
     press: impl Fn(u16) + 'static,
 ) -> AnyElement {
-    body(
+    live_body(
         nodes,
         signal(Data {
             percent,
             ..Default::default()
         }),
-        Some(Rc::new(press)),
-        true,
+        Rc::new(press),
         if sample_cover {
             Artwork::Sample
         } else {
             Artwork::Empty
         },
     )
-    .into_element()
 }
 
 pub(crate) fn preview(widget: CustomWidget) -> impl IntoElement {
     let sample = Data::sample_for(&widget);
-    body(widget.panel, signal(sample), None, false, Artwork::Empty)
+    body(widget.panel, signal(sample), None, None, Artwork::Empty)
 }
 
 pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
@@ -167,17 +165,21 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         })
     };
     let content = if widget.extension.is_some() {
+        // Bind gestures to the token of the mounted controls. A new token
+        // invalidates any gesture that started against a different player.
+        let token = computed(move || nodes.with(|(_, token)| *token));
         dynamic(move || {
-            let (current, button_token) = nodes.get();
-            let current = current.unwrap_or_default();
-            let press = press(button_token);
-            untracked(move || {
-                body(current, data, Some(press), true, Artwork::Live(art)).into_element()
-            })
+            let press = press(token.get());
+            live_body(
+                move || nodes.with(|(tree, _)| tree.clone().unwrap_or_default()),
+                data,
+                press,
+                Artwork::Live(art),
+            )
         })
         .into_element()
     } else {
-        body(widget.panel, data, Some(press(0)), false, Artwork::Empty).into_element()
+        body(widget.panel, data, Some(press(0)), None, Artwork::Empty).into_element()
     };
     view()
         .relative()
@@ -207,6 +209,13 @@ enum Artwork {
     Live(Signal<Option<ImageSrc>>),
 }
 impl Artwork {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Sample => "模拟媒体封面",
+            Self::Live(src) if src.with(Option::is_some) => "当前媒体封面",
+            _ => "暂无媒体封面",
+        }
+    }
     fn view(self) -> AnyElement {
         if let Self::Live(src) = self
             && let Some(src) = src.get()
@@ -259,8 +268,53 @@ impl Artwork {
     }
 }
 
+// Split changing values from the layout so a timer or a slider commit
+// does not replace the focused thumb, scroll position, or cover image.
+#[derive(Default, PartialEq)]
+struct Values {
+    labels: Vec<String>,
+    sliders: Vec<u8>,
+}
+
+impl Values {
+    fn extract(&mut self, nodes: &mut [WidgetNode]) {
+        use NodeKind::*;
+        for node in nodes {
+            match node.kind {
+                Text | Heading | Progress => self.labels.push(std::mem::take(&mut node.text)),
+                Slider => self.sliders.push(node.value.take().unwrap_or_default()),
+                _ => {}
+            }
+            self.extract(&mut node.children);
+        }
+    }
+}
+
+fn live_body(
+    nodes: impl Fn() -> Vec<WidgetNode> + 'static,
+    data: Signal<Data>,
+    press: Press,
+    art: Artwork,
+) -> AnyElement {
+    let frame = computed(move || {
+        let mut layout = nodes();
+        let mut values = Values::default();
+        values.extract(&mut layout);
+        (layout, values)
+    });
+    let layout = computed(move || frame.with(|(tree, _)| tree.clone()));
+    dynamic(move || {
+        let tree = layout.get();
+        untracked(|| body(tree, data, Some(press.clone()), Some(frame), art).into_element())
+    })
+    .into_element()
+}
+
+type Bindings = Memo<(Vec<WidgetNode>, Values)>;
+
 #[derive(Default)]
 struct Ordinal {
+    label: usize,
     button: u16,
     slider: u16,
 }
@@ -269,7 +323,7 @@ fn body(
     nodes: Vec<WidgetNode>,
     data: Signal<Data>,
     press: Option<Press>,
-    literal: bool,
+    bindings: Option<Bindings>,
     art: Artwork,
 ) -> impl IntoElement {
     let mut ordinal = Ordinal::default();
@@ -285,7 +339,7 @@ fn body(
             node,
             data,
             press.clone(),
-            literal,
+            bindings,
             art,
             &mut ordinal,
         ));
@@ -302,7 +356,7 @@ fn render(
     node: WidgetNode,
     data: Signal<Data>,
     press: Option<Press>,
-    literal: bool,
+    bindings: Option<Bindings>,
     art: Artwork,
     ordinal: &mut Ordinal,
 ) -> AnyElement {
@@ -311,21 +365,28 @@ fn render(
     let bg = color(node.style.background);
     let radius = f32::from(node.style.radius);
     let gap = f32::from(node.style.gap);
-    let t = node.text;
-    let value = if literal {
-        t.parse::<u8>().ok().filter(|n| *n <= 100)
+    let literal = bindings.is_some();
+    let slot = ordinal.label;
+    let content = if matches!(node.kind, Text | Heading | Progress) {
+        ordinal.label += 1;
+        bindings.map(|frame| {
+            computed(move || frame.with(|(_, v)| v.labels.get(slot).cloned().unwrap_or_default()))
+        })
     } else {
         None
     };
+    let value = move || {
+        content
+            .and_then(|s| s.with(|t| t.parse::<u8>().ok().filter(|n| *n <= 100)))
+            .or_else(|| data.with(|d| d.percent))
+    };
     let label = move || {
         if literal && node.kind == Progress {
-            value
-                .or_else(|| data.with(|d| d.percent))
-                .map_or_else(|| "—".into(), |n| format!("{n}%"))
+            value().map_or_else(|| "—".into(), |n| format!("{n}%"))
         } else if literal {
-            t.clone()
+            content.map_or_else(|| node.text.clone(), |s| s.get())
         } else {
-            data.with(|d| d.format(&t))
+            data.with(|d| d.format(&node.text))
         }
     };
     let ink = move || fg.unwrap_or_else(|| palette().text);
@@ -350,7 +411,7 @@ fn render(
                 let fixed = matches!(child.kind, Icon | Cover)
                     || child.icon.is_some()
                     || (has_slider && child.kind == Text && !child.truncate);
-                let item = render(child, data, press.clone(), literal, art, ordinal);
+                let item = render(child, data, press.clone(), bindings, art, ordinal);
                 if node.kind == Row && !fixed {
                     root = root.child(view().flex_1().min_w(px(0.)).child(item));
                 } else {
@@ -375,16 +436,21 @@ fn render(
                         .h(px(6.))
                         .rounded(px(3.))
                         .bg(move || palette().hairline)
-                        .child(view().h_full().rounded(px(3.)).bg(accent).w(move || {
-                            relative(
-                                data.with(|d| f32::from(value.or(d.percent).unwrap_or(0)) / 100.),
-                            )
-                        })),
+                        .child(
+                            view()
+                                .h_full()
+                                .rounded(px(3.))
+                                .bg(accent)
+                                .w(move || relative(f32::from(value().unwrap_or(0)) / 100.)),
+                        ),
                 );
         }
         Cover => {
             root = root
                 .test_id("widget-cover")
+                .role(AccessibilityRole::Image)
+                .accessible(true)
+                .optional_label(move || Some(art.label().into()))
                 .size(px(72.))
                 .flex_shrink_0()
                 .overflow_hidden()
@@ -395,7 +461,15 @@ fn render(
             let index = ordinal.slider;
             let name = label();
             let disabled = node.disabled || press.is_none() || !literal;
-            let current = signal(f64::from(node.value.unwrap_or(0)));
+            let committed = computed(move || {
+                bindings
+                    .and_then(|frame| {
+                        frame.with(|(_, v)| v.sliders.get(usize::from(index - 1)).copied())
+                    })
+                    .or(node.value)
+                    .unwrap_or_default()
+            });
+            let current = nsh_core::element::linked_signal(move || f64::from(committed.get()));
             let slider = ::ui::slider(
                 (0., 100., 1.),
                 move || current.get(),
@@ -415,6 +489,9 @@ fn render(
             );
             root = root
                 .w_full()
+                // Keep the entire thumb and its focus ring inside the panel
+                // at 0 and 100, even when the slider fills a narrow row.
+                .px(px(12.))
                 .role(AccessibilityRole::Group)
                 .test_id(&format!("widget-slider-{}", node.id.unwrap().as_str()))
                 .child(slider);
@@ -521,19 +598,30 @@ mod tests {
             .into_element()
     }
     fn controls() -> impl IntoElement {
-        let nodes = serde_json::from_str(
+        let nodes: Vec<WidgetNode> = serde_json::from_str(
             r#"[
             {"kind":"cover"},
             {"kind":"slider","id":"locked","text":"不可用","value":10,"disabled":true},
             {"kind":"slider","id":"position","text":"播放进度","value":40},
-            {"kind":"slider","id":"volume","text":"播放器音量","value":35}
+            {"kind":"slider","id":"volume","text":"播放器音量","value":35},
+            {"kind":"text","text":"commit 0"}
         ]"#,
         )
         .unwrap();
-        let last = signal(0_u16);
-        view()
-            .child(project(nodes, None, false, move |v| last.set(v)))
-            .child(text(move || format!("commit {}", last.get())))
+        let frame = signal(nodes);
+        project(
+            move || frame.get(),
+            None,
+            false,
+            move |input| {
+                let mut nodes = frame.get_untracked();
+                let index = usize::from(input & 255);
+                let value = (input >> 8) as u8 - 1;
+                nodes[index].value = Some(value);
+                nodes.last_mut().unwrap().text = format!("commit {input}");
+                frame.set(nodes);
+            },
+        )
     }
     #[test]
     fn keyboard_skips_disabled_sliders_and_commits_to_the_focused_control() {
@@ -547,10 +635,16 @@ mod tests {
         app.wait_for_within("id:widget-cover-fallback", wait)
             .unwrap();
         app.press_key("tab").unwrap();
-        for (key, index, value) in [("right", 2, 41), ("end", 3, 100)] {
-            app.press_key(key).unwrap();
-            app.wait_for_within(&format!("commit {}", slider_input(index, value)), wait)
-                .unwrap();
+        for (index, keys) in [
+            (2, [("right", 41), ("right", 42), ("left", 41)]),
+            (3, [("end", 100), ("home", 0), ("right", 1)]),
+        ] {
+            for (key, value) in keys {
+                app.press_key(key).unwrap();
+                assert_eq!(app.screen().count("role:adjustable").unwrap(), 3);
+                app.wait_for_within(&format!("commit {}", slider_input(index, value)), wait)
+                    .unwrap();
+            }
             app.press_key("tab").unwrap();
         }
     }
@@ -558,7 +652,7 @@ mod tests {
     #[component]
     fn NarrowPanel() -> impl IntoElement {
         nsh_core::element::desktop::window().id("main").content(|| {
-            let nodes = serde_json::from_str(r#"[{"kind":"row","style":{"gap":12},"children":[
+            let nodes: Vec<WidgetNode> = serde_json::from_str(r#"[{"kind":"row","style":{"gap":12},"children":[
                 {"kind":"cover","style":{"radius":12}},
                 {"kind":"column","children":[
                     {"kind":"heading","truncate":true,"text":"这是一个很长很长很长的曲目标题 · 现场版 · Long session title"},
@@ -566,7 +660,7 @@ mod tests {
                 ]}
             ]}]"#).unwrap();
             let image = signal(None);
-            view().child(body(nodes,signal(Data::default()),None,true,Artwork::Live(image)))
+            view().child(live_body(move ||nodes.clone(),signal(Data::default()),Rc::new(|_| {}),Artwork::Live(image)))
                 .child(view().test_id("load-art").on_press(move || {
                     image.set(Some(ImageSrc::rgba(EDGE,EDGE,vec![255; (EDGE*EDGE*4) as usize])));
                 }).child(text("Load")))
@@ -584,6 +678,7 @@ mod tests {
             cfg.viewport = Size::new(px(240.), px(210.));
             let mut app = nsh_testing::Headless::start(cfg).unwrap();
             app.wait_for("id:widget-cover-fallback").unwrap();
+            app.wait_for("role:image[暂无媒体封面]").unwrap();
             let title = "id:widget-text >> nth=0";
             let before = app.screen().layout(title).unwrap().unwrap().bounds;
             assert!(
@@ -594,6 +689,7 @@ mod tests {
             );
             app.press("id:load-art").unwrap();
             app.wait_for("id:widget-cover-image").unwrap();
+            app.wait_for("role:image[当前媒体封面]").unwrap();
             assert_eq!(app.screen().layout(title).unwrap().unwrap().bounds, before);
             assert_eq!(
                 app.screen()

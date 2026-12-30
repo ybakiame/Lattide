@@ -254,6 +254,22 @@ impl Preview {
             .child(tab("tsx-show-sidebar", "侧栏", 2))
     }
     pub(super) fn canvas(self, p: impl Fn() -> ExtensionRef + Copy + 'static) -> impl IntoElement {
+        let selected = computed(move || {
+            let n = self.surface.get();
+            self.frame.with(|frame| {
+                frame.as_ref().map(|frame| {
+                    if n == 2 && !frame.sidebar.is_empty() {
+                        2
+                    } else if n > 0 && !frame.popup.is_empty() {
+                        1
+                    } else if n > 0 && !frame.sidebar.is_empty() {
+                        2
+                    } else {
+                        0
+                    }
+                })
+            })
+        });
         view()
             .gap_3()
             .child(
@@ -264,21 +280,19 @@ impl Preview {
                     .border_color(move || palette().hairline)
                     .bg(move || palette().panel)
                     .child(dynamic(move || {
-                        let n = self.surface.get();
-                        if let Some(frame) = self.frame.get() {
-                            let surface = if n == 2 && !frame.sidebar.is_empty() {
-                                2
-                            } else if n > 0 && !frame.popup.is_empty() {
-                                1
-                            } else if n > 0 && !frame.sidebar.is_empty() {
-                                2
-                            } else {
-                                0
+                        if let Some(surface) = selected.get() {
+                            let nodes = move || {
+                                self.frame.with(|frame| {
+                                    frame
+                                        .as_ref()
+                                        .map(|f| match surface {
+                                            1 => f.popup.clone(),
+                                            2 => f.sidebar.clone(),
+                                            _ => f.bar.clone(),
+                                        })
+                                        .unwrap_or_default()
+                                })
                             };
-                            let nodes = [frame.bar, frame.popup, frame.sidebar]
-                                .into_iter()
-                                .nth(surface)
-                                .unwrap();
                             let sample = filtered(&p(), &self.sample.get());
                             let percent = sample.percent;
                             return untracked(|| {

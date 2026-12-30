@@ -289,9 +289,15 @@ fn preview_player(path: &std::path::Path, wait: Duration) {
         app.wait_for_within(volume, wait).unwrap();
         if surface == "id:tsx-show-popup" {
             app.wait_for_within("1:12 / 3:46", wait).unwrap();
+            let thumbs = [position, volume].map(|id| app.screen().id(id).unwrap());
             app.drag(position, Point::new(px(520.), px(0.)), Default::default())
                 .unwrap();
             app.wait_for_within("3:46 / 3:46", wait).unwrap();
+            assert_eq!(
+                thumbs,
+                [position, volume].map(|id| app.screen().id(id).unwrap()),
+                "updating the time must preserve panel controls"
+            );
             app.drag(volume, Point::new(px(520.), px(0.)), Default::default())
                 .unwrap();
         }
