@@ -34,6 +34,8 @@ cargo build --locked --workspace
 
 第一条点击弹窗的第一个按钮，第二条修改目标并刷新。侧栏和弹窗共享计数，参数按清单校验，动作请求会被丢弃。重启命令会清空预览状态。事件名和编号见[扩展 API](../../docs/tsx.md#数据事件和权限)。
 
+可发送 `{"event":"visibility","surface":"bar","panel":"popup"}` 模拟展开弹窗，传入 `"sidebar"` 模拟侧栏，传入 `null` 模拟关闭。发送 `{"event":"media","surface":"bar"}` 可检查媒体事件处理。命令行预览只响应输入，使用固定媒体样例，不订阅系统会话。
+
 ## 当前媒体示例
 
 [听见](examples/now-playing/README.md) 通过公开 API 获取 Windows 当前媒体信息和播放状态。用 `lattide-ext render tools/extension/examples/now-playing` 预览固定样例。授权加入桌面后才能控制真实播放器。

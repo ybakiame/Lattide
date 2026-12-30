@@ -6,7 +6,8 @@ declare namespace JSX {
 }
 
 type WidgetSurface = "bar" | "popup" | "sidebar";
-type WidgetEvent = "init" | "tick" | "render" | "click" | "middle" | "right"
+type WidgetSubscription = "media" | "visibility" | "tick";
+type WidgetEvent = WidgetSubscription | "init" | "resume" | "render" | "click" | "middle" | "right"
     | "scroll_up" | "scroll_down" | "button";
 type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "center"
     | "overview" | "settings" | "shortcuts" | "toggle_effects" | "width"
@@ -35,6 +36,7 @@ interface WidgetData {
     percent: number | null;
     status: string;
     script: string;
+    panel: "popup" | "sidebar" | null;
     state: boolean;
     workspace: number;
     windows: number;
@@ -81,6 +83,9 @@ interface WidgetContext<
     readonly button: number;
     /** The view currently being rendered. */
     readonly surface: WidgetSurface;
+    /** Declare automatic events in the bar view on each render. No call
+     * defaults to tick. An empty call disables all automatic events. */
+    subscribe(...events: WidgetSubscription[]): void;
     /** Request one allowed action during a gesture. Requires local authorization. */
     request(action: WidgetAction): void;
     /** One gesture may request one action. Requires media and media_control. */
