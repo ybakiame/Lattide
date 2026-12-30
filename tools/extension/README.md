@@ -34,10 +34,14 @@ cargo build --locked --workspace
 
 第一条点击弹窗的第一个按钮，第二条修改目标并刷新。侧栏和弹窗共享计数，参数按清单校验，动作请求会被丢弃。重启命令会清空预览状态。事件名和编号见[扩展 API](../../docs/tsx.md#数据事件和权限)。
 
+## 当前媒体示例
+
+[听见](examples/now-playing/README.md) 通过公开 API 获取 Windows 当前媒体信息和播放状态。用 `lattide-ext render tools/extension/examples/now-playing` 预览固定样例。授权加入桌面后才能控制真实播放器。
+
 ## 工程约定
 
 - [默认模板](template/index.tsx) 提供一个时钟。查看[控制中心示例](examples/control-center/index.tsx)了解如何复用子组件、导入 TS 工具函数和读取参数。可直接运行 `./target/debug/lattide-ext preview tools/extension/examples/control-center`。
-- [manifest.toml](examples/control-center/manifest.toml) 必须指定小写域名形式的 ID、名称、语义化版本、整数 `api = 2` 及 `entry = "index.tsx"`。可选的 `permissions` 数组接受 desktop、system、media、feed、actions，仅声明需求。可选的 `[[settings]]` 使用[组件参数](../../docs/widgets.md#组件设置)的字段和校验规则。用户授权、实例值和状态不能写入清单。
+- [manifest.toml](examples/control-center/manifest.toml) 必须指定小写域名形式的 ID、名称、语义化版本、整数 `api = 2` 及 `entry = "index.tsx"`。可选的 `permissions` 数组接受 desktop、system、media、media_control（需 media）、feed、actions，仅声明需求。可选的 `[[settings]]` 使用[组件参数](../../docs/widgets.md#组件设置)的字段和校验规则。用户授权、实例值和状态不能写入清单。
 - 入口默认导出同步函数。预览传入 `surface`、`data`、`settings`、`state`、`event`、`button`、`request` 和 `ui`。从 `ui` 解构 Row、Column、List、Label、Heading、Button、Divider、Icon、Progress。默认首帧只触发初始化与重绘。对三个视图分别返回合适内容。
 - 只支持包内相对静态导入，写明 .ts 或 .tsx。使用正斜杠，文件名由 ASCII 字母、数字、点、连字符与下划线组成，避免隐藏文件、系统保留名和大小写冲突。包内路径最多 180 字节、12 段，每段最多 80 字节。禁止目录链接、动态导入、require、import.meta 和外部依赖。
 - .lattide 是根目录直接含清单的 ZIP。打包仅收录清单、可选的 README.md 和从入口静态引用的 UTF-8 源码。请检查这些文件中是否有私人信息。安装拒绝额外条目。至多 128 个文件，单文件 128 KiB，解压合计 1 MiB，压缩包 2 MiB，编译结果 256 KiB。

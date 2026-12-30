@@ -56,7 +56,7 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | --- | --- |
 | `Row`、`Column`、`List` | 横排、竖排、带分隔线的列表。文字要放在文字组件里 |
 | `Label`、`Heading` | 显示文字和数字 |
-| `Button` | 用 `onPress` 处理同步回调，或用 `action="overview"` 请求动作。两者只能选一个 |
+| `Button` | 用 `onPress` 处理同步回调，或用 `action="overview"` 请求动作。两者只能选一个。使用 `<Button icon="play" onPress={play}>播放</Button>` 时只显示图标，子文本提供无障碍名称 |
 | `Icon`、`Divider` | 用 `name="clock"` 选择图标，用 `<Divider />` 分隔内容。图标名见类型声明 |
 | `Progress` | 用 `value={65}` 设置 0–100 的整数进度。省略值时使用数据源的百分比 |
 
@@ -70,7 +70,8 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | --- | --- |
 | `desktop` | 当前工作区 `workspace`、窗口数 `windows` 和活动窗口标题 `title` |
 | `system` | `cpu`、`memory`、`volume` |
-| `media` | 正在播放的媒体信息 `media` |
+| `media` | 媒体显示文字 `data.media` 与当前播放器 `data.player` |
+| `media_control` | 通过手势控制当前播放器，需同时声明 `media` |
 | `feed` | 构建状态 `build` 和组件来源的 `value`、`detail`、`status`、`percent`。来源还需在本机单独授权，见[本地数据源](widget-feeds.md) |
 | `actions` | 在用户手势中请求[允许的桌面动作](widgets.md#编排和分享)，例如打开概览或切换工作区 |
 
@@ -80,6 +81,14 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 - `event` 包括初始化 `init`、约每 500 毫秒一次的 `tick`、顶栏手势 `click`、`right`、`middle`、`scroll_up`、`scroll_down`，以及按钮事件 `button`。按钮按当前视图中的显示顺序从 1 编号，其他事件的 `button` 为 0。
 - `state` 是实例独有的 JSON 对象，初始为 `{}`。只有收到事件的视图能提交状态变化。其他视图和按钮回调后的重绘收到 `render`，读取更新后的状态。请把状态变化放在事件处理代码里。
 - 关闭面板会保留计数。停用组件、移出顶栏、替换宿主或退出管理器会丢失内存状态。全局变量不能用来保存跨事件数据。
+
+### 当前媒体与播放控制
+
+[听见](../tools/extension/examples/now-playing/index.tsx) 在顶栏显示简短标题，弹窗与侧栏共享播放器快照。工作台和命令行预览使用固定样例，点击播放控件不会改变样例或系统播放器。
+
+- `data.player` 在无权限、无曲目或无播放中或已暂停会话时为 `null`。可用时含 `title`、`artist`（可能为空）、`playing`。不要拆分 `data.media` 获取作者。
+- `positionMs` 和 `durationMs` 使用相对开始时间的毫秒数。无有效范围时均为 `null`。播放中由宿主按系统时间线、更新时间和速率估算，暂停时停止推进。
+- 根据 `canPrevious`、`canToggle`、`canNext` 决定显示哪些按钮。通过 `onPress={() => controlMedia("toggle")}` 请求播放或暂停，另有 `"previous"` 与 `"next"`。与 `request` 共用单次手势限额，无需 `actions`。桌面只操作当前 Windows 媒体会话，会话、曲目或能力变化会使旧请求失效。指令没有同步回执，界面以接下来的快照为准。
 
 ## 分享与版本
 
