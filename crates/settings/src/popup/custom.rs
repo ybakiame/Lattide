@@ -41,29 +41,32 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     };
     let data = signal(Data::default());
     let nodes = signal((None::<Vec<WidgetNode>>, 0usize));
-    let (tx, rx) = std::sync::mpsc::sync_channel::<PanelData>(1);
+    let (tx, mut rx) = tokio::sync::watch::channel::<Option<PanelData>>(None);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             let Ok(value) = serde_json::from_str(&line) else {
                 break;
             };
-            if tx.send(value).is_err() {
+            if tx.send(Some(value)).is_err() {
                 break;
             }
         }
     });
     let dismiss = win.clone();
-    set_interval(Duration::from_millis(60), move || match rx.try_recv() {
-        Ok(value) => {
+    // Wake the UI only on a new frame. A slow panel skips superseded frames.
+    spawn(async move {
+        while rx.changed().await.is_ok() {
+            let Some(value) = rx.borrow_and_update().clone() else {
+                continue;
+            };
             data.set(value.data);
             let frame = (value.nodes, value.media_token);
             if nodes.get_untracked() != frame {
                 nodes.set(frame)
             }
         }
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => dismiss.close(),
-        _ => {}
+        dismiss.close();
     });
     let dismiss = win.clone();
     on_key_with(

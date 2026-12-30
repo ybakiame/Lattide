@@ -6,7 +6,10 @@ use lattide_config::{CustomWidget, WidgetId};
 use std::{
     io::Write,
     process::Stdio,
-    sync::mpsc::{SyncSender, sync_channel},
+    sync::{
+        Arc, Mutex,
+        mpsc::{SyncSender, sync_channel},
+    },
 };
 pub(super) const BUTTON: u32 = WM_APP + 0x344;
 
@@ -19,17 +22,23 @@ pub fn panel_button(owner: usize, generation: usize, index: u16, media_token: us
 }
 struct Stream {
     definition: CustomWidget,
-    sender: SyncSender<Data>,
+    sender: SyncSender<()>,
+    pending: Arc<Mutex<Option<Data>>>,
     last: Option<Data>,
 }
 impl Stream {
     fn new(definition: CustomWidget, child: &mut Child) -> std::io::Result<Self> {
-        let (sender, rx) = sync_channel::<Data>(1);
+        let (sender, rx) = sync_channel(1);
+        let pending = Arc::new(Mutex::new(None));
+        let reader = pending.clone();
         let mut pipe = child.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
         std::thread::Builder::new()
             .name("widget-view".into())
             .spawn(move || {
-                for data in rx {
+                for () in rx {
+                    let Some(data) = reader.lock().unwrap().take() else {
+                        continue;
+                    };
                     if serde_json::to_writer(&mut pipe, &data).is_err()
                         || pipe.write_all(b"\n").is_err()
                     {
@@ -40,11 +49,16 @@ impl Stream {
         Ok(Self {
             definition,
             sender,
+            pending,
             last: None,
         })
     }
     fn publish(&mut self, data: &Data) {
-        if self.last.as_ref() != Some(data) && self.sender.try_send(data.clone()).is_ok() {
+        if self.last.as_ref() != Some(data) {
+            // A blocked pipe must never hold up the manager or queue stale frames.
+            if self.pending.lock().unwrap().replace(data.clone()).is_none() {
+                let _ = self.sender.try_send(());
+            }
             self.last = Some(data.clone());
         }
     }
