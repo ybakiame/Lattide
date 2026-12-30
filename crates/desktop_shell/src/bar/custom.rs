@@ -83,26 +83,18 @@ impl Instance {
             .map_or(0, |frame| frame.button_token(pinned))
     }
 
-    pub(super) fn panel_data(&self, pinned: bool) -> Option<PanelData> {
+    pub(super) fn panel_data(
+        &self,
+        pinned: bool,
+        read_cover: impl FnOnce(u64) -> Option<crate::widget::cover::Cover>,
+    ) -> Option<PanelData> {
         if self.compiled {
             let frame = self.tsx.frame.as_ref()?;
             Some(PanelData {
                 reuse_cover: false,
-                cover: if self
-                    .data
-                    .player
-                    .as_ref()
-                    .is_some_and(|p| p.generation == frame.generation)
-                    && !lattide_config::WidgetNode::of_kind(
-                        frame.panel(pinned),
-                        lattide_config::NodeKind::Cover,
-                    )
-                    .is_empty()
-                {
-                    media_widget::cover(frame.generation)
-                } else {
-                    None
-                },
+                cover: frame
+                    .cover_generation(pinned, &self.data)
+                    .and_then(read_cover),
                 button_token: self.button_token(pinned),
                 data: Data {
                     percent: self.data.percent,

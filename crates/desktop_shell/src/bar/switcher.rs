@@ -194,11 +194,10 @@ impl Bar {
                     w.panel == stream.definition.panel && w.name == stream.definition.name
                 })
             {
-                if let Some(data) = instance.panel_data(index == 3) {
-                    artwork |= data.nodes.as_ref().is_some_and(|nodes| {
-                        !lattide_config::WidgetNode::of_kind(nodes, lattide_config::NodeKind::Cover)
-                            .is_empty()
-                    });
+                if let Some(data) = instance.panel_data(index == 3, |generation| {
+                    artwork = true;
+                    media_widget::cover(generation)
+                }) {
                     stream.publish(&data);
                 } else {
                     self.detach(index);

@@ -52,6 +52,18 @@ impl Frame {
             &self.bar
         }
     }
+    /// Only the visible surface and a permission-filtered snapshot may
+    /// keep the media reader alive, including while artwork is pending.
+    pub fn cover_generation(&self, pinned: bool, filtered: &Data) -> Option<u64> {
+        fn has_cover(nodes: &[WidgetNode]) -> bool {
+            nodes
+                .iter()
+                .any(|n| n.kind == lattide_config::NodeKind::Cover || has_cover(&n.children))
+        }
+        let generation = filtered.player.as_ref()?.generation;
+        (generation != 0 && self.generation == generation && has_cover(self.panel(pinned)))
+            .then_some(generation)
+    }
     /// Invalidate delayed ordinal clicks on repin, control changes or player replacement.
     /// Progress-only updates leave the token intact.
     pub fn button_token(&self, pinned: bool) -> usize {
@@ -703,6 +715,34 @@ mod tests {
         assert_eq!(d.player, sample.player);
         assert_eq!((d.title, d.media), (sample.title, sample.media));
         assert_eq!((d.windows, d.workspace, d.percent), (3, 1, None));
+    }
+
+    #[test]
+    fn artwork_follows_visible_panel_permissions_and_live_generation() {
+        let mut data = Data::sample("player");
+        data.player.as_mut().unwrap().generation = 7;
+        let mut project = ExtensionRef::default();
+        let mut frame = Frame {
+            generation: 7,
+            popup: serde_json::from_str(r#"[{"kind":"row","children":[{"kind":"cover"}]}]"#)
+                .unwrap(),
+            sidebar: serde_json::from_str(r#"[{"kind":"text","text":"summary"}]"#).unwrap(),
+            ..Default::default()
+        };
+        let read = |frame: &Frame, project: &ExtensionRef, pinned| {
+            frame.cover_generation(pinned, &filtered(project, &data))
+        };
+        assert_eq!(read(&frame, &project, false), None);
+        project.permissions.push(Permission::Media);
+        assert_eq!(read(&frame, &project, false), Some(7));
+        assert_eq!(read(&frame, &project, true), None);
+        frame.sidebar.clear();
+        assert_eq!(read(&frame, &project, true), Some(7));
+        frame.generation = 6;
+        assert_eq!(read(&frame, &project, false), None);
+        frame.generation = 7;
+        project.permissions.clear();
+        assert_eq!(read(&frame, &project, false), None);
     }
 
     #[test]
