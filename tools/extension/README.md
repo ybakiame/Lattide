@@ -1,0 +1,48 @@
+# Lattide 扩展开发工具
+
+在仓库根目录构建。将 `lattide-ext` 和 `lattide-tsx` 放在一起，Windows 文件名带 `.exe` 后缀。工作台和桌面管理器也使用这两个程序。
+
+```sh
+cargo build --locked --workspace
+./target/debug/lattide-ext new .tmp/clock org.example.clock
+./target/debug/lattide-ext check .tmp/clock
+./target/debug/lattide-ext compile .tmp/clock
+./target/debug/lattide-ext render .tmp/clock
+./target/debug/lattide-ext pack .tmp/clock .tmp/clock.lattide
+./target/debug/lattide-ext install .tmp/clock.lattide .tmp/installed
+```
+
+要在桌面使用，请在组件库选择「导入组件」，打开 `.lattide` 或目录中的 `manifest.toml`。参见[工作台与授权](../../docs/tsx.md)。
+
+## 外部编辑器
+
+将可执行文件目录加入 PATH 后，可在 VS Code 的任务中用 `process` 类型启动 `lattide-ext`，参数为 `["check", "${workspaceFolder}"]` 或 `["render", "${workspaceFolder}"]`。将扩展目录作为工作区根目录。渲染建议手动触发。
+
+- `check` 显示构建摘要。`compile` 成功时标准输出为单行 JSON，含 `extension`（id、version、revision、permissions）和编译后的 `module`。失败返回非零退出码，标准输出含 `error`、`file`、`line`、`column`。语法错误行列从 1 起，列按 UTF-16 计数。缺少定位信息时使用首行首列。
+- `render` 和 `preview` 输出顶栏、弹窗和侧栏的首帧 JSON 节点，使用模拟数据和默认参数。**只对可信源码执行。** QuickJS 独立进程使用当前用户权限，没有系统级权限沙箱。预览不会执行桌面动作。
+- 这四个命令可用 `-` 代替目录，从标准输入读取 JSON 对象，键为包内相对路径，值为文件全文。适用于未保存的编辑器缓冲区，请只传工程所用的文件。
+- `new`、`pack`、`install` 拒绝覆盖已有目标。`install` 将源码解包到指定根目录下以扩展 ID 命名的子目录，不会添加桌面实例或授权。检查和安装均不运行扩展脚本。
+
+### 交互预览
+
+运行 `lattide-ext render <可信目录> --events` 后，先读取标准输出中的一行首帧。之后每次向标准输入写入一行 JSON，读取一行更新后的画面。关闭输入结束进程。此模式用目录读取源码，标准输入专供事件。以下两行可用[潮汐计数](../../docs/widgets/pulse/index.tsx)验证。
+
+```jsonl
+{"event":"button","surface":"popup","button":1}
+{"event":"render","surface":"sidebar","settings":{"target":12}}
+```
+
+第一条点击弹窗的第一个按钮，第二条修改目标并刷新。侧栏和弹窗共享计数，参数按清单校验，动作请求会被丢弃。重启命令会清空预览状态。事件名和编号见[扩展 API](../../docs/tsx.md#数据事件和权限)。
+
+## 工程约定
+
+- [默认模板](template/index.tsx) 提供一个时钟。查看[控制中心示例](examples/control-center/index.tsx)了解如何复用子组件、导入 TS 工具函数和读取参数。可直接运行 `./target/debug/lattide-ext preview tools/extension/examples/control-center`。
+- [manifest.toml](examples/control-center/manifest.toml) 必须指定小写域名形式的 ID、名称、语义化版本、整数 `api = 2` 及 `entry = "index.tsx"`。可选的 `permissions` 数组接受 desktop、system、media、feed、actions，仅声明需求。可选的 `[[settings]]` 使用[组件参数](../../docs/widgets.md#组件设置)的字段和校验规则。用户授权、实例值和状态不能写入清单。
+- 入口默认导出同步函数。预览传入 `surface`、`data`、`settings`、`state`、`event`、`button`、`request` 和 `ui`。从 `ui` 解构 Row、Column、List、Label、Heading、Button、Divider、Icon、Progress。默认首帧只触发初始化与重绘。对三个视图分别返回合适内容。
+- 只支持包内相对静态导入，写明 .ts 或 .tsx。使用正斜杠，文件名由 ASCII 字母、数字、点、连字符与下划线组成，避免隐藏文件、系统保留名和大小写冲突。包内路径最多 180 字节、12 段，每段最多 80 字节。禁止目录链接、动态导入、require、import.meta 和外部依赖。
+- .lattide 是根目录直接含清单的 ZIP。打包仅收录清单、可选的 README.md 和从入口静态引用的 UTF-8 源码。请检查这些文件中是否有私人信息。安装拒绝额外条目。至多 128 个文件，单文件 128 KiB，解压合计 1 MiB，压缩包 2 MiB，编译结果 256 KiB。
+- `check` 检查清单、依赖和 NSH 构建。完整 TypeScript 类型检查、运行时返回值和系统服务不在静态检查范围内。
+
+## 验证
+
+构建工作区后，运行 `cargo test --locked -p lattide-ext -- --include-ignored` 覆盖真实宿主往返。

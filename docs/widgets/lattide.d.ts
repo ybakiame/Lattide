@@ -1,4 +1,4 @@
-// Lattide widget API 1. Include this file in your TypeScript project with
+// Lattide widget API 2. Include this file in your TypeScript project with
 // "jsx": "preserve" and "lib": ["ES2022"]. No imports are needed in the widget.
 declare namespace JSX {
     interface Element { readonly __widgetNode: unique symbol }
@@ -41,8 +41,9 @@ interface WidgetData {
 }
 
 /**
- * Default export of each .tsx file is a synchronous function receiving this object.
+ * Default export of index.tsx is a synchronous function receiving this object.
  * Example with WidgetContext<{count?: number}>:
+ *   const { Button } = ui
  *   state.count ??= 0
  *   return <Button onPress={() => { state.count = (state.count ?? 0) + 1 }}>
  *     Clicks: {state.count}
@@ -52,8 +53,9 @@ interface WidgetContext<
     State extends object = Record<string, unknown>,
     Settings extends object = Record<string, string | number | boolean | undefined>
 > {
+    readonly ui: Readonly<WidgetUI>;
     readonly data: Readonly<WidgetData>;
-    /** Resolved per-instance settings from [[widget.settings]]. The second
+    /** Resolved per-instance settings from [[settings]]. The second
      * generic parameter describes their keys, e.g. WidgetContext<{}, {target: number}>.
      * Changes refresh the views without replacing the shared state. */
     readonly settings: Readonly<Settings>;
@@ -89,14 +91,16 @@ type WidgetButtonProps = WidgetTextProps & (
     { action?: never; onPress: () => void }
 );
 
-declare function Row(props: WidgetGroupProps): JSX.Element;
-declare function Column(props: WidgetGroupProps): JSX.Element;
-declare function List(props: WidgetGroupProps): JSX.Element;
-declare function Label(props: WidgetTextProps): JSX.Element;
-declare function Heading(props: WidgetTextProps): JSX.Element;
-/** Choose an action or a synchronous callback. */
-declare function Button(props: WidgetButtonProps): JSX.Element;
-declare function Divider(props: WidgetStyle): JSX.Element;
-declare function Icon(props: WidgetStyle & { name: WidgetIcon }): JSX.Element;
-/** Integer from 0 through 100. Omit or pass null to use data.percent. */
-declare function Progress(props: WidgetStyle & { value?: number | null }): JSX.Element;
+interface WidgetUI {
+    Row(props: WidgetGroupProps): JSX.Element;
+    Column(props: WidgetGroupProps): JSX.Element;
+    List(props: WidgetGroupProps): JSX.Element;
+    Label(props: WidgetTextProps): JSX.Element;
+    Heading(props: WidgetTextProps): JSX.Element;
+    /** Choose an action or a synchronous callback. */
+    Button(props: WidgetButtonProps): JSX.Element;
+    Divider(props: WidgetStyle): JSX.Element;
+    Icon(props: WidgetStyle & { name: WidgetIcon }): JSX.Element;
+    /** Integer from 0 through 100. Omit or pass null to use data.percent. */
+    Progress(props: WidgetStyle & { value?: number | null }): JSX.Element;
+}

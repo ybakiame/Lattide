@@ -18,7 +18,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 ## 在 Windows 11 x64 试用
 
-将 `lattide.exe`、`lattidectl.exe`、`lattide-settings.exe` 和 `lattide-tsx.exe` 放在同一目录。若管理器已在运行，先正常退出。从该目录的 PowerShell 启动演示。
+将 `lattide.exe`、`lattidectl.exe`、`lattide-settings.exe`、`lattide-ext.exe` 和 `lattide-tsx.exe` 放在同一目录。若管理器已在运行，先正常退出。从该目录的 PowerShell 启动演示。
 
 ```powershell
 .\lattide.exe demo
@@ -89,9 +89,11 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 **自定义小组件**　打开「设置 → 状态栏 → 组件库」，从「新建」选择系统监控、计数器，或导入 [专注进度](docs/widgets/focus.toml)。在「编辑组件 → 面板」查看层级列表，点击条目编辑内容和样式，用「操作」调整顺序或添加子项。编排顶栏、弹窗和固定侧栏，给每个副本设置样式和交互，在「编辑组件 → 管理」中导出 TOML 分享。脚本由用户逐个启用，在独立进程中计算显示属性并响应事件。[编写自己的组件](docs/widgets.md) · [发布本地数据](docs/widget-feeds.md)
 
-**使用别人分享的组件**　在「设置 → 状态栏 → 组件库」导入 [潮汐计数](docs/widgets/pulse.toml)，核对来源和权限后点击「隔离预览」。在弹窗里点「完成一次」，再切到侧栏查看计数。满意后授权并保存。回到「编排」点击它，就能调整强调色、圆角、每日目标、时钟和侧栏图标。每个副本分别保存，调整这些参数会保留授权。只对可信来源运行预览和授权。
+**使用别人分享的组件**　在「设置 → 状态栏 → 组件库」点击「导入组件」，选择 `.lattide` 包或[潮汐计数的清单](docs/widgets/pulse/manifest.toml)，核对来源和权限后点击「隔离预览」。在弹窗里点「完成一次」，再切到侧栏查看计数。满意后授权并保存。回到「编排」点击它，就能调整强调色、圆角、每日目标、时钟和侧栏图标。每个副本分别保存，调整这些参数会保留授权。只对可信来源运行预览和授权。
 
-**自己编写组件**　选择「组件库 → 新建 → 潮汐计数 · TSX」，保存后打开工作台。在左侧切换文件或设置权限，在中间编辑代码，在右侧预览或查阅 API。参见 [TSX 指南与分享格式](docs/tsx.md) 和 [Widget API 声明](docs/widgets/lattide.d.ts)。
+**外部编辑器开发**　使用 [lattide-ext](tools/extension/README.md) 创建目录工程。用 `compile` 获取编译结果和诊断，用 `render` 查看三个视图的模拟首帧，用 `pack` 分享 `.lattide` 源码包。
+
+**自己编写组件**　选择「组件库 → 新建 → 潮汐计数 · 扩展工程」，保存后打开工作台。在左侧切换文件或设置权限，在中间编辑代码，在右侧预览或查阅 API。参见 [扩展开发指南](docs/tsx.md) 和 [Widget API 声明](docs/widgets/lattide.d.ts)。
 
 **本地构建状态**　把「构建状态」从已隐藏移到顶栏并保存。构建开始时运行 `lattidectl build running`，结束时运行 `lattidectl build success` 或 `lattidectl build failed`。默认 60 秒后标为过期。`lattidectl status` 的 `build` 字段显示当前状态，`build_host` 显示来源、协议版本、更新时间和重试次数。可用 `build_source` 限定来源或关闭读取。[接入构建脚本与诊断](docs/configuration.md#本地构建状态)
 
