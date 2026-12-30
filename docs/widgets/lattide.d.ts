@@ -8,7 +8,7 @@ declare namespace JSX {
 type WidgetSurface = "bar" | "popup" | "sidebar";
 type WidgetSubscription = "media" | "visibility" | "tick";
 type WidgetEvent = WidgetSubscription | "init" | "resume" | "render" | "click" | "middle" | "right"
-    | "scroll_up" | "scroll_down" | "button";
+    | "scroll_up" | "scroll_down" | "button" | "slider";
 type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "center"
     | "overview" | "settings" | "shortcuts" | "toggle_effects" | "width"
     | "next_workspace" | "previous_workspace"
@@ -30,6 +30,9 @@ interface WidgetPlayer {
 
 /** Snapshot supplied by the desktop. Unavailable fields can be empty. */
 interface WidgetData {
+    /** Studio and CLI use sample data. */
+    preview: boolean;
+    slider: Readonly<{ id: string; value: number }> | null;
     name: string;
     value: string;
     detail: string;
@@ -82,6 +85,7 @@ interface WidgetContext<
     readonly event: WidgetEvent;
     /** One-based button in depth-first display order, otherwise zero. */
     readonly button: number;
+    readonly slider: WidgetData["slider"];
     readonly buttonId: string | null;
     /** The view currently being rendered. */
     readonly surface: WidgetSurface;
@@ -107,7 +111,7 @@ interface WidgetStyle {
 type WidgetChild = JSX.Element | boolean | null | undefined | readonly WidgetChild[];
 type WidgetText = string | number | null | undefined | boolean | readonly WidgetText[];
 type WidgetGroupProps = WidgetStyle & { children?: WidgetChild };
-type WidgetTextProps = WidgetStyle & { children?: WidgetText };
+type WidgetTextProps = WidgetStyle & { truncate?: boolean; children?: WidgetText };
 /** With an icon, children supply the accessible name instead of visible text. */
 type WidgetButtonProps = WidgetStyle & { id?: string } & (
     { icon: WidgetIcon; children: WidgetText } |
@@ -123,6 +127,13 @@ interface WidgetUI {
     List(props: WidgetGroupProps): JSX.Element;
     Label(props: WidgetTextProps): JSX.Element;
     Heading(props: WidgetTextProps): JSX.Element;
+    /** Panel only. Uses the current media artwork or a fallback icon. */
+    Cover(props: WidgetStyle): JSX.Element;
+    /** Panel only. Integer 0–100. Commits once at the end of the gesture. */
+    Slider(props: WidgetStyle & { id: string; label: string; value: number } & (
+        { disabled?: boolean; onChange: (value: number) => void } |
+        { disabled: true; onChange?: never }
+    )): JSX.Element;
     /** Choose an action or a synchronous callback. */
     Button(props: WidgetButtonProps): JSX.Element;
     Divider(props: WidgetStyle): JSX.Element;

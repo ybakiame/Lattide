@@ -63,6 +63,8 @@ pub(super) fn suggest(
         ("memory", "内存 · system"),
         ("volume", "音量 · system"),
         ("media", "媒体标题 · media"),
+        ("preview", "工作台和命令行使用模拟数据"),
+        ("slider", "当前滑块提交的 id 和 value，其他事件为空"),
         ("player", "当前播放器，可能为空 · media"),
         ("status", "来源状态 · feed"),
         ("percent", "百分比 · feed"),
@@ -90,7 +92,8 @@ pub(super) fn suggest(
         .collect();
     }
     for key in [
-        "Row", "Column", "List", "Label", "Heading", "Progress", "Icon", "Divider", "Button",
+        "Row", "Column", "List", "Label", "Heading", "Progress", "Cover", "Slider", "Icon",
+        "Divider", "Button",
     ] {
         member("ui", key, "从 ui 解构后用于 JSX");
     }
@@ -119,13 +122,17 @@ pub(super) fn suggest(
         ("WidgetContext", "组件上下文类型"),
         ("onPress", "同步按钮回调"),
         ("buttonId", "当前按钮的稳定 id，其他事件为 null"),
-        ("id", "视图内唯一的按钮标识"),
+        ("id", "视图内唯一的按钮或滑块标识"),
+        ("onChange", "滑块提交时的同步回调"),
+        ("disabled", "禁用滑块"),
+        ("truncate", "单行截断标题或标签"),
+        ("slider", "当前滑块的 id 和 value，其他事件为 null"),
         ("action", "预定义桌面动作 · actions"),
         ("state", "实例共享 JSON 对象"),
         ("settings", "当前实例的只读参数"),
         (
             "event",
-            "手势、init、resume、media、visibility、tick 或 render",
+            "手势、slider、init、resume、media、visibility、tick 或 render",
         ),
         (
             "subscribe",
@@ -162,13 +169,19 @@ pub(super) fn suggest(
     items
 }
 
-fn tags() -> [C; 9] {
+fn tags() -> [C; 11] {
     [
         C::snippet("Row", "<Row gap={8}>${1:}</Row>$0", "横排容器"),
         C::snippet("Column", "<Column gap={8}>${1:}</Column>$0", "竖排容器"),
         C::snippet("List", "<List gap={6}>${1:}</List>$0", "带分隔线列表"),
         C::snippet("Label", "<Label>{${1:data.clock}}</Label>$0", "文字"),
         C::snippet("Heading", "<Heading>${1:标题}</Heading>$0", "标题"),
+        C::snippet("Cover", "<Cover radius={12} />$0", "面板媒体封面 · media"),
+        C::snippet(
+            "Slider",
+            "<Slider id=\"${1:level}\" label=\"${2:音量}\" value={Number(state.level ?? 35)} onChange={v => { state.level = v }} />$0",
+            "面板滑块 0–100，松开提交",
+        ),
         C::snippet("Progress", "<Progress value={${1:65}} />$0", "进度 0–100"),
         C::snippet("Icon", "<Icon name=\"${1:clock}\" />$0", "图标"),
         C::snippet("Divider", "<Divider />$0", "分隔线"),
