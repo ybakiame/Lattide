@@ -99,7 +99,7 @@ fn edit_break_and_repair_live_preview() {
     app.wait_for_within("Repaired view", wait).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before);
     replace(&mut app, &original);
-    app.wait_for_within("今日进度 · 0 / 8", wait).unwrap();
+    app.wait_for_within("今日进度 · 1 / 8", wait).unwrap();
     app.press("id:tsx-stop").unwrap();
     app.wait_for_gone("Repaired view", wait).unwrap();
     app.wait_for_gone("id:tsx-click", wait).unwrap();
@@ -186,6 +186,14 @@ fn edit_break_and_repair_live_preview() {
         std::thread::sleep(Duration::from_millis(20));
         assert!(good.poll(&data).is_empty());
     }
+    // A second live instance of the same project starts with its own counter.
+    let mut second = Runtime::default();
+    second.load(reference, &data, false);
+    settle(&mut second);
+    assert_eq!(
+        second.frame.unwrap().sidebar[0].children[3].text,
+        "已完成 0 次"
+    );
     let (project, state) = good.take_checkpoint().unwrap();
     assert_eq!(&project, reference);
     let mut resumed = Runtime::default();
@@ -232,6 +240,52 @@ fn edit_break_and_repair_live_preview() {
     assert!(good.frame.is_none());
     settle(&mut good);
     assert!(good.frame.is_none() && good.error.is_some());
+    preview_player(&path, wait);
+}
+
+#[component]
+fn TestPlayer() -> impl IntoElement {
+    nsh_core::element::desktop::window()
+        .id("player")
+        .content(|| lattide_settings::studio::studio(Some("now-playing")))
+        .into_element()
+}
+
+fn preview_player(path: &std::path::Path, wait: Duration) {
+    let src = std::fs::read_to_string(path).unwrap();
+    let mut config = lattide_config::Config::parse(&src).unwrap();
+    let player = lattide_ext::project::Project::from_dir(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/extension/examples/now-playing"),
+    )
+    .unwrap();
+    let reference = player.store(path).unwrap();
+    let id = config
+        .add_extension(reference, player.manifest.name, player.manifest.settings)
+        .unwrap();
+    assert_eq!(id.as_str(), "now-playing");
+    let saved = lattide_config::save(path, &src, &config).unwrap();
+    let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<TestPlayer>());
+    cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    cfg.environment.os = nsh_core::platform::Os::Windows;
+    cfg.viewport = Size::new(px(1240.), px(820.));
+    let mut app = Headless::start(cfg).unwrap();
+    app.wait_for_within("id:tsx-run", wait).unwrap();
+    app.press("id:tsx-run").unwrap();
+    for surface in ["id:tsx-show-popup", "id:tsx-show-sidebar"] {
+        app.press(surface).unwrap();
+        for control in [
+            "id:widget-action-previous",
+            "id:widget-action-toggle",
+            "id:widget-action-next",
+        ] {
+            app.wait_for_within(control, wait).unwrap();
+            app.press(control).unwrap();
+        }
+        app.wait_for_within("1:12 / 3:46", wait).unwrap();
+    }
+    app.press("id:tsx-stop").unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
 }
 
 #[component]

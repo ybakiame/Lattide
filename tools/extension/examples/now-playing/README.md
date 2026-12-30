@@ -16,3 +16,14 @@ media 允许读取系统当前媒体会话，media_control 允许通过手势控
 ## 刷新与恢复
 
 示例通过 `subscribe("media", "visibility")` 订阅播放器变化和面板开关。即使启动时没有播放器，也要先订阅才能收到首个会话。播放、暂停和切歌图标跟随系统确认的状态。仅在面板展开并且播放进度跨秒时刷新计时。顶栏因全屏临时隐藏时，宿主释放订阅，恢复时重新读取当前会话。
+
+## 外部编辑器预览
+
+在仓库根目录运行 `lattide-ext watch tools/extension/examples/now-playing --events`。保存 `format.ts` 后，预览会重新编译并输出新画面。输入以下两行模拟展开弹窗和点击播放控制。播放器隐藏上一曲按钮时仍可用 `toggle` 定位。预览不会向系统发送指令。
+
+```jsonl
+{"event":"visibility","surface":"bar","panel":"popup"}
+{"event":"button","surface":"popup","buttonId":"toggle"}
+```
+
+示例不申请 `storage`。恢复后从当前媒体快照重绘，不把曲目和播放状态保存到磁盘。

@@ -27,11 +27,11 @@ export default function NowPlaying({ data, surface, ui, subscribe, controlMedia 
     const transport = (player.canPrevious || player.canToggle || player.canNext)
         ? <Row gap={6}>
             {player.canPrevious &&
-                <Button icon="skip-back" radius={12} onPress={() => controlMedia("previous")}>上一曲</Button>}
+                <Button id="previous" icon="skip-back" radius={12} onPress={() => controlMedia("previous")}>上一曲</Button>}
             {player.canToggle &&
-                <Button icon={playing ? "pause" : "play"} radius={12} onPress={() => controlMedia("toggle")}>{playing ? "暂停" : "播放"}</Button>}
+                <Button id="toggle" icon={playing ? "pause" : "play"} radius={12} onPress={() => controlMedia("toggle")}>{playing ? "暂停" : "播放"}</Button>}
             {player.canNext &&
-                <Button icon="skip-forward" radius={12} onPress={() => controlMedia("next")}>下一曲</Button>}
+                <Button id="next" icon="skip-forward" radius={12} onPress={() => controlMedia("next")}>下一曲</Button>}
         </Row>
         : null
 

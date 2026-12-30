@@ -183,11 +183,11 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
     ] {
         writeln!(input, "{event}").unwrap();
     }
-    for button in 1..=3 {
+    for button in ["previous", "toggle", "next"] {
         writeln!(
             input,
             "{}",
-            serde_json::json!({"event":"button","surface":"popup","button":button})
+            serde_json::json!({"event":"button","surface":"popup","buttonId":button})
         )
         .unwrap();
     }
@@ -209,8 +209,106 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         let buttons = &details[3]["children"];
         assert_eq!(buttons[0]["icon"], "skip-back");
         assert_eq!(buttons[1]["icon"], "pause");
+        assert_eq!(buttons[1]["id"], "toggle");
         assert_eq!(buttons[1]["text"], "暂停");
         assert_eq!(buttons[2]["icon"], "skip-forward");
         assert!(frame.get("media_command").is_none() && frame.get("action").is_none());
     }
+}
+
+#[test]
+#[ignore = "requires a sibling lattide-tsx executable"]
+fn watch_retains_preview_on_failed_build_and_swaps_only_a_valid_first_frame() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::Stdio,
+        sync::mpsc,
+        time::Duration,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut project = lattide_ext::project::Project::template("org.test.counter").unwrap();
+    project.files.insert(
+        "index.tsx".into(),
+        r#"
+        import {format} from "./counter.ts"
+        export default function Counter({ui:{Button}, state, request, data}) {
+            return <Button id="plus" onPress={() => {
+                state.count = (state.count ?? 0) + 1
+                request("center")
+            }}>{format(state.count ?? 0) + "/" + data.panel}</Button>
+        }
+    "#
+        .into(),
+    );
+    project.files.insert(
+        "counter.ts".into(),
+        "export function format(n:number){ return 'a'+n }".into(),
+    );
+    let counter = root.join("counter");
+    project.publish(&counter).unwrap();
+    let dependency = counter.join("counter.ts");
+    let mut watcher = Command::new(env!("CARGO_BIN_EXE_lattide-ext"))
+        .arg("watch")
+        .arg(&counter)
+        .arg("--events")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = watcher.stdin.take().unwrap();
+    let stream = watcher.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stream).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let read = || {
+        let line = rx.recv_timeout(Duration::from_secs(8)).unwrap();
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        assert!(frame.get("checkpoint").is_none() && frame.get("action").is_none());
+        frame
+    };
+    let click = r#"{"event":"button","surface":"popup","buttonId":"plus"}"#;
+    let first = read();
+    assert_eq!(first["popup"][0]["text"], "a0/null", "{first}");
+    writeln!(
+        input,
+        r#"{{"event":"visibility","surface":"bar","panel":"sidebar"}}"#
+    )
+    .unwrap();
+    assert_eq!(read()["popup"][0]["text"], "a0/sidebar");
+    writeln!(input, "{click}").unwrap();
+    assert_eq!(read()["bar"][0]["text"], "a1/sidebar");
+    fs::write(&dependency, "export const = broken").unwrap();
+    assert_eq!(read()["retained"], true);
+    writeln!(input, "{click}").unwrap();
+    assert_eq!(read()["sidebar"][0]["text"], "a2/sidebar");
+    fs::write(
+        &dependency,
+        "export function format(){throw Error('bad view')}",
+    )
+    .unwrap();
+    let rejected = read();
+    assert_eq!(rejected["retained"], true);
+    assert!(rejected["error"].as_str().unwrap().contains("bad view"));
+    fs::write(
+        &dependency,
+        "export function format(n:number){ return 'b'+n }",
+    )
+    .unwrap();
+    let fresh = read();
+    assert_ne!(first["revision"], fresh["revision"]);
+    assert_eq!(fresh["bar"][0]["text"], "b2/sidebar");
+    let manifest = counter.join("manifest.toml");
+    let changed = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("permissions = []", "permissions = [\"storage\"]");
+    fs::write(manifest, changed).unwrap();
+    assert_eq!(read()["popup"][0]["text"], "b0/null");
+    drop(input);
+    assert!(watcher.wait().unwrap().success());
 }
