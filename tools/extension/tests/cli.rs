@@ -169,6 +169,13 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         true,
     );
     run(root, &["install", "player.lattide", "installed"], true);
+    let compiled = run(
+        root,
+        &["compile", "installed/org.lattide.now-playing"],
+        true,
+    );
+    let project: Value = serde_json::from_slice(&compiled.stdout).unwrap();
+    assert_eq!(project["extension"]["hover_popup"], true);
     let mut cli = Command::new(env!("CARGO_BIN_EXE_lattide-ext"))
         .current_dir(root)
         .args(["render", "installed/org.lattide.now-playing", "--events"])
