@@ -54,11 +54,18 @@ fn roundtrip() -> windows::core::Result<()> {
     })?;
     controls.UpdateTimelineProperties(&times)?;
     controls.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
-    let broker = Player::start_with(move |manager| {
-        manager.GetSessions().ok()?.into_iter().find(|s| {
-            Track::read(s).is_some_and(|t| t.player.title == marker && t.player.artist == "Lattide")
-        })
-    })
+    let (events, notifications) = mpsc::channel();
+    let broker = Player::start_with(
+        move |manager| {
+            manager.GetSessions().ok()?.into_iter().find(|s| {
+                Track::read(s)
+                    .is_some_and(|t| t.player.title == marker && t.player.artist == "Lattide")
+            })
+        },
+        Arc::new(move || {
+            let _ = events.send(());
+        }),
+    )
     .unwrap();
     let wait = |playing| {
         let start = Instant::now();
@@ -77,6 +84,10 @@ fn roundtrip() -> windows::core::Result<()> {
     assert_eq!(t.duration_ms, Some(240_000));
     assert!(t.position_ms.unwrap() >= 60_000);
     let mut runtime = Runtime::default();
+    let (frames, replies) = mpsc::channel();
+    runtime.set_wake(Arc::new(move || {
+        let _ = frames.send(());
+    }));
     let send = |runtime: &mut Runtime, snapshot: &PlayerSnapshot, button, expected| {
         let data = Data {
             player: Some(snapshot.clone()),
@@ -85,6 +96,7 @@ fn roundtrip() -> windows::core::Result<()> {
         let generation = snapshot.generation;
         let start = Instant::now();
         let mut sent = false;
+        let mut pressed = start;
         loop {
             assert!(
                 start.elapsed() < Duration::from_secs(10),
@@ -104,12 +116,14 @@ fn roundtrip() -> windows::core::Result<()> {
                 && frame.generation == generation
             {
                 assert_eq!(frame.popup[0].children[0].children[1].text, snapshot.title);
+                pressed = Instant::now();
                 runtime.event(&data, "button", "popup", button, true);
                 sent = true;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(rx.recv_timeout(Duration::from_secs(4)).unwrap(), expected);
+        pressed
     };
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tools/extension/examples/now-playing");
@@ -140,12 +154,156 @@ fn roundtrip() -> windows::core::Result<()> {
     );
     send(&mut runtime, &t, 1, Button::Previous);
     send(&mut runtime, &t, 3, Button::Next);
-    send(&mut runtime, &t, 2, Button::Pause);
+    let mut current = t;
+    for i in 0..6 {
+        let playing = !current.playing;
+        let pressed = send(
+            &mut runtime,
+            &current,
+            2,
+            if playing { Button::Play } else { Button::Pause },
+        );
+        let transport = pressed.elapsed();
+        // Simulate a player acknowledging the OS command asynchronously.
+        std::thread::sleep(Duration::from_millis(40));
+        controls.SetPlaybackStatus(if playing {
+            MediaPlaybackStatus::Playing
+        } else {
+            MediaPlaybackStatus::Paused
+        })?;
+        let changed = wait(playing);
+        let observed = pressed.elapsed();
+        assert_ne!(current.generation, changed.generation);
+        let data = Data {
+            player: Some(changed.clone()),
+            ..Data::default()
+        };
+        while runtime.frame.as_ref().unwrap().generation != changed.generation {
+            assert!(pressed.elapsed() < Duration::from_secs(6));
+            assert!(runtime.poll(&data).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let frame = runtime.frame.as_ref().unwrap();
+        assert_eq!(frame.popup, frame.sidebar);
+        assert!(frame.checkpoint.is_some());
+        assert!(
+            frame
+                .subscriptions
+                .is_some_and(|s| s.visibility && s.media && !s.tick)
+        );
+        assert_eq!(
+            frame.popup[0].children.last().unwrap().children[1]
+                .icon
+                .as_deref(),
+            Some(if playing { "pause" } else { "play" })
+        );
+        println!(
+            "toggle {i}: command={}ms observed={}ms frame={}ms",
+            transport.as_millis(),
+            observed.as_millis(),
+            pressed.elapsed().as_millis()
+        );
+        if i == 0 {
+            broker.control(current.generation, Action::Next);
+        }
+        current = changed;
+    }
+    // Wait past any command retry window. Only the OS event should wake us.
+    std::thread::sleep(Duration::from_millis(650));
+    assert!(replies.try_iter().count() >= 6);
+    while notifications.try_recv().is_ok() {}
+    let external = Instant::now();
     controls.SetPlaybackStatus(MediaPlaybackStatus::Paused)?;
+    notifications
+        .recv_timeout(Duration::from_millis(1200))
+        .expect("missing OS notification");
     let paused = wait(false);
-    assert_ne!(t.generation, paused.generation);
-    broker.control(t.generation, Action::Next);
-    send(&mut runtime, &paused, 2, Button::Play);
+    assert_ne!(current.generation, paused.generation);
+    let data = Data {
+        player: Some(paused.clone()),
+        ..Default::default()
+    };
+    assert!(runtime.poll(&data).is_empty());
+    replies
+        .recv_timeout(Duration::from_secs(1))
+        .expect("missing extension wake");
+    assert!(runtime.poll(&data).is_empty());
+    assert_eq!(
+        runtime.frame.as_ref().unwrap().generation,
+        paused.generation
+    );
+    println!(
+        "external pause to frame: {}ms",
+        external.elapsed().as_millis()
+    );
+    // Exercise the same path with wake-ups instead of benchmark polling.
+    let pressed = Instant::now();
+    runtime.event(&data, "button", "popup", 2, true);
+    replies.recv_timeout(Duration::from_secs(1)).unwrap();
+    let actions = runtime.poll(&data);
+    assert_eq!(actions, [Request::Media(paused.generation, Action::Toggle)]);
+    broker.control(paused.generation, Action::Toggle);
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Button::Play
+    );
+    let command = pressed.elapsed();
+    std::thread::sleep(Duration::from_millis(40));
+    controls.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
+    notifications.recv_timeout(Duration::from_secs(1)).unwrap();
+    let playing = broker.snapshot().unwrap().snapshot();
+    assert!(playing.playing);
+    let fresh = Data {
+        player: Some(playing.clone()),
+        ..Default::default()
+    };
+    assert!(runtime.poll(&fresh).is_empty());
+    replies.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(runtime.poll(&fresh).is_empty());
+    assert_eq!(
+        runtime.frame.as_ref().unwrap().generation,
+        playing.generation
+    );
+    println!(
+        "wake-driven play: command={}ms frame={}ms",
+        command.as_millis(),
+        pressed.elapsed().as_millis()
+    );
+
+    let (reference, checkpoint) = runtime.take_checkpoint().unwrap();
+    drop(runtime);
+    let mut resumed = Runtime::default();
+    let (tx, restored) = mpsc::channel();
+    resumed.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    resumed.restore(checkpoint);
+    let empty = Data::default();
+    resumed.load_draft(
+        &reference,
+        &empty,
+        false,
+        Some(serde_json::to_string(&files).unwrap()),
+    );
+    restored.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(resumed.poll(&empty).is_empty());
+    let frame = resumed.frame.as_ref().unwrap();
+    assert_eq!(frame.generation, 0);
+    assert_eq!(frame.popup[0].children[1].text, "暂无媒体");
+    assert!(resumed.poll(&fresh).is_empty());
+    restored.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(resumed.poll(&fresh).is_empty());
+    assert_eq!(resumed.frame.unwrap().generation, playing.generation);
+    let worker = Arc::downgrade(&broker.latest);
+    drop(broker);
+    let start = Instant::now();
+    while worker.upgrade().is_some() {
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "media worker still alive"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     controls.RemoveButtonPressed(token)?;
     controls.SetIsEnabled(false)?;
     player.Close()?;

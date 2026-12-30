@@ -1,7 +1,8 @@
 import { compact, elapsed } from "./format.ts"
 
-export default function NowPlaying({ data, surface, ui, controlMedia }: WidgetContext) {
+export default function NowPlaying({ data, surface, ui, subscribe, controlMedia }: WidgetContext) {
     const { Row, Column, Icon, Heading, Label, Progress, Button } = ui
+    subscribe("media", "visibility")
     const player = data.player
     if (!player) {
         return surface === "bar" ? <Icon name="music" />

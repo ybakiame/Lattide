@@ -177,6 +177,12 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         .spawn()
         .unwrap();
     let mut input = cli.stdin.take().unwrap();
+    for event in [
+        serde_json::json!({"event":"visibility","surface":"bar","panel":"popup"}),
+        serde_json::json!({"event":"media","surface":"bar"}),
+    ] {
+        writeln!(input, "{event}").unwrap();
+    }
     for button in 1..=3 {
         writeln!(
             input,
@@ -192,8 +198,9 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         .into_iter()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(frames.len(), 4);
+    assert_eq!(frames.len(), 6);
     for frame in frames {
+        assert!(frame.get("subscriptions").is_none() && frame.get("checkpoint").is_none());
         assert_eq!(frame["bar"][0]["children"][1]["text"], "午后电台");
         assert_eq!(frame["sidebar"], frame["popup"]);
         let details = &frame["popup"][0]["children"];

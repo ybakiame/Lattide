@@ -1,6 +1,6 @@
 id = "org.lattide.now-playing"
 name = "听见 · 媒体指示器"
-version = "0.2.0"
+version = "0.2.1"
 api = 2
 entry = "index.tsx"
 permissions = ["media", "media_control"]
