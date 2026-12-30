@@ -640,7 +640,7 @@ mod tests {
         c.shortcuts
             .insert("focus_left".into(), "Ctrl+Shift+F9".into());
         let text = c.edit(src).unwrap();
-        assert!(text.starts_with(src.trim_end()));
+        assert!(text.starts_with(&src.trim_end().replace("\r\n", "\n")));
         assert_eq!(Config::parse(&text).unwrap(), c);
         c.shortcuts.clear();
         assert_eq!(Config::parse(&c.edit(&text).unwrap()).unwrap(), c);
@@ -753,7 +753,7 @@ fn caption_compatibility_is_scoped_and_overridable() {
     let explicit_on = Config::parse(&format!("{DEFAULT}\n[effects]\ncaption_compat = true\n"));
     assert!(explicit_on.is_err()); // duplicate [effects] table in DEFAULT
     let global_on =
-        Config::parse(&DEFAULT.replace("[effects]\n", "[effects]\ncaption_compat = true\n"))
+        Config::parse(&DEFAULT.replacen("[effects]", "[effects]\ncaption_compat = true", 1))
             .unwrap();
     assert_eq!(global_on.effects.caption_compat, CaptionCompat::Auto);
     assert_eq!(
@@ -766,7 +766,7 @@ fn caption_compatibility_is_scoped_and_overridable() {
     );
 
     let global_off =
-        Config::parse(&DEFAULT.replace("[effects]\n", "[effects]\ncaption_compat = false\n"))
+        Config::parse(&DEFAULT.replacen("[effects]", "[effects]\ncaption_compat = false", 1))
             .unwrap();
     assert_eq!(global_off.effects.caption_compat, CaptionCompat::Off);
     assert_eq!(

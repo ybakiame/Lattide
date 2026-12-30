@@ -1,0 +1,9 @@
+# Keep embedded TOML and script sources identical across checkouts.
+* text=auto eol=lf
+
+# Windows shell scripts use CRLF on disk and LF in Git.
+*.ps1  text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf

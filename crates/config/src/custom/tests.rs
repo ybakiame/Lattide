@@ -44,7 +44,7 @@ fn sample(c: &mut Config) -> WidgetId {
 fn instances_edit_move_copy_hide_remove_and_reparse() {
     let mut c = Config::parse(DEFAULT).unwrap();
     assert!(c.custom_widgets.is_empty() && c.widget_sources.is_empty() && c.external_enabled);
-    assert_eq!(c.edit(DEFAULT).unwrap(), DEFAULT);
+    assert_eq!(c.edit(DEFAULT).unwrap(), DEFAULT.replace("\r\n", "\n"));
     let first = sample(&mut c);
     let second = c.duplicate_custom(first).unwrap();
     assert_ne!(first, second);
