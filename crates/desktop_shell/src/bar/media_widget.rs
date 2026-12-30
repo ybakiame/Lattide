@@ -8,14 +8,14 @@ thread_local! {
 pub(super) fn stop() {
     PLAYER.take();
 }
-pub(super) fn snapshot(enabled: bool) -> Option<Track> {
+pub(super) fn snapshot(enabled: bool, wake: &crate::widget::tsx::Wake) -> Option<Track> {
     PLAYER.with_borrow_mut(|player| {
         if !enabled {
             *player = None;
             return None;
         }
         if player.is_none() {
-            *player = Player::start();
+            *player = Player::start(wake.clone());
         }
         player.as_ref().and_then(Player::snapshot)
     })

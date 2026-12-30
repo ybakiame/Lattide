@@ -1,4 +1,5 @@
 mod custom;
+pub use custom::Suspended;
 mod feeds;
 mod spans;
 use crate::widget::{Gesture, builtin};
@@ -39,6 +40,10 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 use std::cell::RefCell;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 const CLASS: *const u16 = w!("Lattide.Bar");
 #[derive(Default, PartialEq)]
 struct Model {
@@ -114,6 +119,8 @@ pub fn reserved(c: &Config) -> i32 {
     height() + margin(c)
 }
 pub struct Bar {
+    dirty: Arc<AtomicBool>,
+    wake: crate::widget::tsx::Wake,
     hwnd: HWND,
     floating: bool,
     echo: Option<(Instant, String)>,
@@ -121,6 +128,7 @@ pub struct Bar {
     build: Option<build::Subscription>,
     panels: [Option<switcher::Attached>; 4],
     instances: custom::Instances,
+    suspended: Suspended,
     feeds: feeds::Feeds,
 }
 impl Drop for Bar {
@@ -135,6 +143,9 @@ impl Drop for Bar {
     }
 }
 impl Bar {
+    pub fn take_update(&self) -> bool {
+        self.dirty.swap(false, Ordering::AcqRel)
+    }
     pub fn floating(&self) -> bool {
         self.floating
     }
@@ -166,7 +177,19 @@ impl Bar {
             if h.is_null() {
                 return Err(std::io::Error::last_os_error().to_string());
             }
+            let dirty = Arc::new(AtomicBool::new(false));
+            let weak = Arc::downgrade(&dirty);
+            let target = h as usize;
+            let wake = Arc::new(move || {
+                if let Some(flag) = weak.upgrade()
+                    && !flag.swap(true, Ordering::AcqRel)
+                {
+                    PostMessageW(target as HWND, WM_NULL, 0, 0);
+                }
+            });
             Ok(Self {
+                dirty,
+                wake,
                 hwnd: h,
                 floating,
                 echo: None,
@@ -174,6 +197,7 @@ impl Bar {
                 build: None,
                 panels: [None, None, None, None],
                 instances: Default::default(),
+                suspended: Default::default(),
                 feeds: Default::default(),
             })
         }
@@ -220,6 +244,7 @@ impl Bar {
         for &widget in zones.iter().flatten() {
             if let Widget::Custom(id) = widget
                 && let Some(item) = config.custom(id)
+                && item.extension.is_none()
             {
                 for (token, kind) in [
                     ("{cpu}", Widget::Cpu),
@@ -228,22 +253,6 @@ impl Bar {
                     ("{volume}", Widget::Volume),
                     ("{build}", Widget::Build),
                 ] {
-                    if let Some(p) = &item.extension {
-                        use lattide_config::WidgetPermission::*;
-                        let permission = match kind {
-                            Widget::Build => Feed,
-                            Widget::Media => Media,
-                            _ => System,
-                        };
-                        if config.external_enabled
-                            && item.script_enabled
-                            && p.permissions.contains(&permission)
-                        {
-                            custom_build |= kind == Widget::Build;
-                            requested.push(kind);
-                        }
-                        continue;
-                    }
                     if item.label.contains(token)
                         || crate::widget::uses(&item.panel, token)
                         || (config.external_enabled
@@ -256,7 +265,12 @@ impl Bar {
                 }
             }
         }
-        let track = media_widget::snapshot(requested.contains(&Widget::Media));
+        let native_media = requested.contains(&Widget::Media);
+        let track = if native_media {
+            media_widget::snapshot(true, &self.wake)
+        } else {
+            None
+        };
         if track.is_none() {
             for zone in &mut zones {
                 zone.retain(|w| *w != Widget::Media);
@@ -265,7 +279,6 @@ impl Bar {
         if warning && !zones.iter().any(|z| z.contains(&Widget::Center)) {
             zones[2].push(Widget::Center);
         }
-        let (cpu, memory) = self.meter.read(&requested);
         let arrange = |zones: &[Vec<Widget>; 3]| {
             Layout {
                 width,
@@ -291,8 +304,25 @@ impl Bar {
                 }
             });
         }
-        let slots = arrange(&zones);
-        let visible = slots.iter().any(|s| s.widget == Widget::Build) || custom_build;
+        use lattide_config::WidgetPermission;
+        let needs = |slots: &[Slot], permission| {
+            config.external_enabled
+                && slots.iter().any(|slot| {
+                    let Widget::Custom(id) = slot.widget else {
+                        return false;
+                    };
+                    config.custom(id).is_some_and(|w| {
+                        w.script_enabled
+                            && w.extension
+                                .as_ref()
+                                .is_some_and(|p| p.permissions.contains(&permission))
+                    })
+                })
+        };
+        let mut slots = arrange(&zones);
+        let visible = slots.iter().any(|s| s.widget == Widget::Build)
+            || custom_build
+            || needs(&slots, WidgetPermission::Feed);
         let grant = config
             .build_source
             .filter(|_| visible && config.external_enabled);
@@ -313,6 +343,24 @@ impl Bar {
             },
             build::Subscription::status,
         );
+        if build.status == BuildStatus::Success
+            && builtin::flag(config, Widget::Build, "hideSuccess")
+        {
+            for zone in &mut zones {
+                zone.retain(|w| *w != Widget::Build);
+            }
+            slots = arrange(&zones);
+        }
+        // Acquire extension services only after overflow slots have been removed.
+        let track = if native_media {
+            track
+        } else {
+            media_widget::snapshot(needs(&slots, WidgetPermission::Media), &self.wake)
+        };
+        if needs(&slots, WidgetPermission::System) {
+            requested.extend([Widget::Cpu, Widget::Memory, Widget::Volume]);
+        }
+        let (cpu, memory) = self.meter.read(&requested);
         let mut m = Model {
             launcher: builtin::caption(config, Widget::Launcher, ""),
             center: builtin::caption(config, Widget::Center, ""),
@@ -343,14 +391,6 @@ impl Bar {
                 0
             },
         };
-        if m.build.status == BuildStatus::Success
-            && builtin::flag(config, Widget::Build, "hideSuccess")
-        {
-            for zone in &mut zones {
-                zone.retain(|w| *w != Widget::Build);
-            }
-            m.slots = arrange(&zones);
-        }
         // Custom widget bindings always receive unformatted source data.
         self.update_custom(config, &mut m, t, &hidden);
         m.clock = builtin::clock(

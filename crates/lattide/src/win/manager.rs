@@ -56,6 +56,7 @@ struct Manager {
     clients: HashMap<usize, Client>,
     life: lifecycle::Lifecycle,
     bar: Option<bar::Bar>,
+    suspended: bar::Suspended,
     tabs: tabs::Host,
     guard: Guard,
     last_fg: usize,
@@ -65,6 +66,12 @@ struct Manager {
     drag: Option<drag::Drag>,
 }
 impl Manager {
+    fn suspend_bar(&mut self) {
+        if let Some(mut bar) = self.bar.take() {
+            self.suspended = bar.suspend();
+        }
+    }
+
     fn detach(&mut self, id: usize) {
         if self.drag.as_ref().is_some_and(|d| d.id == id) {
             self.drag = None;
@@ -318,7 +325,7 @@ impl Manager {
             .is_some_and(|next| self.desktops.switch(next, &mut self.desk, &mut self.life));
         if switched {
             self.drag = None;
-            self.bar = None;
+            self.suspend_bar();
             self.tabs = Default::default();
             self.last_fg = 0;
             self.restoring = Some(Instant::now());
@@ -334,16 +341,19 @@ impl Manager {
             }
         }
         let show = self.config.bar && !fullscreen(unsafe { GetForegroundWindow() });
-        if show
-            && self
+        if !show
+            || self
                 .bar
                 .as_ref()
-                .is_none_or(|b| b.floating() != self.config.bar_floating)
+                .is_some_and(|b| b.floating() != self.config.bar_floating)
         {
-            self.bar = Some(bar::Bar::new(self.config.bar_floating)?)
+            self.suspend_bar();
         }
-        if !show {
-            self.bar = None
+        self.suspended.retain(&self.config);
+        if show && self.bar.is_none() {
+            let mut bar = bar::Bar::new(self.config.bar_floating)?;
+            bar.resume(std::mem::take(&mut self.suspended));
+            self.bar = Some(bar);
         }
         self.animate = !switched && motion();
         self.reconcile(ids, unsafe { GetForegroundWindow() } as usize);
@@ -737,6 +747,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         clients: HashMap::new(),
         life: Default::default(),
         bar: None,
+        suspended: Default::default(),
         tabs: Default::default(),
         guard: Guard::start()?,
         handoff: Default::default(),
@@ -806,7 +817,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             m.tab_action(action);
             due = Instant::now();
         }
-        if let Some(n) = bar::click() {
+        while let Some(n) = bar::click() {
             if let Err(e) = m.bar_action(n) {
                 eprintln!("{e}");
             }
@@ -819,6 +830,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         if refresh {
             let resumed = events.resume();
             if events.sleeping {
+                m.suspend_bar();
                 m.drag = None;
                 std::thread::sleep(Duration::from_millis(250));
                 due = now;
@@ -831,7 +843,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                         c.desktop_resumed(now);
                     }
                 }
-                m.bar = None;
+                m.suspend_bar();
                 m.tabs = Default::default();
             }
             let Some(ids) = scope.collect() else {
@@ -862,6 +874,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         if busy || refresh {
             busy = m.render(now, refresh);
         }
+        let bar_dirty = m.bar.as_ref().is_some_and(bar::Bar::take_update);
         if refresh {
             // Publish the effective row/tab presentation after native sizing.
             server.publish_layout(m.shell_layout());
@@ -877,6 +890,9 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                     .map(bar::Bar::build_status)
                     .unwrap_or_default(),
             );
+        } else if bar_dirty {
+            // A widget reply needs a shell pass, not desktop reconciliation.
+            m.shell_layout();
         }
         unsafe {
             MsgWaitForMultipleObjects(
@@ -901,6 +917,7 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         clients: HashMap::new(),
         life: Default::default(),
         bar: Some(bar::Bar::new(false)?),
+        suspended: Default::default(),
         tabs: Default::default(),
         guard: Guard::start()?,
         handoff: Default::default(),

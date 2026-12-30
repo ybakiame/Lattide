@@ -1,14 +1,16 @@
-//! The bar never waits for a player. Only display the current system session.
+//! One event subscription per active media service, shared by the bar and panels.
 pub use lattide_config::widget_data::MediaCommand as Action;
 use lattide_config::widget_data::PlayerSnapshot;
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError, SyncSender},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows::{
+    Foundation::TypedEventHandler,
     Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -59,6 +61,7 @@ impl Track {
             && a.title == b.title
             && a.artist == b.artist
             && a.playing == b.playing
+            && a.duration_ms == b.duration_ms
             && a.can_toggle == b.can_toggle
             && a.can_previous == b.can_previous
             && a.can_next == b.can_next
@@ -169,71 +172,84 @@ impl Track {
     }
 }
 
+enum Message {
+    Changed,
+    Control(u64, Action),
+}
+
+struct Inbox {
+    tx: SyncSender<Message>,
+    dirty: AtomicBool,
+}
+impl Inbox {
+    fn invalidate(&self) {
+        if !self.dirty.swap(true, Ordering::AcqRel) {
+            // A full channel already wakes the reader, which always re-samples.
+            let _ = self.tx.try_send(Message::Changed);
+        }
+    }
+}
+
+// Handlers hold only a weak sender. Releasing the last consumer wakes the
+// worker, which unregisters on its own WinRT apartment before leaving it.
+#[derive(Default)]
+struct Subscriptions(Vec<Box<dyn FnOnce()>>);
+impl Drop for Subscriptions {
+    fn drop(&mut self) {
+        for remove in self.0.drain(..) {
+            remove();
+        }
+    }
+}
+macro_rules! watch {
+    ($watch:expr, $source:expr, $inbox:expr, $add:ident, $remove:ident) => {{
+        let weak = $inbox.clone();
+        let owner = $source.clone();
+        if let Ok(token) = owner.$add(&TypedEventHandler::new(move |_, _| {
+            if let Some(mailbox) = weak.upgrade() {
+                mailbox.invalidate();
+            }
+            Ok(())
+        })) {
+            $watch.0.push(Box::new(move || {
+                let _ = owner.$remove(token);
+            }));
+        }
+    }};
+}
+
 pub struct Player {
     latest: Arc<Mutex<Option<Track>>>,
-    commands: SyncSender<(u64, Action)>,
+    inbox: Arc<Inbox>,
 }
 impl Player {
-    pub fn start() -> Option<Self> {
-        Self::start_with(|m| m.GetCurrentSession().ok())
+    pub fn start(notify: crate::widget::tsx::Wake) -> Option<Self> {
+        Self::start_with(|m| m.GetCurrentSession().ok(), notify)
     }
 
-    fn start_with(select: impl Fn(&Manager) -> Option<Session> + Send + 'static) -> Option<Self> {
+    fn start_with(
+        select: impl Fn(&Manager) -> Option<Session> + Send + 'static,
+        notify: crate::widget::tsx::Wake,
+    ) -> Option<Self> {
         let latest = Arc::new(Mutex::new(None));
         let state = latest.clone();
-        let (commands, rx) = mpsc::sync_channel::<(u64, Action)>(4);
+        let (tx, rx) = mpsc::sync_channel(8);
+        let inbox = Arc::new(Inbox {
+            tx,
+            dirty: AtomicBool::new(false),
+        });
+        let weak = Arc::downgrade(&inbox);
         std::thread::Builder::new()
             .name("lattide-media".into())
             .spawn(move || {
                 if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
                     return;
                 }
-                {
-                    let mut manager = None;
-                    let mut previous = None;
-                    static NEXT: std::sync::atomic::AtomicU64 =
-                        std::sync::atomic::AtomicU64::new(1);
-                    loop {
-                        if manager.is_none() {
-                            manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
-                        }
-                        let session = manager.as_ref().and_then(&select);
-                        let mut track = session.as_ref().and_then(Track::read);
-                        if let Some(current) = track.as_mut() {
-                            let last = state.lock().unwrap();
-                            current.player.generation = match last.as_ref() {
-                                Some(old) if previous == session && current.same_target(old) => {
-                                    old.player.generation
-                                }
-                                _ => NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-                            };
-                        }
-                        previous = session;
-                        let delay = if track.is_some() {
-                            Duration::from_millis(1300)
-                        } else {
-                            Duration::from_secs(3)
-                        };
-                        *state.lock().unwrap() = track.clone();
-                        match rx.recv_timeout(delay) {
-                            Ok((generation, action)) => {
-                                if let Some(shown) = track
-                                    && shown.player.generation == generation
-                                    && let Some(current) = manager.as_ref().and_then(&select)
-                                    && previous.as_ref() == Some(&current)
-                                {
-                                    shown.send(&current, action);
-                                }
-                            }
-                            Err(RecvTimeoutError::Disconnected) => break,
-                            Err(RecvTimeoutError::Timeout) => {}
-                        }
-                    }
-                }
+                monitor(select, notify, state, weak, rx);
                 unsafe { RoUninitialize() };
             })
             .ok()?;
-        Some(Self { latest, commands })
+        Some(Self { latest, inbox })
     }
     pub fn snapshot(&self) -> Option<Track> {
         self.latest.lock().ok()?.clone()
@@ -242,7 +258,115 @@ impl Player {
         self.control(track.player.generation, action);
     }
     pub fn control(&self, generation: u64, action: Action) {
-        let _ = self.commands.try_send((generation, action));
+        let _ = self.inbox.tx.try_send(Message::Control(generation, action));
+    }
+}
+
+fn monitor(
+    select: impl Fn(&Manager) -> Option<Session>,
+    notify: crate::widget::tsx::Wake,
+    state: Arc<Mutex<Option<Track>>>,
+    inbox: Weak<Inbox>,
+    rx: mpsc::Receiver<Message>,
+) {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut manager = None;
+    let mut previous = None;
+    let mut global = Subscriptions::default();
+    let mut local = Subscriptions::default();
+    let mut settle = None;
+    loop {
+        if let Some(m) = inbox.upgrade() {
+            m.dirty.store(false, Ordering::Release);
+        } else {
+            break;
+        }
+        if manager.is_none() {
+            manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
+            if let Some(m) = &manager {
+                watch!(
+                    global,
+                    m,
+                    inbox,
+                    CurrentSessionChanged,
+                    RemoveCurrentSessionChanged
+                );
+                watch!(global, m, inbox, SessionsChanged, RemoveSessionsChanged);
+            }
+        }
+        let session = manager.as_ref().and_then(&select);
+        let switched = session != previous;
+        if switched {
+            local = Subscriptions::default();
+            if let Some(s) = &session {
+                watch!(
+                    local,
+                    s,
+                    inbox,
+                    PlaybackInfoChanged,
+                    RemovePlaybackInfoChanged
+                );
+                watch!(
+                    local,
+                    s,
+                    inbox,
+                    MediaPropertiesChanged,
+                    RemoveMediaPropertiesChanged
+                );
+                watch!(
+                    local,
+                    s,
+                    inbox,
+                    TimelinePropertiesChanged,
+                    RemoveTimelinePropertiesChanged
+                );
+            }
+            previous = session;
+        }
+        let mut track = previous.as_ref().and_then(Track::read);
+        let changed = {
+            let mut last = state.lock().unwrap();
+            if let Some(current) = track.as_mut() {
+                current.player.generation = match last.as_ref() {
+                    Some(old) if !switched && current.same_target(old) => old.player.generation,
+                    _ => NEXT.fetch_add(1, Ordering::Relaxed),
+                };
+            }
+            let generation = |t: &Option<Track>| t.as_ref().map(|t| t.player.generation);
+            let changed = generation(&last) != generation(&track);
+            *last = track.clone();
+            changed
+        };
+        if changed {
+            settle = None;
+            notify();
+        }
+        // Some providers report acceptance before publishing playback info.
+        // Retry briefly in that window, then fall back to the recovery poll.
+        let delay = if let Some(at) = settle
+            && Instant::now() < at
+        {
+            Duration::from_millis(70)
+        } else if global.0.len() != 2 || (previous.is_some() && local.0.len() != 3) {
+            Duration::from_millis(1300)
+        } else {
+            Duration::from_secs(5)
+        };
+        match rx.recv_timeout(delay) {
+            Ok(Message::Control(generation, action)) => {
+                if let Some(shown) = track
+                    && shown.player.generation == generation
+                    && let Some(current) = manager.as_ref().and_then(&select)
+                    && previous.as_ref() == Some(&current)
+                    && inbox.strong_count() > 0
+                {
+                    shown.send(&current, action);
+                    settle = Some(Instant::now() + Duration::from_millis(500));
+                }
+            }
+            Ok(Message::Changed) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
     }
 }
 

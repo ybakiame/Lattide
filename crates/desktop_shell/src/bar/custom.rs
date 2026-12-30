@@ -23,6 +23,60 @@ pub(super) struct Instance {
     compiled: bool,
 }
 
+// Only committed JSON state survives a temporary loss of the slot.
+// Workers, panel handles and source subscriptions belong to the live bar.
+#[derive(Default)]
+pub struct Suspended(BTreeMap<WidgetId, Saved>);
+struct Saved {
+    project: lattide_config::ExtensionRef,
+    grant: Option<BuildSource>,
+    state: tsx::Checkpoint,
+    toggled: bool,
+}
+impl Suspended {
+    fn capture(&mut self, id: WidgetId, instance: &mut Instance) {
+        if let Some((project, state)) = instance.tsx.take_checkpoint() {
+            self.0.insert(
+                id,
+                Saved {
+                    project,
+                    state,
+                    grant: instance.tsx_grant,
+                    toggled: instance.toggled,
+                },
+            );
+        }
+    }
+    pub fn retain(&mut self, config: &Config) {
+        if self.0.is_empty() {
+            return;
+        }
+        let zones = config.bar_zones();
+        self.0.retain(|id, saved| {
+            config.bar
+                && config.external_enabled
+                && zones.iter().any(|z| z.contains(&Widget::Custom(*id)))
+                && config.custom(*id).is_some_and(|w| {
+                    w.script_enabled
+                        && w.extension.as_ref() == Some(&saved.project)
+                        && w.source.filter(|s| config.source_enabled(*s)) == saved.grant
+                })
+        });
+    }
+}
+
+impl Bar {
+    pub fn suspend(&mut self) -> Suspended {
+        for (id, mut instance) in std::mem::take(&mut self.instances.0) {
+            self.suspended.capture(id, &mut instance);
+        }
+        std::mem::take(&mut self.suspended)
+    }
+    pub fn resume(&mut self, saved: Suspended) {
+        self.suspended = saved;
+    }
+}
+
 impl Instance {
     fn media_token(&self) -> usize {
         self.tsx
@@ -59,7 +113,14 @@ impl Instance {
             }
         }
     }
-    fn render(&mut self, w: &CustomWidget, input: Data, grant: Option<BuildSource>, enabled: bool) {
+    fn render(
+        &mut self,
+        w: &CustomWidget,
+        input: Data,
+        grant: Option<BuildSource>,
+        enabled: bool,
+        wake: &tsx::Wake,
+    ) {
         self.compiled = w.extension.is_some();
         if let Some(p) = &w.extension {
             self.worker = None;
@@ -78,6 +139,7 @@ impl Instance {
                 self.tsx = tsx::Runtime::default();
             }
             if !self.tsx.matches(p) {
+                self.tsx.set_wake(wake.clone());
                 self.tsx.load(p, &self.input, false)
             }
             for action in self.tsx.poll(&self.input) {
@@ -314,9 +376,14 @@ impl Bar {
                 active.push(widget);
             }
         }
-        self.instances
-            .0
-            .retain(|id, _| active.iter().any(|w| w.id == *id));
+        self.instances.0.retain(|id, instance| {
+            let keep = active.iter().any(|w| w.id == *id);
+            if !keep {
+                self.suspended.capture(*id, instance);
+            }
+            keep
+        });
+        self.suspended.retain(config);
         self.feeds.update(
             config,
             active
@@ -332,6 +399,7 @@ impl Bar {
             let sample = self.feeds.get(w.source);
             let data = Data {
                 name: w.name.clone(),
+                panel: self.visible_panel(w.id),
                 settings: w.resolved_settings(),
                 workspace: m.current + 1,
                 windows: m.counts[m.current],
@@ -365,11 +433,17 @@ impl Bar {
                 ..Data::default()
             };
             let instance = self.instances.0.entry(w.id).or_default();
+            if let Some(saved) = self.suspended.0.remove(&w.id) {
+                instance.tsx_grant = saved.grant;
+                instance.toggled = saved.toggled;
+                instance.tsx.restore(saved.state);
+            }
             instance.render(
                 w,
                 data,
                 w.source.filter(|s| config.source_enabled(*s)),
                 config.external_enabled,
+                &self.wake,
             );
             let label = if w.extension.is_some() {
                 if let Some(frame) = instance.tsx.frame.as_ref() {
@@ -404,5 +478,59 @@ impl Bar {
     }
     pub(super) fn shown(&self, w: &Widget) -> bool {
         !matches!(w,Widget::Custom(id) if self.instances.0.get(id).is_some_and(|i|i.result.visible==Some(false)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn suspended_state_is_scoped_to_placement_project_and_grant() {
+        let mut config = Config::parse(lattide_config::DEFAULT).unwrap();
+        config.external_enabled = true;
+        config.bar = true;
+        let project = lattide_config::ExtensionRef {
+            id: "org.lattide.now-playing".into(),
+            version: "0.2.1".into(),
+            revision: "a".repeat(64),
+            permissions: vec![Permission::Media],
+        };
+        let id = config
+            .add_extension(project.clone(), "听见".into(), vec![])
+            .unwrap();
+        config.custom_mut(id).unwrap().script_enabled = true;
+        config.place_widget(Widget::Custom(id), Some(lattide_config::Zone::Right), 0);
+        let retained = |config: &Config| {
+            let mut suspended = Suspended::default();
+            suspended.0.insert(
+                id,
+                Saved {
+                    project: project.clone(),
+                    grant: None,
+                    state: Default::default(),
+                    toggled: false,
+                },
+            );
+            suspended.retain(config);
+            suspended.0.contains_key(&id)
+        };
+        assert!(retained(&config));
+        config.external_enabled = false;
+        assert!(!retained(&config));
+        config.external_enabled = true;
+        config.custom_mut(id).unwrap().script_enabled = false;
+        assert!(!retained(&config));
+        config.custom_mut(id).unwrap().script_enabled = true;
+        config
+            .custom_mut(id)
+            .unwrap()
+            .extension
+            .as_mut()
+            .unwrap()
+            .revision = "b".repeat(64);
+        assert!(!retained(&config));
+        config.custom_mut(id).unwrap().extension = Some(project.clone());
+        config.place_widget(Widget::Custom(id), None, 0);
+        assert!(!retained(&config));
     }
 }

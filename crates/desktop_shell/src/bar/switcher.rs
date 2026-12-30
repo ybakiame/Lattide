@@ -138,6 +138,15 @@ impl Bar {
         }
     }
 
+    pub(super) fn visible_panel(&self, id: WidgetId) -> Option<String> {
+        self.panels.iter().flatten().find_map(|p| match p.kind {
+            Panel::Custom(owner, pinned) if owner == id => {
+                Some(if pinned { "sidebar" } else { "popup" }.to_owned())
+            }
+            _ => None,
+        })
+    }
+
     pub(super) fn button_surface(&self, generation: usize) -> Option<bool> {
         let panel = self
             .panels
