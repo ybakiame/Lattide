@@ -34,6 +34,16 @@ fn roundtrip() -> windows::core::Result<()> {
         Ok(())
     });
     let token = controls.ButtonPressed(&handler)?;
+    let (seek_tx, seeks) = mpsc::channel();
+    let seek_token = controls.PlaybackPositionChangeRequested(&TypedEventHandler::<
+        Controls,
+        windows::Media::PlaybackPositionChangeRequestedEventArgs,
+    >::new(move |_, args| {
+        let _ = seek_tx.send(args.ok()?.RequestedPlaybackPosition()?.Duration);
+        Ok(())
+    }))?;
+    let audio = SilentSession::new()?;
+    let master = audio.master()?;
     controls.SetIsEnabled(true)?;
     controls.SetIsPlayEnabled(true)?;
     controls.SetIsPauseEnabled(true)?;
@@ -63,6 +73,10 @@ fn roundtrip() -> windows::core::Result<()> {
     times.SetEndTime(TimeSpan {
         Duration: 2_400_000_000,
     })?;
+    times.SetMinSeekTime(TimeSpan { Duration: 0 })?;
+    times.SetMaxSeekTime(TimeSpan {
+        Duration: 2_400_000_000,
+    })?;
     times.SetPosition(TimeSpan {
         Duration: 600_000_000,
     })?;
@@ -81,6 +95,7 @@ fn roundtrip() -> windows::core::Result<()> {
         }),
     )
     .unwrap();
+    broker.watch_volume(true);
     let wait = |playing| {
         let start = Instant::now();
         loop {
@@ -94,7 +109,17 @@ fn roundtrip() -> windows::core::Result<()> {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    let t = wait(true);
+    let mut t = wait(true);
+    println!(
+        "test source={:?} seek={} volume={:?}",
+        broker.snapshot().unwrap().source,
+        t.can_seek,
+        t.volume
+    );
+    if t.volume.is_none() {
+        std::thread::sleep(Duration::from_millis(1300));
+        t = wait(true);
+    }
     assert_eq!(t.duration_ms, Some(240_000));
     assert!(t.position_ms.unwrap() >= 60_000);
     let mut runtime = Runtime::default();
@@ -209,9 +234,7 @@ fn roundtrip() -> windows::core::Result<()> {
                 .is_some_and(|s| s.visibility && s.media && !s.tick)
         );
         assert_eq!(
-            frame.popup[0].children.last().unwrap().children[1]
-                .icon
-                .as_deref(),
+            frame.popup[0].children[2].children[1].icon.as_deref(),
             Some(if playing { "pause" } else { "play" })
         );
         println!(
@@ -287,6 +310,125 @@ fn roundtrip() -> windows::core::Result<()> {
         pressed.elapsed().as_millis()
     );
 
+    let slider = |rt: &mut Runtime, index, value, expected| {
+        rt.event(
+            &fresh,
+            "button",
+            "popup",
+            crate::widget::tsx::slider_input(index, value),
+            true,
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let actions = rt.poll(&fresh);
+            if !actions.is_empty() {
+                assert_eq!(actions, [Request::Media(playing.generation, expected)]);
+                broker.control(playing.generation, expected);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no slider action {expected:?}, {:?}",
+                rt.error
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    assert!(playing.can_seek);
+    slider(&mut runtime, 1, 50, Action::Seek(50));
+    let position = seeks.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(position, 1_200_000_000);
+    times.SetPosition(TimeSpan { Duration: position })?;
+    controls.UpdateTimelineProperties(&times)?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !wait(true)
+        .position_ms
+        .is_some_and(|ms| (120000..125000).contains(&ms))
+    {
+        assert!(Instant::now() < deadline, "no seek readback");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("seek readback confirmed at 120 seconds");
+    assert!(
+        broker.snapshot().unwrap().audio_key.as_ref() == Some(&audio.key),
+        "only the test-created audio session may be modified"
+    );
+    assert_eq!(playing.volume, Some(35));
+    slider(&mut runtime, 2, 61, Action::Volume(61));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while wait(true).volume != Some(61) {
+        assert!(Instant::now() < deadline, "no audio readback");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(audio.level()?, 61);
+    assert_eq!(audio.master()?, master);
+    println!("session volume 35 -> 61, endpoint unchanged");
+    let confirm = |rt: &mut Runtime, volume: u8| {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let data = Data {
+                player: Some(wait(true)),
+                panel: Some("popup".into()),
+                ..Default::default()
+            };
+            assert!(rt.poll(&data).is_empty());
+            let frame = rt.frame.as_ref().unwrap();
+            assert_eq!(frame.popup, frame.sidebar);
+            let rows = &frame.popup[0].children;
+            if rows[1].children[0]
+                .value
+                .is_some_and(|v| (50..=53).contains(&v))
+                && rows[3].children[1].value == Some(volume)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "readback did not reach both views"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    confirm(&mut runtime, 61);
+    // Simulate a mixer change originating outside of the widget.
+    unsafe {
+        audio.volume.SetMasterVolume(0.42, std::ptr::null())?;
+    }
+    confirm(&mut runtime, 42);
+    for percent in 43..=61 {
+        broker.control(playing.generation, Action::Volume(percent));
+    }
+    confirm(&mut runtime, 61);
+    assert_eq!(audio.level()?, 61);
+    println!("external mixer change and final burst value reached popup and sidebar");
+    let other = SilentSession::new()?;
+    broker.control(playing.generation, Action::Volume(10));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while wait(true).volume.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "multiple active sessions must disable volume"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(audio.level()?, 61);
+    assert_eq!(other.level()?, 35);
+    assert_eq!(audio.master()?, master);
+    println!("ambiguous write rejected; other session and endpoint unchanged");
+    drop(other);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let playing = loop {
+        let t = wait(true);
+        if t.volume == Some(61) {
+            break t;
+        }
+        assert!(Instant::now() < deadline, "single session did not recover");
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    let fresh = Data {
+        player: Some(playing.clone()),
+        ..Default::default()
+    };
     let (reference, checkpoint) = runtime.take_checkpoint().unwrap();
     drop(runtime);
     let mut resumed = Runtime::default();
@@ -341,8 +483,65 @@ fn roundtrip() -> windows::core::Result<()> {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+    controls.RemovePlaybackPositionChangeRequested(seek_token)?;
     controls.RemoveButtonPressed(token)?;
     controls.SetIsEnabled(false)?;
     player.Close()?;
     Ok(())
+}
+
+use windows::Win32::Media::Audio::{
+    self, Endpoints::IAudioEndpointVolume, IAudioClient, ISimpleAudioVolume,
+};
+// Allocate a private GUID and start an empty stream. Never submit audio samples.
+struct SilentSession {
+    _client: IAudioClient,
+    key: String,
+    volume: ISimpleAudioVolume,
+    endpoint: IAudioEndpointVolume,
+}
+impl SilentSession {
+    fn new() -> windows::core::Result<Self> {
+        use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+        unsafe {
+            let devices: Audio::IMMDeviceEnumerator =
+                CoCreateInstance(&Audio::MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = devices.GetDefaultAudioEndpoint(Audio::eRender, Audio::eMultimedia)?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let id = windows::core::GUID::new()?;
+            let format = client.GetMixFormat()?;
+            let init = client.Initialize(
+                Audio::AUDCLNT_SHAREMODE_SHARED,
+                Audio::AUDCLNT_STREAMFLAGS_NOPERSIST,
+                1_000_000,
+                0,
+                format,
+                Some(&id),
+            );
+            CoTaskMemFree(Some(format.cast()));
+            init?;
+            use windows::core::Interface;
+            let control: Audio::IAudioSessionControl2 =
+                client.GetService::<Audio::IAudioSessionControl>()?.cast()?;
+            assert_eq!(control.GetProcessId()?, std::process::id());
+            let raw = control.GetSessionInstanceIdentifier()?;
+            let key = raw.to_string();
+            CoTaskMemFree(Some(raw.0.cast()));
+            let volume: ISimpleAudioVolume = client.GetService()?;
+            volume.SetMasterVolume(0.35, std::ptr::null())?;
+            client.Start()?;
+            Ok(Self {
+                _client: client,
+                key: key?,
+                volume,
+                endpoint: device.Activate(CLSCTX_ALL, None)?,
+            })
+        }
+    }
+    fn level(&self) -> windows::core::Result<u8> {
+        Ok((unsafe { self.volume.GetMasterVolume()? } * 100.).round() as u8)
+    }
+    fn master(&self) -> windows::core::Result<f32> {
+        unsafe { self.endpoint.GetMasterVolumeLevelScalar() }
+    }
 }

@@ -25,10 +25,13 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
     const previewPosition = data.preview ? state.position : undefined
     const timing = positionMs !== null && durationMs !== null && durationMs > 0
         ? <Column gap={4}>
-            {data.preview
+            {player.canSeek
                 ? <Slider id="position" label="播放进度"
                     value={previewPosition ?? Math.min(100, Math.floor(positionMs * 100 / durationMs))}
-                    onChange={value => { state.position = value }} />
+                    onChange={value => {
+                        if (data.preview) state.position = value
+                        else controlMedia("seek", value)
+                    }} />
                 : <Progress value={Math.min(100, Math.floor(positionMs * 100 / durationMs))} />}
             <Label>{elapsed(previewPosition === undefined ? positionMs : durationMs * previewPosition / 100)} / {elapsed(durationMs)}</Label>
         </Column>
@@ -49,12 +52,15 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
         <Heading truncate>{title}</Heading>
         {artist.length > 0 && <Label truncate>{artist}</Label>}
     </Column>
-    const volume = state.volume ?? 35
-    const mixer = data.preview && <Row gap={8}>
+    const volume = data.preview ? state.volume ?? player.volume : player.volume
+    const mixer = <Row gap={8}>
         <Icon name="volume" />
-        <Slider id="volume" label="播放器音量" value={volume}
-            onChange={value => { state.volume = value }} />
-        <Label>{volume}%</Label>
+        <Slider id="volume" label="播放器音量" value={volume ?? 0} disabled={volume === null}
+            onChange={value => {
+                if (data.preview) state.volume = value
+                else controlMedia("volume", value)
+            }} />
+        <Label>{volume === null ? "—" : volume + "%"}</Label>
     </Row>
 
     return details(<Column gap={10}>
