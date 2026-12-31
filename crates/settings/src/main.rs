@@ -68,7 +68,7 @@ fn main() -> impl std::process::Termination {
     use nsh_platform_windows as platform;
     let panel = dock();
     let initial = panel.and_then(|d| {
-        let anchor = d.anchor()?;
+        let anchor = d.anchor(&[])?;
         let style = std::fs::read_to_string(lattide_config::path())
             .ok()
             .and_then(|src| lattide_config::Config::parse(&src).ok())
@@ -92,7 +92,10 @@ fn main() -> impl std::process::Termination {
                 _ => "Lattide · 工作区窗口",
             },
             (w as i32, h as i32),
-            300,
+            // Anchor::place owns panel sizing. A native minimum is applied
+            // using the old monitor DPI during a move and can strand a
+            // right-docked panel across the boundary.
+            1,
         )
     } else if mode() == "--studio" {
         ("Lattide · 组件工作台", (1240, 820), 1030)
@@ -108,7 +111,7 @@ fn main() -> impl std::process::Termination {
         ("Lattide · 桌面设置", (960, 820), 390)
     };
     let mut options = nsh_core::desktop::MainWindowOptions::from_json(&serde_json::json!({
-        "title":title,"minSize":{"width":min,"height":if mode()=="--widget"{116}else if initial.is_some(){size.1.min(280)}else{440}},"defaultPosition":"center"
+        "title":title,"minSize":{"width":min,"height":if initial.is_some(){1}else{440}},"defaultPosition":"center"
     }))
     .unwrap();
     if let Some([x, y, w, h]) = initial {

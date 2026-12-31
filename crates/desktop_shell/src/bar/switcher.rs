@@ -467,7 +467,12 @@ impl Bar {
 }
 
 /// Read geometry only while the same panel is attached.
-pub fn panel_anchor(kind: Panel, owner: usize, generation: usize) -> Option<Anchor> {
+pub fn panel_anchor(
+    kind: Panel,
+    owner: usize,
+    generation: usize,
+    origin: impl FnOnce(&str) -> Option<[f32; 2]>,
+) -> Option<Anchor> {
     let hwnd = owner as HWND;
     let (mut center, mut token) = properties(kind);
     if let Panel::Custom(id, pinned) = kind
@@ -476,17 +481,18 @@ pub fn panel_anchor(kind: Panel, owner: usize, generation: usize) -> Option<Anch
         (center, token) = properties(Panel::Custom(id, !pinned));
     }
     let mut bar = RECT::default();
-    let mut monitor = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
+    let mut monitor = MONITORINFOEXW::default();
+    monitor.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
     unsafe {
         let x = GetPropW(hwnd, center) as usize;
         if x == 0
             || generation == 0
             || GetPropW(hwnd, token) as usize != generation
             || GetWindowRect(hwnd, &mut bar) == 0
-            || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mut monitor) == 0
+            || GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL),
+                &mut monitor.monitorInfo,
+            ) == 0
         {
             return None;
         }
@@ -501,13 +507,44 @@ pub fn panel_anchor(kind: Panel, owner: usize, generation: usize) -> Option<Anch
         } else {
             (x - 1, PanelAnchor::Center)
         };
-        let area = monitor.rcWork;
+        let area = monitor.monitorInfo.rcWork;
+        let rect = monitor.monitorInfo.rcMonitor;
+        let dpi = GetDpiForWindow(hwnd);
+        let logical = if monitor.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0 {
+            [0., 0.]
+        } else {
+            // Match NSH's DisplayId by device interface, including its fallback.
+            let mut device = DISPLAY_DEVICEW {
+                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            let key: &[u16] = if EnumDisplayDevicesW(
+                monitor.szDevice.as_ptr(),
+                0,
+                &mut device,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            ) != 0
+                && device.DeviceID[0] != 0
+            {
+                &device.DeviceID
+            } else {
+                &monitor.szDevice
+            };
+            let end = key.iter().position(|&c| c == 0).unwrap_or(key.len());
+            origin(&String::from_utf16_lossy(&key[..end])).unwrap_or_else(|| {
+                // Before NSH has published displays, seed initial placement
+                // with the primary scale. Dock::follow refines it at mount.
+                let scale = GetDpiForSystem().max(1) as f32 / 96.;
+                [rect.left as f32 / scale, rect.top as f32 / scale]
+            })
+        };
         Anchor::from_pixels(
             bar.left.checked_add(i32::try_from(offset).ok()?)?,
             align,
             bar.bottom,
             [area.left, area.top, area.right, area.bottom],
-            GetDpiForWindow(hwnd),
+            dpi,
         )
+        .map(|a| a.on_display([rect.left, rect.top], logical, dpi))
     }
 }

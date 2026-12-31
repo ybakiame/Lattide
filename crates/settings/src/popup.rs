@@ -14,13 +14,23 @@ pub struct Dock {
 }
 
 impl Dock {
-    pub fn anchor(self) -> Option<Anchor> {
+    pub fn anchor(self, displays: &[nsh_core::desktop::Display]) -> Option<Anchor> {
         #[cfg(windows)]
         {
-            lattide_desktop_shell::bar::panel_anchor(self.kind, self.owner, self.generation)
+            lattide_desktop_shell::bar::panel_anchor(
+                self.kind,
+                self.owner,
+                self.generation,
+                |key| {
+                    let id = nsh_core::desktop::DisplayId::from_name(key.as_bytes());
+                    let origin = displays.iter().find(|d| d.id == id)?.bounds.origin;
+                    Some([origin.x.0, origin.y.0])
+                },
+            )
         }
         #[cfg(not(windows))]
         {
+            let _ = displays;
             None
         }
     }
@@ -39,7 +49,7 @@ impl Dock {
         });
         let last = stored(None);
         let align = move || {
-            let Some(anchor) = self.anchor() else {
+            let Some(anchor) = self.anchor(&nsh_core::element::desktop::displays()) else {
                 win.close();
                 return;
             };

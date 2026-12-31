@@ -92,6 +92,20 @@ impl Anchor {
         })
     }
 
+    // NSH lays out each display in points. Only offsets from its origin
+    // use that display's DPI, never the origin of the virtual desktop.
+    #[cfg(any(windows, test))]
+    pub(crate) fn on_display(mut self, native: [i32; 2], logical: [f32; 2], dpi: u32) -> Self {
+        let dx = logical[0] - native[0] as f32 * 96. / dpi as f32;
+        let dy = logical[1] - native[1] as f32 * 96. / dpi as f32;
+        self.x += dx;
+        self.left += dx;
+        self.right += dx;
+        self.top += dy;
+        self.bottom += dy;
+        self
+    }
+
     pub fn place(self, panel: Panel, position: DockPosition, settings: PanelSettings) -> [f32; 4] {
         let w = panel.width(settings.width);
         let h = match panel {
@@ -100,7 +114,7 @@ impl Anchor {
             Panel::Volume => 96.,
         };
         let gap = f32::from(settings.gap);
-        // Leave space for the native minimum width on narrow work areas.
+        // Keep 300 points for content when possible on narrow work areas.
         let side = gap.min(((self.right - self.left - 300.) / 2.).max(0.));
         let left = self.left + side;
         let vertical_gap = gap.min(((self.bottom - self.top - 1.) / 2.).max(0.));
@@ -258,4 +272,18 @@ fn named_anchors_follow_the_bar_monitor_and_its_dpi() {
     }
     assert!(Anchor::from_pixels(0, Center, 0, work, 0).is_none());
     assert!(Anchor::from_pixels(0, Center, 900, work, 96).is_none());
+}
+
+#[test]
+fn secondary_display_scales_local_offsets_only() {
+    let a = Anchor::from_pixels(3065, PanelAnchor::Center, 36, [2560, 0, 6400, 2022], 288)
+        .unwrap()
+        .on_display([2560, 0], [2560., 0.], 288);
+    assert!((a.left - 2560.).abs() < 0.001);
+    assert!((a.right - 3840.).abs() < 0.001);
+    assert!((a.x - 2560. - 505. / 3.).abs() < 0.001);
+    let b = Anchor::from_pixels(-200, PanelAnchor::Center, -900, [-1600, -960, 0, 0], 192)
+        .unwrap()
+        .on_display([-1600, -960], [-800., -480.], 192);
+    assert_eq!([b.left, b.top, b.right, b.bottom], [-800., -450., 0., 0.]);
 }
