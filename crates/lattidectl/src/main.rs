@@ -1,4 +1,4 @@
-use lattide_control::{self as control, Command, DisplayAction, Layout, Outcome};
+use lattide_control::{self as control, Command, DisplayAction, DisplayId, Layout, Outcome};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
@@ -9,7 +9,7 @@ const USAGE: &str = "lattidectl <command>
   widget publish local.ID <value> [--detail TEXT] [--percent 0..100]
       [--status running|success|failed|warning] [--ttl 1..3600]
   widget clear local.ID
-  focus-display <prev|next> | move-display <prev|next>
+  focus-display <prev|next|ID> | move-display <prev|next|ID>
   workspace <1..9> | width | toggle-effects
   launcher | overview | center | settings | shortcuts
   quit
@@ -101,6 +101,8 @@ fn command(args: &[&str]) -> Option<Command> {
         ["focus-display", "next"] => Command::Display(DisplayAction::FocusNext),
         ["move-display", "prev"] => Command::Display(DisplayAction::MovePrevious),
         ["move-display", "next"] => Command::Display(DisplayAction::MoveNext),
+        ["focus-display", id] => Command::Display(DisplayAction::Focus(DisplayId::parse(id)?)),
+        ["move-display", id] => Command::Display(DisplayAction::Move(DisplayId::parse(id)?)),
         ["launcher"] => Command::Launcher,
         ["center"] => Command::Center,
         ["settings"] => Command::Settings,
@@ -141,7 +143,25 @@ mod tests {
             command(&["move-display", "next"]),
             Some(Command::Display(DisplayAction::MoveNext))
         );
-        assert_eq!(command(&["focus-display", "0"]), None);
+        let id = DisplayId::new(0x89ab_cdef_0123_4567).unwrap();
+        assert_eq!(
+            command(&["focus-display", "89abcdef01234567"]),
+            Some(Command::Display(DisplayAction::Focus(id)))
+        );
+        assert_eq!(
+            command(&["move-display", "89ABCDEF01234567"]),
+            Some(Command::Display(DisplayAction::Move(id)))
+        );
+        for bad in [
+            "0",
+            "0000000000000000",
+            "123456789abcdefg",
+            "+123456789abcdef",
+            "00000000000000001",
+        ] {
+            assert_eq!(command(&["focus-display", bad]), None);
+            assert_eq!(command(&["move-display", bad]), None);
+        }
         assert_eq!(command(&["move-display"]), None);
         for n in 1..=9 {
             assert_eq!(

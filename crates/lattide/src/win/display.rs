@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Display {
-    pub id: String,
+    pub id: lattide_control::DisplayId,
     pub primary: bool,
     pub bounds: Rect,
     pub work: Rect,
@@ -39,7 +39,7 @@ impl Display {
                 unsafe { GetDpiForSystem() }
             };
             list.push(Display {
-                id: format!("{:016x}", key.finish()),
+                id: lattide_control::DisplayId::new(key.finish().max(1)).unwrap(),
                 handle: h,
                 bounds: dimensions(info.monitorInfo.rcMonitor),
                 work: dimensions(info.monitorInfo.rcWork),
@@ -75,7 +75,7 @@ impl Display {
 
     pub fn config_path(&self) -> std::path::PathBuf {
         // The primary flag can change while the manager is running.
-        lattide_config::path().with_added_extension(&self.id)
+        lattide_config::path().with_added_extension(self.id.to_string())
     }
 }
 

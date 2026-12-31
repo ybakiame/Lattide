@@ -38,12 +38,48 @@ pub enum Command {
     Display(DisplayAction),
 }
 
+/// Device digest, independent of enumeration order. Zero is reserved for a
+/// missing property in the native command and snapshot transports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DisplayId(std::num::NonZeroU64);
+
+impl DisplayId {
+    pub fn new(value: u64) -> Option<Self> {
+        std::num::NonZeroU64::new(value).map(Self)
+    }
+
+    pub fn value(self) -> u64 {
+        self.0.get()
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        if s.len() != 16 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Self::new(u64::from_str_radix(s, 16).ok()?)
+    }
+}
+
+impl std::fmt::Display for DisplayId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:016x}", self.value())
+    }
+}
+
+impl serde::Serialize for DisplayId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayAction {
     FocusPrevious,
     FocusNext,
     MovePrevious,
     MoveNext,
+    Focus(DisplayId),
+    Move(DisplayId),
 }
 impl Command {
     pub fn code(self) -> usize {
@@ -61,9 +97,25 @@ impl Command {
             Self::Display(DisplayAction::FocusNext) => 309,
             Self::Display(DisplayAction::MovePrevious) => 310,
             Self::Display(DisplayAction::MoveNext) => 311,
+            Self::Display(DisplayAction::Focus(_)) => 312,
+            Self::Display(DisplayAction::Move(_)) => 313,
         }
     }
-    pub fn decode(code: usize) -> Option<Self> {
+    pub fn target(self) -> Option<DisplayId> {
+        match self {
+            Self::Display(DisplayAction::Focus(id) | DisplayAction::Move(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn decode(code: usize, target: Option<DisplayId>) -> Option<Self> {
+        if let Some(id) = target {
+            return match code {
+                312 => Some(Self::Display(DisplayAction::Focus(id))),
+                313 => Some(Self::Display(DisplayAction::Move(id))),
+                _ => None,
+            };
+        }
         Some(match code {
             1..=9 => Self::Workspace((code - 1) as u8),
             301 => Self::Launcher,
@@ -131,16 +183,23 @@ pub fn send(_: Command) -> Result<Receipt, String> {
 #[test]
 fn protocol() {
     assert_eq!(Command::Width.code(), 306);
+    let id = DisplayId::new(u64::MAX).unwrap();
+    for action in [DisplayAction::Focus(id), DisplayAction::Move(id)] {
+        let cmd = Command::Display(action);
+        assert_eq!(Command::decode(cmd.code(), cmd.target()), Some(cmd));
+        assert_eq!(Command::decode(cmd.code(), None), None);
+    }
+    assert_eq!(Command::decode(310, Some(id)), None);
     for n in 0..=u8::MAX {
         let cmd = Command::SetWidth(n);
         assert_eq!(
-            Command::decode(cmd.code()),
+            Command::decode(cmd.code(), cmd.target()),
             (20..=100).contains(&n).then_some(cmd)
         );
     }
     for code in 0..=512 {
         assert_eq!(
-            Command::decode(code).map(Command::code),
+            Command::decode(code, None).map(Command::code),
             matches!(code,1..=9|301..=311|420..=500).then_some(code)
         );
     }

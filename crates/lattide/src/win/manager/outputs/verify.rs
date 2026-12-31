@@ -30,7 +30,9 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
     let start = || -> Result<Outputs, String> {
         let mut outputs = Outputs::create(config.clone(), false, displays.clone())?;
         for m in &mut outputs.screens {
-            m.session = Some(session::Store::read(root.path().join(&m.display.id)));
+            m.session = Some(session::Store::read(
+                root.path().join(m.display.id.to_string()),
+            ));
         }
         outputs.discover(ids.clone())?;
         Ok(outputs)
@@ -102,7 +104,7 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
         || outputs.screens.iter().enumerate().any(|(i, m)| {
             m.desk.counts()[..2] != [1, 1]
                 || m.desk.focused() != Some(ids[i * 2 + m.desk.current])
-                || root.path().join(&m.display.id).exists()
+                || root.path().join(m.display.id.to_string()).exists()
         })
     {
         return Err("display restart changed layout".into());
@@ -163,6 +165,12 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
     {
         return Err("single display navigation".into());
     }
+    if outputs.navigate_display(lattide_control::DisplayAction::Move(displays[1].id), id)
+        != Outcome::Rejected
+    {
+        return Err("disconnected target must not fall back to another display".into());
+    }
+    println!("PASS named display focus and transfer, same and missing targets");
     let first = &mut outputs.screens[0];
     first.shell_layout();
     if first
@@ -228,16 +236,21 @@ impl Outputs {
         let h = id as HWND;
         let token = self.screens[0].clients[&id].original.cookie;
         self.active = 0;
+        let primary = self.screens[0].display.id;
+        let secondary = self.screens[1].display.id;
+        if self.navigate_display(DisplayAction::Move(primary), id) != Outcome::Unchanged {
+            return Err("move to current display".into());
+        }
         self.key(35);
         if self.active != 1 || self.screens[1].desk.focused() != Some(ids[2]) {
             return Err("next display focus".into());
         }
-        self.navigate_display(DisplayAction::FocusPrevious, ids[2]);
+        self.navigate_display(DisplayAction::Focus(primary), ids[2]);
         if self.active != 0 || self.screens[0].desk.focused() != Some(id) {
             return Err("previous display focus".into());
         }
         self.screens[0].desk.set_focused_width(67);
-        if self.navigate_display(DisplayAction::MoveNext, id) != Outcome::Applied
+        if self.navigate_display(DisplayAction::Move(secondary), id) != Outcome::Applied
             || self.screens[0].desk.current != 1
             || self.screens[1].desk.current != 0
             || self.screens[0].clients.contains_key(&id)

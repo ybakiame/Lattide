@@ -18,18 +18,24 @@ impl Outputs {
 
     pub(super) fn navigate_display(&mut self, action: DisplayAction, foreground: usize) -> Outcome {
         let count = self.screens.len();
-        if count < 2 {
-            return Outcome::Unchanged;
-        }
         let from = self.active;
         let to = match action {
             FocusPrevious | MovePrevious => (from + count - 1) % count,
             FocusNext | MoveNext => (from + 1) % count,
+            Focus(id) | Move(id) => {
+                let Some(index) = self.screens.iter().position(|m| m.display.id == id) else {
+                    return Outcome::Rejected;
+                };
+                index
+            }
         };
+        if from == to {
+            return Outcome::Unchanged;
+        }
         if self.screens[from].drag.is_some() || self.screens[to].drag.is_some() {
             return Outcome::Rejected;
         }
-        if matches!(action, MovePrevious | MoveNext) {
+        if matches!(action, MovePrevious | MoveNext | Move(_)) {
             return self.transfer(from, to, foreground, None);
         }
         self.screens[from].cancel_focus();

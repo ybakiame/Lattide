@@ -187,7 +187,7 @@ impl Outputs {
     }
 
     pub(super) fn rescan(&mut self, displays: Vec<Display>) {
-        let active = self.screens[self.active].display.id.clone();
+        let active = self.screens[self.active].display.id;
         // Reclaim before evacuation. A display coming back can replace the
         // fallback display during the same scan, e.g. when changing docks.
         for display in &displays {
@@ -228,7 +228,7 @@ impl Outputs {
                     .retain(|id, cookie| previous.cookies.get(id) != Some(cookie));
             }
             if !removed.cookies.is_empty() {
-                self.removed.insert(retired.display.id.clone(), removed);
+                self.removed.insert(retired.display.id, removed);
             }
         }
         self.active = self

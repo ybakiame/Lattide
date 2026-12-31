@@ -316,7 +316,7 @@ impl LayoutSubscription {
             id,
             pid,
             instance,
-            receipt: Receipt::post(self.server, instance)?,
+            receipt: Receipt::post(self.server, instance, None)?,
             deadline: Instant::now() + Duration::from_millis(1800),
         })
     }

@@ -9,7 +9,7 @@ pub(in crate::win) use verify::verify_displays;
 pub(super) struct Outputs {
     pub screens: Vec<Manager>,
     pub active: usize,
-    removed: HashMap<String, topology::Removed>,
+    removed: HashMap<lattide_control::DisplayId, topology::Removed>,
     desktop: bool,
     scan_at: Instant,
 }
@@ -82,6 +82,16 @@ impl Outputs {
 
     pub fn execute(&mut self, op: Operation) -> Outcome {
         if let Operation::Command(Request::Display(action)) = op {
+            // A dock can disappear between periodic scans. Never execute a
+            // targeted command against a stale monitor handle or work area.
+            if Request::Display(action).target().is_some()
+                && self.desktop
+                && !Display::all()
+                    .is_ok_and(|live| self.screens.iter().map(|m| &m.display).eq(&live))
+            {
+                self.scan_at = Instant::now();
+                return Outcome::Rejected;
+            }
             self.target();
             return self.navigate_display(action, unsafe { GetForegroundWindow() } as usize);
         }
