@@ -194,6 +194,20 @@ pub fn catalog() -> Vec<Binding> {
     ] {
         push(key, false, name.into(), title.into());
     }
+    for (key, direction, title) in [(36, "previous", "上一屏"), (35, "next", "下一屏")] {
+        push(
+            key,
+            false,
+            format!("focus_{direction}_display"),
+            format!("聚焦{title}"),
+        );
+        push(
+            key,
+            true,
+            format!("move_{direction}_display"),
+            format!("移到{title}"),
+        );
+    }
     result
 }
 pub fn resolve(overrides: &Overrides) -> Result<Vec<Binding>, String> {
@@ -225,7 +239,7 @@ mod tests {
     #[test]
     fn keys_and_overrides() {
         let defaults = resolve(&Overrides::new()).unwrap();
-        assert_eq!(defaults.len(), 43);
+        assert_eq!(defaults.len(), 47);
         let mut ids = std::collections::BTreeSet::new();
         for entry in defaults {
             assert!(ids.insert(entry.id));

@@ -210,7 +210,8 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
                             .child(m.group("聚焦与移动", 0..8))
                             .child(m.group("布局", 8..13))
                             .child(m.group("整页切换", 18..20))
-                            .child(m.group("管理器", 13..18)),
+                            .child(m.group("管理器", 13..18))
+                            .child(m.group("跨屏操作", 43..47)),
                     )
                     .child(
                         view()
@@ -224,4 +225,37 @@ pub fn overview(path: PathBuf) -> impl IntoElement {
             ),
         )
         .child(editor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[component]
+    fn ShortcutsHarness() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("shortcuts")
+            .content(|| {
+                let dir = stored(tempfile::tempdir().unwrap());
+                overview(dir.with(|d| d.path().join("settings.toml")))
+            })
+            .into_element()
+    }
+
+    #[test]
+    fn all_actions_are_exposed_in_the_overview() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<ShortcutsHarness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(960.), px(900.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        app.wait_for("id:shortcut-save").unwrap();
+        for action in catalog() {
+            let selector = format!("id:{}", action.name);
+            assert!(
+                app.screen().layout(&selector).unwrap().is_some(),
+                "{selector}"
+            );
+        }
+    }
 }
