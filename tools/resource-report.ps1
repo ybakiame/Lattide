@@ -28,7 +28,7 @@ $skipped=0
 $last=$null
 $part=0
 foreach($r in (Import-Csv -LiteralPath $Resources)){
-    if($r.StableCount -ne 'True'){$skipped++;continue}
+    if($r.StableCount -ne 'True' -or $r.LayoutReady -ne 'True' -or $r.BarErrors -ne '0'){$skipped++;continue}
     $t=[DateTimeOffset]::Parse($r.Time).ToUnixTimeSeconds()
     $bucket=[Math]::Floor($t/300)
     $near=$null
@@ -44,7 +44,10 @@ foreach($r in (Import-Csv -LiteralPath $Resources)){
        [long]$near.uptime_s+$t-[long]$near.unix -lt 300){$skipped++;continue}
     if($last -and ($t -le $last -or $t-$last -gt 330)){$part++}
     $last=$t
-    $key="$($r.Manager)/$($r.Guard)/$($near.Segment)/$part/$($near.windows)/$($r.Surfaces)"
+    # Health counts cover all managed clients at a nearby timestamp.
+    # The live layout covers the current virtual desktop on all displays.
+    $key=($r.Manager,$r.Guard,$near.Segment,$part,$near.windows,$r.Surfaces,
+          $r.DisplayProfile,$r.Bars,$r.TsxHosts,$r.LayoutWindows) -join '/'
     if(!$groups.ContainsKey($key)){
         $groups[$key]=[pscustomobject]@{First=$r;Last=$r;Windows=$near.windows;Samples=0;MaxOffset=0}
     }
@@ -57,7 +60,8 @@ if($skipped){Write-Verbose "Excluded $skipped unstable, unmatched or warm-up sam
 foreach($g in ($groups.Values | Sort-Object {$_.First.Time})){
     $a=$g.First
     $b=$g.Last
-    $result=[ordered]@{Manager=$a.Manager;Guard=$a.Guard;Windows=$g.Windows;Surfaces=$a.Surfaces
+    $result=[ordered]@{Manager=$a.Manager;Guard=$a.Guard;HealthWindows=$g.Windows;Surfaces=$a.Surfaces
+        Displays=$a.Displays;DisplayProfile=$a.DisplayProfile;Bars=$a.Bars;TsxHosts=$a.TsxHosts;LayoutWindows=$a.LayoutWindows
         Samples=$g.Samples;First=$a.Time;Last=$b.Time;MaxOffsetSeconds=$g.MaxOffset}
     foreach($role in 'Manager','Guard'){
         foreach($counter in 'PrivateBytes','WorkingSet','Handles','Gdi','User'){
