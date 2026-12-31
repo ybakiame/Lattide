@@ -63,7 +63,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | `lattide.exe check` | 创建缺失的配置并校验，显示路径和规则数量 |
 | `lattide.exe defaults` | 输出内置 TOML |
 | `lattide.exe displays` | 只读列出每屏 ID、主屏标记、物理范围、可用区域和 DPI，输出 JSON |
-| `lattide.exe verify --displays` | 在至少两块扩展显示器上创建临时窗口和顶栏，验证独立切区、重启恢复和模拟移除 |
+| `lattide.exe verify --displays` | 在至少两块扩展显示器上创建临时窗口和顶栏，验证独立切区、跨屏移动、重启恢复和模拟移除 |
 | `lattide.exe verify --layout` | 使用三个临时窗口检查最小化还原、翻页、堆叠、工作区和退出恢复，无需读取屏幕像素 |
 | `lattide.exe verify --restart` | 使用五个临时窗口和独立快照检查管理器重建、工作区、标签组、浮动和最小化恢复，以及连续选择时的焦点 |
 | `lattide.exe verify --recovery` | 使用临时窗口模拟管理进程单独中断、与守护进程同时中断，检查位置和样式恢复 |
@@ -71,13 +71,17 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | `lattide.exe run --pid 1234` | 只管理主屏上指定进程的合格窗口，进程退出后结束。把 1234 换成目标 PID |
 | `lattide.exe run` | 接管各显示器上的合格窗口。直接双击管理器效果相同 |
 
-给工作区、列宽、特效或打开面板的命令加 `--result` 可查看 JSON 回执，例如 `lattidectl workspace 2 --result`。`applied` 表示管理器已执行，`unchanged` 表示已在目标工作区，`accepted` 表示已发起面板启动，`rejected` 表示操作被拒绝。拒绝或超时返回非零退出码。
+给工作区、跨屏、列宽、特效或打开面板的命令加 `--result` 可查看 JSON 回执，例如 `lattidectl workspace 2 --result`。`applied` 表示管理器已执行，`unchanged` 表示无需切换，`accepted` 表示已请求打开面板或切换焦点，尚未确认前台窗口，`rejected` 表示操作被拒绝。拒绝或超时返回非零退出码。
 
 ## 多显示器
 
 完整桌面模式为每块屏幕提供独立的 1–9 号工作区。新窗口按所在屏幕接管，在副屏点击工作区只切换副屏。各屏共享同一套配置，顶栏、列标签和面板按各自的显示缩放定位。前台全屏应用只让所在屏幕的顶栏和列标签暂时隐藏。
 
 快捷键、`lattidectl` 的工作区命令及布局订阅跟随前台窗口所在屏幕。没有可定位的前台窗口时沿用最近的活动屏，启动时默认为主屏。演示和 `run --pid` 限于主屏。
+
+按 **Ctrl+Alt+Home / End** 聚焦上一屏或下一屏。加按 **Shift** 将前台托管窗口移入目标屏当前工作区。也可直接拖动应用标题栏，窗口大部分进入另一屏后松手。标签列只移走选中的窗口。平铺窗口保留列宽比例，临时浮窗按目标屏可用区域调整。两屏都保留当前工作区编号。
+
+命令行使用 `lattidectl focus-display prev`、`lattidectl focus-display next`，把 `focus-display` 换成 `move-display` 可移动前台窗口。顺序与 `lattide displays` 一致，主屏在前，其余按横坐标、纵坐标排列，首尾循环。只有一屏时返回 `unchanged`。
 
 `displays` 返回的 `bounds` 和 `work` 均为虚拟屏幕中的物理像素，顺序是左、上、宽、高。原点可为负数。DPI 96 和 288 分别对应 100% 和 300% 缩放。
 
@@ -116,6 +120,8 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | 键 | 操作 |
 | --- | --- |
 | H / L | 聚焦左列或右列 |
+| Home / End | 聚焦上一屏或下一屏 |
+| Shift + Home / End | 移动前台窗口到上一屏或下一屏 |
 | PageUp / PageDown | 向左或向右翻一页，聚焦目标页首列的第一个窗口 |
 | K / J | 在列内向上或向下聚焦 |
 | Shift + H / L | 向左或向右移动整列，只有一列时靠左或靠右 |

@@ -125,7 +125,7 @@ Windows 虚拟桌面与管理器的工作区可以同时使用。用 Ctrl+Win+�
 
 ## 修改快捷键和退出
 
-按 **Ctrl+Alt+/** 或在设置中点击「快捷键」。总览涵盖 43 个动作。选择一行，在底部以文本输入组合，例如 `Ctrl+Shift+F9`，再点击「保存快捷键」。管理器自动重新注册。可对单个动作恢复默认。Esc 关闭总览。
+按 **Ctrl+Alt+/** 或在设置中点击「快捷键」。总览涵盖 47 个动作。选择一行，在底部以文本输入组合，例如 `Ctrl+Shift+F9`，再点击「保存快捷键」。管理器自动重新注册。可对单个动作恢复默认。Esc 关闭总览。
 
 组合至少包含 Ctrl、Alt、Win 之一，可加 Shift，最后接字母、数字、F1–F24、方向键、Space、Enter、Tab、Home、End、PageUp、PageDown、Insert、Delete 或常用标点。重复组合和系统占用会提示。默认组合可回退，自定义组合不会自动改成另一个键。如果退出键被占用导致无法启动，可单独打开设置恢复默认。
 
@@ -137,6 +137,10 @@ shortcuts = "Ctrl+Alt+/"
 focus_left = "Ctrl+Shift+F9"
 workspace_1 = "Alt+1"
 move_workspace_1 = "Alt+Shift+1"
+focus_previous_display = "Ctrl+Alt+Home"
+focus_next_display = "Ctrl+Alt+End"
+move_previous_display = "Ctrl+Alt+Shift+Home"
+move_next_display = "Ctrl+Alt+Shift+End"
 quit = "Ctrl+Alt+Q"
 ```
 
