@@ -69,7 +69,7 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
     onChange={value => { state.level = value }} />
 ```
 
-使用 Tab 聚焦滑块，方向键微调，Home 和 End 跳至两端。拖动时手柄实时跟随，松开或结束键盘调整时触发一次 `slider` 事件。回调通过 `state` 更新三个视图。滑块与按钮共用同一视图的标识空间。禁用或已经移除的滑块不会响应，滑块事件不能调用桌面或媒体动作。
+使用 Tab 聚焦滑块，方向键微调，Home 和 End 跳至两端。拖动时手柄实时跟随，松开或结束键盘调整时触发一次 `slider` 事件。回调通过 `state` 更新三个视图。滑块与按钮共用同一视图的标识空间。禁用或已经移除的滑块不会响应。只有 `onChange` 可以把本次手势的原始百分比提交给媒体进度或音量。滑块不能执行桌面动作、切歌或播放暂停。
 
 样式直接写在组件上。间距 `gap` 为 0–16，圆角 `radius` 为 0–18，前景色 `foreground` 和背景色 `background` 使用 `#RRGGBB`。省略颜色可跟随主题。
 
@@ -82,7 +82,8 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | `desktop` | 当前工作区 `workspace`、窗口数 `windows` 和活动窗口标题 `title` |
 | `system` | `cpu`、`memory`、`volume` |
 | `media` | 媒体显示文字 `data.media` 与当前播放器 `data.player` |
-| `media_control` | 通过手势控制当前播放器，需同时声明 `media` |
+| `media_control` | 通过手势控制当前播放器的播放、切歌与进度，需同时声明 `media` |
+| `media_volume` | 读取和调节当前播放器的应用音频会话音量，需同时声明 `media` 与 `media_control` |
 | `feed` | 构建状态 `build` 和组件来源的 `value`、`detail`、`status`、`percent`。来源还需在本机单独授权，见[本地数据源](widget-feeds.md) |
 | `storage` | 允许管理器在本机为此实例保存最多 4 KiB 的 `state`，供下次启动恢复 |
 | `actions` | 在用户手势中请求[允许的桌面动作](widgets.md#编排和分享)，例如打开概览或切换工作区 |
@@ -117,7 +118,7 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 
 订阅只控制回调，不增加权限。自动事件、初始化、恢复与 `render` 均不能发起桌面或媒体动作。宿主可合并连续变化，按最新快照同步三个视图。需要按时间显示进度的顶栏可订阅 `tick`。
 
-[听见](../tools/extension/examples/now-playing/index.tsx) 在判断 `data.player` 是否为空之前调用 `subscribe("media", "visibility")`，因此能收到首个会话。面板展开时，媒体进度跨秒会触发只读 `render`。面板收起或暂停后无需定时执行脚本。
+[听见](../tools/extension/examples/now-playing/index.tsx) 在判断 `data.player` 是否为空之前调用 `subscribe("media", "visibility")`，因此能收到首个会话。面板展开时，媒体进度跨秒会触发只读 `render`。已授权的会话音量变化也会触发只读刷新，无需定时执行脚本。
 
 ### 当前媒体与播放控制
 
@@ -126,6 +127,13 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 - `data.player` 在无权限、无曲目或无播放中或已暂停会话时为 `null`。可用时含 `title`、`artist`（可能为空）、`playing`。不要拆分 `data.media` 获取作者。
 - `positionMs` 和 `durationMs` 使用相对开始时间的毫秒数。无有效范围时均为 `null`。播放中由宿主按系统时间线、更新时间和速率估算，暂停时停止推进。
 - 根据 `canPrevious`、`canToggle`、`canNext` 决定显示哪些按钮。通过 `onPress={() => controlMedia("toggle")}` 请求播放或暂停，另有 `"previous"` 与 `"next"`。与 `request` 共用单次手势限额，无需 `actions`。桌面只操作当前 Windows 媒体会话，会话、曲目或能力变化会使旧请求失效。指令没有同步回执，界面以接下来的快照为准。
+
+#### 媒体滑块
+
+- `player.canSeek` 为真时，用 `onChange={value => controlMedia("seek", value)}` 请求按整段时长百分比跳转。宿主换算为系统时间，限制到播放器报告的可跳转区间。没有可靠区间时显示只读进度，没有时长时隐藏时间线。
+- `player.volume` 为 0–100 的整数，使用 `onChange={value => controlMedia("volume", value)}`。该字段与系统音量文字 `data.volume` 独立。没有授权或不能唯一匹配活动输出会话时返回 `null`，可禁用滑块并显示「—」。0 表示音量为零。
+- 两种操作都只能提交当前滑块的原始整数值。一轮手势最多发出一条指令。宿主分别合并两种调节，批次至少间隔 60 毫秒。拖动时手柄先跟随输入，读数以系统快照为准。工作台与 CLI 可用 `data.preview` 分支将模拟值存进 `state`。
+- 系统选择当前媒体会话。宿主检查来源是否唯一，按应用标识或可执行文件精确匹配活动音频会话，并在写入前重新检查实例。共享进程归属不清、多会话、暂停后无活动输出等情况可能无法调节。音量作用于整个音频会话，可能包含同一应用的多路声音，无法保证按浏览器标签页隔离。不会调整设备主音量或解除静音。
 
 ### 命名面板与锚点
 
