@@ -63,7 +63,8 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | `lattide.exe check` | 创建缺失的配置并校验，显示路径和规则数量 |
 | `lattide.exe defaults` | 输出内置 TOML |
 | `lattide.exe verify --layout` | 使用三个临时窗口检查最小化还原、翻页、堆叠、工作区和退出恢复，无需读取屏幕像素 |
-| `lattide.exe verify --restart` | 使用五个临时窗口和独立快照检查管理器重建、工作区、标签组、浮动和最小化恢复 |
+| `lattide.exe verify --restart` | 使用五个临时窗口和独立快照检查管理器重建、工作区、标签组、浮动和最小化恢复，以及连续选择时的焦点 |
+| `lattide.exe verify --recovery` | 使用临时窗口模拟管理进程单独中断、与守护进程同时中断，检查位置和样式恢复 |
 | `lattide.exe verify` | 自动创建、检测并关闭测试窗口。测试期间保持屏幕解锁并让测试窗口可见 |
 | `lattide.exe run --pid 1234` | 只管理指定进程的合格窗口，进程退出后结束。把 1234 换成目标 PID |
 | `lattide.exe run` | 接管主显示器上的合格窗口。直接双击管理器效果相同 |
