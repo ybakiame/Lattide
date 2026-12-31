@@ -24,6 +24,9 @@ pub struct Original {
     pub layered: bool,
 }
 impl Original {
+    pub fn occupied(h: HWND) -> bool {
+        unsafe { !GetPropW(h, TAG).is_null() }
+    }
     pub fn valid(&self) -> bool {
         let h = self.id as HWND;
         self.cookie != 0
@@ -215,7 +218,7 @@ impl Guard {
             cookie,
             layered: ex(h) & WS_EX_LAYERED != 0,
         };
-        if unsafe { !GetPropW(h, TAG).is_null() } {
+        if Original::occupied(h) {
             return Err("窗口已占用".into());
         }
         recovery::save(o)?;

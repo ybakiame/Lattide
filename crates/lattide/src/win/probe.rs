@@ -184,6 +184,32 @@ fn border(c: &layers::Client, p: Plan) -> bool {
         attr(c.original.id as HWND, DWMWA_BORDER_COLOR).is_none_or(|v| Some(v) == p.border)
     }
 }
+fn verify_interruptions(id: usize, restored: impl Fn() -> bool) -> Result<(), String> {
+    let exit = Command::new(std::env::current_exe().map_err(err)?)
+        .arg("--interrupt")
+        .arg(id.to_string())
+        .status()
+        .map_err(err)?;
+    if exit.code() != Some(42) {
+        return Err("interruption failed".into());
+    }
+    until("watchdog recovery", &restored)?;
+    println!("PASS cross-process recovery after exit(42)");
+    let exit = Command::new(std::env::current_exe().map_err(err)?)
+        .arg("--interrupt")
+        .arg(id.to_string())
+        .arg("both")
+        .status()
+        .map_err(err)?;
+    if exit.code() != Some(42) || restored() {
+        return Err("dual interruption fixture".into());
+    }
+    recovery::recover_only(Some(id))?;
+    until("persistent recovery", restored)?;
+    println!("PASS simultaneous manager and guard interruption");
+    Ok(())
+}
+
 pub fn verify() -> Result<(), String> {
     if std::env::args().nth(2).as_deref() == Some("--restart") {
         return manager::verify_restart();
@@ -200,6 +226,19 @@ pub fn verify() -> Result<(), String> {
         set_attr(h, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW as u32);
     }
     let o = guard.attach(id)?;
+    let restored = || {
+        rect(h) == Some(o.rect)
+            && ex(h) & WS_EX_LAYERED == 0
+            && attr(h, DWMWA_BORDER_COLOR).is_none_or(|v| Some(v) == o.border)
+            && !clipped(h)
+            && attr(h, DWMWA_SYSTEMBACKDROP_TYPE) == o.backdrop
+            && !guard::Original::occupied(h)
+    };
+    if std::env::args().nth(2).as_deref() == Some("--recovery") {
+        guard.release(o);
+        until("fixture baseline", restored)?;
+        return verify_interruptions(id, restored);
+    }
     println!("original {o:?}");
     let mut c = layers::Client::new(o, "fixture".into());
     let mut effects = lattide_visual_effects::Effects {
@@ -294,14 +333,6 @@ pub fn verify() -> Result<(), String> {
     }
     drop(c);
     guard.release(o);
-    let restored = || {
-        rect(h) == Some(o.rect)
-            && ex(h) & WS_EX_LAYERED == 0
-            && attr(h, DWMWA_BORDER_COLOR).is_none_or(|v| Some(v) == o.border)
-            && !clipped(h)
-            && attr(h, DWMWA_SYSTEMBACKDROP_TYPE) == o.backdrop
-            && !o.valid()
-    };
     until("normal recovery", restored)?;
     println!("PASS focus, mica, z-order, park, normal recovery");
     {
@@ -323,31 +354,10 @@ pub fn verify() -> Result<(), String> {
         }
         println!("PASS detached record retry after file lock");
     }
-    let exit = Command::new(std::env::current_exe().map_err(err)?)
-        .arg("--interrupt")
-        .arg(id.to_string())
-        .status()
-        .map_err(err)?;
-    if exit.code() != Some(42) {
-        return Err("interruption failed".into());
-    }
-    until("watchdog recovery", restored)?;
-    println!("PASS cross-process recovery after exit(42)");
-    let exit = Command::new(std::env::current_exe().map_err(err)?)
-        .arg("--interrupt")
-        .arg(id.to_string())
-        .arg("both")
-        .status()
-        .map_err(err)?;
-    if exit.code() != Some(42) || restored() {
-        return Err("dual interruption fixture".into());
-    }
-    recovery::recover_only(Some(id))?;
-    until("persistent recovery", restored)?;
+    verify_interruptions(id, restored)?;
     if let Some(v) = previous_material {
         set_attr(h, DWMWA_SYSTEMBACKDROP_TYPE, v);
     }
-    println!("PASS simultaneous manager and guard interruption");
     effects.enabled = true;
     // Layered clients retain their own alpha, including through detachment.
     if !opacity(h, 171) {
