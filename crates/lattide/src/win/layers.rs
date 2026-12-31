@@ -323,6 +323,13 @@ impl Layers {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Reveal {
+    Idle,
+    Deferred,
+    Waiting(Instant),
+}
+
 pub struct Client {
     pub original: Original,
     pub name: String,
@@ -337,7 +344,7 @@ pub struct Client {
     native_corners: bool,
     resumed_at: Option<Instant>,
     hidden: bool,
-    revealing: Option<Instant>,
+    reveal: Reveal,
     settling: Option<Instant>,
     stack_limit: Option<(Instant, i32)>,
 }
@@ -370,7 +377,7 @@ impl Client {
             native_corners: o.layered,
             resumed_at: None,
             hidden: false,
-            revealing: None,
+            reveal: Reveal::Idle,
             settling: None,
             stack_limit: None,
         }
@@ -439,16 +446,20 @@ impl Client {
             // Never sweep parked clients over adjacent displays.
             plan.ms = 0;
             self.hidden = hidden;
-            self.revealing = (!hidden).then_some(now);
         }
-        if offscreen {
-            self.revealing = None;
+        if hidden || offscreen {
+            self.request_reveal();
+        } else if matches!(self.reveal, Reveal::Deferred) {
+            self.reveal = Reveal::Waiting(now);
         }
         self.animation.redirect(now, plan.frame, plan.ms);
         let f = self.animation.sample(now);
-        if (f.rect != self.last.rect || refresh)
+        // A queued move may not yet be visible in GetWindowRect. On a
+        // reversal, enqueue the new target even if it matches the live rect.
+        let moved = f.rect != self.last.rect;
+        if (moved || refresh)
             && let Some(actual) = rect(h)
-            && actual != f.rect
+            && (moved || actual != f.rect)
         {
             if f.rect[2..] != actual[2..] {
                 corners::clear(h);
@@ -506,17 +517,18 @@ impl Client {
         // SWP_ASYNCWINDOWPOS can return before the selected tab has left
         // its parking position. Do not compose over the old rectangle or
         // spend the repaint while the client is still occluded.
-        if let Some(start) = self.revealing
+        if let Reveal::Waiting(start) = self.reveal
             && unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONULL).is_null() }
         {
             self.last = f;
             // Slow clients are checked by the regular refresh after this.
-            return now.saturating_duration_since(start) < Duration::from_millis(250);
+            return f != plan.frame
+                || now.saturating_duration_since(start) < Duration::from_millis(250);
         }
         if offscreen && f == plan.frame {
             self.layers = Layers::default();
         } else if refresh
-            || self.revealing.is_some()
+            || matches!(self.reveal, Reveal::Waiting(_))
             || settling
             || f != self.last
             || hidden
@@ -569,7 +581,8 @@ impl Client {
                 self.layers.shade = None;
             }
         }
-        if self.revealing.take().is_some() && o.valid() {
+        if matches!(self.reveal, Reveal::Waiting(_)) && o.valid() {
+            self.reveal = Reveal::Idle;
             // Foreground activation can precede the async move. Chromium may
             // still consider the client occluded and hide its render child.
             // Announce the actual offscreen -> onscreen change before painting.
@@ -633,8 +646,14 @@ fn visible_bounds(h: HWND) -> Option<Rect> {
 }
 
 impl Client {
+    pub fn request_reveal(&mut self) {
+        self.reveal = Reveal::Deferred;
+    }
+
     pub fn desktop_resumed(&mut self, now: Instant) {
         self.suspend();
+        self.settling = None;
+        self.request_reveal();
         if !self.original.layered && !self.preserve_caption {
             self.resumed_at = Some(now);
         }
@@ -683,7 +702,9 @@ impl Client {
         self.last.alpha = 255;
         self.last.veil = 0;
         self.hidden = false;
-        self.revealing = None;
+        if matches!(self.reveal, Reveal::Waiting(_)) {
+            self.request_reveal();
+        }
         self.animation = Transition::new(Instant::now(), self.last, self.last, 0);
     }
 }
@@ -950,6 +971,38 @@ mod tests {
         c.tick(Instant::now(), plan, false, true);
         assert_eq!(dirty(), [false; 2]);
         assert_eq!(changes(), 0);
+        // Reverse a scroll before the asynchronous move completes. A
+        // cancelled reveal must not be delivered over the parking area.
+        let mut outside = plan;
+        outside.frame.rect[0] = parked;
+        c.render(now, outside, false, true, true);
+        flush();
+        assert!(c.tick(now, plan, false, true));
+        c.render(now, outside, false, true, true);
+        flush();
+        assert_eq!(rect(h).unwrap()[0], parked);
+        assert_eq!(changes(), 0);
+        assert!(c.tick(now, plan, false, true));
+        flush();
+        c.tick(now, plan, false, false);
+        assert_eq!(dirty(), [true; 2]);
+        assert_eq!(changes(), 1);
+        flush();
+        c.desktop_resumed(now);
+        c.tick(now, plan, true, true);
+        flush();
+        assert_eq!(changes(), 0);
+        assert!(c.tick(now, plan, false, true));
+        flush();
+        c.tick(now, plan, false, false);
+        assert_eq!(dirty(), [true; 2]);
+        assert_eq!(changes(), 1);
+        flush();
+        c.desktop_resumed(now);
+        c.tick(now, plan, false, true);
+        c.tick(now, plan, false, true);
+        assert_eq!(dirty(), [true; 2]);
+        assert_eq!(changes(), 1);
         unsafe { UnhookWinEvent(hook) };
         drop(advance);
         owner.join().unwrap();

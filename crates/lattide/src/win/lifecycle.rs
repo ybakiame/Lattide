@@ -16,7 +16,6 @@ pub struct Lifecycle {
     pub identity: HashMap<usize, Identity>,
     pub recent: Vec<(Instant, Identity, Slot)>,
     pub bounds: HashMap<usize, Rect>,
-    pub pending_focus: Option<(usize, Instant)>,
     pub last_float: Option<usize>,
     pub last_client: Option<usize>,
 }
@@ -116,6 +115,7 @@ impl Lifecycle {
         if let Some(a) = self.away.get_mut(&id)
             && a.suspended
         {
+            c.request_reveal();
             a.suspended = false;
             if a.floating.is_none() {
                 let a = self.away.remove(&id).unwrap();
