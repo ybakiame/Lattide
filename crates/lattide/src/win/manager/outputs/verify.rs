@@ -126,12 +126,39 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
         }
     }
     println!("PASS floating bars honor physical margins at each DPI");
+    let id = ids[1];
+    outputs.verify_transfer(&ids)?;
+    outputs.save();
+    drop(outputs);
+    probe::until("guard restored pre-transfer position", || {
+        displays[0].contains(id as HWND)
+    })?;
+    let mut outputs = start()?;
+    let dest = &mut outputs.screens[1];
+    if !dest
+        .life
+        .away
+        .get(&id)
+        .is_some_and(|a| a.floating.is_some() && a.slot.workspace == 0)
+    {
+        return Err("moved float lost at restart".into());
+    }
+    dest.render(Instant::now(), true);
+    probe::until("moved float after restart", || {
+        displays[1].contains(id as HWND)
+    })?;
+    println!("PASS restart routes moved float by identity after native recovery");
     outputs.rescan(vec![displays[0].clone()]);
     outputs.discover(ids.clone())?;
     let first = &mut outputs.screens[0];
     if first.clients.len() != ids.len() || first.life.identity.len() != ids.len() {
         return Err("lost client after output removal".into());
     }
+    if outputs.navigate_display(lattide_control::DisplayAction::FocusNext, id) != Outcome::Unchanged
+    {
+        return Err("single display navigation".into());
+    }
+    let first = &mut outputs.screens[0];
     first.shell_layout();
     if first
         .bar
@@ -143,4 +170,139 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
     }
     println!("PASS simulated removal keeps clients and primary bar");
     Ok(())
+}
+
+impl Outputs {
+    fn verify_transfer(&mut self, ids: &[usize]) -> Result<(), String> {
+        use lattide_control::DisplayAction;
+        let id = ids[1];
+        let h = id as HWND;
+        let token = self.screens[0].clients[&id].original.cookie;
+        self.active = 0;
+        self.key(35);
+        if self.active != 1 || self.screens[1].desk.focused() != Some(ids[2]) {
+            return Err("next display focus".into());
+        }
+        self.navigate_display(DisplayAction::FocusPrevious, ids[2]);
+        if self.active != 0 || self.screens[0].desk.focused() != Some(id) {
+            return Err("previous display focus".into());
+        }
+        self.screens[0].desk.set_focused_width(67);
+        if self.navigate_display(DisplayAction::MoveNext, id) != Outcome::Applied
+            || self.screens[0].desk.current != 1
+            || self.screens[1].desk.current != 0
+            || self.screens[0].clients.contains_key(&id)
+            || !self.screens[1]
+                .desk
+                .snapshot()
+                .iter()
+                .any(|r| r.id == id && r.focused && r.width == 67)
+        {
+            return Err("transfer to current workspace".into());
+        }
+        probe::until("tile on second screen", || self.physical(id) == Some(1))?;
+        unsafe {
+            ShowWindowAsync(h, SW_SHOWMINNOACTIVE);
+        }
+        probe::until("minimize after transfer", || unsafe { IsIconic(h) != 0 })?;
+        self.discover(ids.to_vec())?;
+        if self.transfer(1, 0, id, None) != Outcome::Rejected
+            || !self.screens[1].life.away[&id].suspended
+        {
+            return Err("moved minimized window".into());
+        }
+        unsafe {
+            ShowWindowAsync(h, SW_SHOWNOACTIVATE);
+        }
+        probe::until("restore after transfer", || unsafe { IsIconic(h) == 0 })?;
+        self.discover(ids.to_vec())?;
+        if !self.screens[1]
+            .desk
+            .group_window(id, ids[2], lattide_workspace::DropMode::Tabs)
+            || self.transfer(1, 0, ids[2], None) != Outcome::Rejected
+            || self.navigate_display(DisplayAction::MovePrevious, id) != Outcome::Applied
+            || self.screens[1].desk.focused() != Some(ids[2])
+            || self.screens[0].clients[&id].original.cookie != token
+        {
+            return Err("single tab transfer".into());
+        }
+        probe::until("tab back on first screen", || self.physical(id) == Some(0))?;
+        println!(
+            "PASS display navigation, independent workspaces, minimize and selected tab transfer"
+        );
+        let m = &mut self.screens[0];
+        m.life
+            .toggle(id, &mut m.desk, m.clients.get_mut(&id).unwrap());
+        m.render(Instant::now(), true);
+        let before = m.life.away[&id].floating.unwrap();
+        let ratio = f64::from(self.screens[1].display.dpi) / f64::from(self.screens[0].display.dpi);
+        let area = self.screens[1].area();
+        if self.transfer(0, 1, id, None) != Outcome::Applied {
+            return Err("float transfer".into());
+        }
+        let scaled = self.screens[1].life.away[&id].floating.unwrap();
+        for i in 2..4 {
+            if scaled[i] != ((f64::from(before[i]) * ratio).round() as i32).min(area[i]) {
+                return Err("float scaling".into());
+            }
+        }
+        probe::until("float on second screen", || self.physical(id) == Some(1))?;
+        if self.transfer(1, 0, id, None) != Outcome::Applied {
+            return Err("return floating window".into());
+        }
+        probe::until("float on first screen", || self.physical(id) == Some(0))?;
+        // Send native moves between the manager's begin/end notifications;
+        // do not synthesize any keyboard or mouse input on the live desktop.
+        let [x, y, w, hgt] = self.screens[1].area();
+        for cancel in [true, false] {
+            self.handle_drag(id, true);
+            if !position(h, [x + w / 4, y + hgt / 4, w / 2, hgt / 2]) {
+                return Err(last());
+            }
+            probe::until("native drag to second display", || {
+                self.physical(id) == Some(1)
+            })?;
+            if self.locate(id) != Some(0) {
+                return Err("premature drag transfer".into());
+            }
+            if cancel {
+                self.screens[0].desk.command(Workspace(0), false);
+            }
+            self.handle_drag(id, false);
+            if cancel {
+                if self.locate(id) != Some(0) {
+                    return Err("stale drag transferred".into());
+                }
+                let src = &mut self.screens[0];
+                src.render(Instant::now(), true);
+                probe::until("cancelled float parked", || self.physical(id).is_none())?;
+                let src = &mut self.screens[0];
+                src.desk.command(Workspace(1), false);
+                src.render(Instant::now(), true);
+                probe::until("cancelled drag returned", || self.physical(id) == Some(0))?;
+            }
+        }
+        self.discover(ids.to_vec())?;
+        if self.locate(id) != Some(1)
+            || self.screens[1].clients[&id].original.cookie != token
+            || self.screens[0].drag.is_some()
+        {
+            return Err("drag release lost ownership".into());
+        }
+        let dest = &mut self.screens[1];
+        dest.desk.command(Workspace(1), false);
+        dest.render(Instant::now(), true);
+        probe::until("moved float parked", || self.physical(id).is_none())?;
+        if self.locate(id) != Some(1) {
+            return Err("parked float lost owner".into());
+        }
+        let dest = &mut self.screens[1];
+        dest.desk.command(Workspace(0), false);
+        dest.render(Instant::now(), true);
+        probe::until("moved float revealed", || self.physical(id) == Some(1))?;
+        println!(
+            "PASS floating moves across DPI, cancelled drag, drop, parking and recovery token"
+        );
+        Ok(())
+    }
 }
