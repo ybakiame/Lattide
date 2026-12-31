@@ -63,7 +63,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | `lattide.exe check` | 创建缺失的配置并校验，显示路径和规则数量 |
 | `lattide.exe defaults` | 输出内置 TOML |
 | `lattide.exe displays` | 只读列出每屏 ID、主屏标记、物理范围、可用区域和 DPI，输出 JSON |
-| `lattide.exe verify --displays` | 在至少两块扩展显示器上创建临时窗口和顶栏，验证独立切区、跨屏移动、重启恢复和模拟移除 |
+| `lattide.exe verify --displays` | 在至少两块扩展显示器上创建临时窗口和顶栏，验证独立切区、跨屏移动、重启恢复和模拟拔插、切主屏与唤醒 |
 | `lattide.exe verify --layout` | 使用三个临时窗口检查最小化还原、翻页、堆叠、工作区和退出恢复，无需读取屏幕像素 |
 | `lattide.exe verify --restart` | 使用五个临时窗口和独立快照检查管理器重建、工作区、标签组、浮动和最小化恢复，以及连续选择时的焦点 |
 | `lattide.exe verify --recovery` | 使用临时窗口模拟管理进程单独中断、与守护进程同时中断，检查位置和样式恢复 |
@@ -82,6 +82,8 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 按 **Ctrl+Alt+Home / End** 聚焦上一屏或下一屏。加按 **Shift** 将前台托管窗口移入目标屏当前工作区。也可直接拖动应用标题栏，窗口大部分进入另一屏后松手。标签列只移走选中的窗口。平铺窗口保留列宽比例，临时浮窗按目标屏可用区域调整。两屏都保留当前工作区编号。
 
 命令行使用 `lattidectl focus-display prev`、`lattidectl focus-display next`，把 `focus-display` 换成 `move-display` 可移动前台窗口。顺序与 `lattide displays` 一致，主屏在前，其余按横坐标、纵坐标排列，首尾循环。只有一屏时返回 `unchanged`。
+
+断开屏幕时，Lattide 将该屏的窗口临时并入主屏上编号相同的工作区。比如副屏工作区 2 的窗口要到主屏工作区 2 查看。同一次运行中重新接回相同设备，窗口会回到原屏。期间已移到别的工作区或手动移到其他屏幕的窗口留在新位置。若在断开期间正常退出，下次启动按退出时的布局恢复。
 
 `displays` 返回的 `bounds` 和 `work` 均为虚拟屏幕中的物理像素，顺序是左、上、宽、高。原点可为负数。DPI 96 和 288 分别对应 100% 和 300% 缩放。
 
