@@ -303,7 +303,11 @@ fn operations(item: Instance) -> impl IntoElement {
             chrome::danger_dialog(palette,chrome::Confirmation{
                 id:"custom-delete-dialog",
                 title:format!("删除组件「{}」？",item.read(|w|w.name.clone())).into(),
-                consequence:"组件及其顶栏位置将从草稿移除。保存前可重新加载，保存后无法撤销。来源授权保留。".into(),
+                consequence:if item.read(|w| w.extension.is_some()) {
+                    "保存后卸载此实例并移除顶栏位置。最后一个引用移除后，完整的受管快照将被回收。开发目录保留。"
+                } else {
+                    "组件及其顶栏位置将从草稿移除。保存前可重新加载，保存后无法撤销。来源授权保留。"
+                }.into(),
                 cancel:"取消".into(),confirm:"删除组件".into(),
             },move ||{remove.set(false);trigger.focus()},move ||{
                 editor.draft.update(|c|{ c.remove_custom(id); });

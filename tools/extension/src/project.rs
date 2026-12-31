@@ -155,6 +155,14 @@ impl Project {
         Self::from_files(files)
     }
 
+    pub fn from_source(path: &Path) -> Result<Self> {
+        if path.file_name().is_some_and(|n| n == MANIFEST) {
+            Self::from_dir(path.parent().context("扩展目录不存在")?)
+        } else {
+            crate::archive::open(path)
+        }
+    }
+
     pub fn from_dir(root: &Path) -> Result<Self> {
         ensure!(checked_meta(root)?.is_dir(), "请选择工程目录");
         Self::load(|name| Self::read_source(root, name))

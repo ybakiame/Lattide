@@ -24,7 +24,9 @@ impl Document {
         let paths = computed(move || self.files.with(|f| f.keys().cloned().collect::<Vec<_>>()));
         let select = move |name: String, id: &'static str| {
             let active = name.clone();
-            button(palette, name.clone())
+            let label = name.rsplit('/').next().unwrap().to_owned();
+            button(palette, label)
+                .spoken(name.clone())
                 .variant(ButtonVariant::Ghost)
                 .full_width()
                 .selected(move || self.file.get() == active)
@@ -38,12 +40,37 @@ impl Document {
             .child(select(MANIFEST.into(), "studio-manifest"))
             .child(select(README.into(), "studio-readme"))
             .child(dynamic(move || {
-                paths
+                let mut rows = Vec::new();
+                let mut previous = Vec::<String>::new();
+                for name in paths
                     .get()
                     .into_iter()
                     .filter(|n| ![ENTRY, MANIFEST, README].contains(&n.as_str()))
-                    .map(|n| select(n, "studio-module").into_element())
-                    .collect::<Vec<_>>()
+                {
+                    let mut parents: Vec<_> = name.split('/').map(str::to_owned).collect();
+                    parents.pop();
+                    let shared = parents
+                        .iter()
+                        .zip(&previous)
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    for (depth, part) in parents.iter().enumerate().skip(shared) {
+                        rows.push(
+                            view()
+                                .pl(px(8. * depth as f32))
+                                .child(hint(format!("{part}/")))
+                                .into_element(),
+                        );
+                    }
+                    rows.push(
+                        view()
+                            .pl(px(8. * parents.len() as f32))
+                            .child(select(name, "studio-module"))
+                            .into_element(),
+                    );
+                    previous = parents;
+                }
+                rows
             }))
             .child(
                 view()

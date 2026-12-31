@@ -59,12 +59,7 @@ pub(super) fn import(editor: Editor) {
                 {
                     let config = editor.config_path.get();
                     let (reference, name, settings) = blocking(move || {
-                        let p = if manifest {
-                            Project::from_dir(path.parent().ok_or("扩展目录不存在")?)
-                        } else {
-                            archive::open(&path)
-                        }
-                        .map_err(|e| format!("{e:#}"))?;
+                        let p = Project::from_source(&path).map_err(|e| format!("{e:#}"))?;
                         let r = p.store(&config).map_err(|e| format!("{e:#}"))?;
                         Ok::<_, String>((r, p.manifest.name, p.manifest.settings))
                     })

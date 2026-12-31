@@ -305,7 +305,15 @@ fn preview_player(path: &std::path::Path, wait: Duration) {
         app.wait_for_within("3:46 / 3:46", wait).unwrap();
     }
     app.press("id:tsx-stop").unwrap();
+    app.press("id:studio-properties").unwrap();
+    app.wait_for_within("id:studio-upgrade", wait).unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+    app.wait_for_within("语法检查通过", wait).unwrap();
+    let external = format!("{saved}\n# external editor\n");
+    std::fs::write(path, &external).unwrap();
+    app.press("id:studio-save").unwrap();
+    app.wait_for_within("配置已更改，请重新加载", wait).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), external);
 }
 
 #[component]

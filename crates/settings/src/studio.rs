@@ -12,6 +12,7 @@ pub(crate) use preview::Preview;
 
 mod completion;
 mod editor;
+mod upgrade;
 use lattide_ext::project::{ENTRY, Files, Manifest, Project};
 
 pub(crate) fn example() -> Result<Project, String> {
@@ -88,6 +89,7 @@ struct Document {
     id: WidgetId,
     files: Signal<Files>,
     baseline: Stored<Option<ExtensionRef>>,
+    upgrading: Signal<bool>,
     name: Signal<String>,
     enabled: Signal<bool>,
     message: Signal<String>,
@@ -154,6 +156,7 @@ impl Document {
             id,
             files,
             baseline: stored(baseline),
+            upgrading: signal(false),
             name,
             enabled,
             message: signal(String::new()),
@@ -176,7 +179,13 @@ impl Document {
         {
             return Err("请先完成编译并修正错误".into());
         }
+        if self.upgrading.get_untracked() && !self.preview.ready() {
+            return Err("请先运行隔离预览并确认更新内容".into());
+        }
         if let Some(previous) = self.baseline.get() {
+            if self.upgrading.get_untracked() && r.id != previous.id {
+                return Err("更新包的扩展 ID 必须与原版一致".into());
+            }
             let disk =
                 Project::from_dir(&previous.directory(&path)?).map_err(|e| format!("{e:#}"))?;
             if disk.reference() != previous {
@@ -209,6 +218,7 @@ impl Document {
         self.source.set(src);
         self.config.set(c);
         self.baseline.replace(Some(r));
+        self.upgrading.set(false);
         Ok(if enabled {
             "已保存 · 已请求热更新"
         } else {
@@ -320,6 +330,7 @@ impl Document {
     fn properties(self) -> impl IntoElement {
         let mut left = view()
             .gap_3()
+            .child(self.upgrade_controls())
             .child(heading("组件版本"))
             .child(
                 ::ui::input::input(palette, "组件版本")

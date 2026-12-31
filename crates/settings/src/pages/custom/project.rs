@@ -75,6 +75,7 @@ pub(super) fn properties(item: Instance, preview: Preview) -> impl IntoElement {
                     .divided(true),
                 ),
         )
+        .child(note("更新此实例时，在工作台「属性」中选择同一扩展的新版。"))
         .child(
             section("视图预览").trailing(preview.toggle()).child(
                 view()
