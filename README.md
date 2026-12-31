@@ -10,7 +10,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 
 你可以把终端和编辑器放在同一列，让编辑器聚焦时完全不透明，再把常看的信息放到顶栏。资源管理器和 Windows 任务栏照常使用。
 
-[产品与主题](docs/product.md) · [操作与配置](docs/configuration.md) · [架构与扩展原则](docs/architecture.md) · [退出和恢复](#退出和恢复)
+[产品与主题](docs/product.md) · [操作与配置](docs/configuration.md) · [合成器与系统设备](docs/system-services.md) · [架构与扩展原则](docs/architecture.md) · [退出和恢复](#退出和恢复)
 
 **v0.1 试用范围**　Windows 11 x64，每块扩展显示器拥有独立工作区和顶栏。已支持独立列标签、程序自动编组、可排序的窗口概览和顶栏左、中、右三区编排。关闭顶栏后平铺、列标签和快捷键仍可用。
 

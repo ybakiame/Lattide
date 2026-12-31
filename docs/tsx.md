@@ -84,6 +84,13 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | `media` | 媒体显示文字 `data.media` 与当前播放器 `data.player` |
 | `media_control` | 通过手势控制当前播放器的播放、切歌与进度，需同时声明 `media` |
 | `media_volume` | 读取和调节当前播放器的应用音频会话音量，需同时声明 `media` 与 `media_control` |
+| `audio` | 输出设备、各应用音频会话、音量和静音状态 |
+| `audio_control` | 需同时声明 `audio`。切换默认输出、调整设备或会话、打开声音设置 |
+| `network` | 活动网络和已保存 Wi-Fi 的名称、连接状态 |
+| `network_control` | 需同时声明 `network`。连接已保存的 Wi-Fi、断开当前 Wi-Fi、打开网络设置 |
+| `bluetooth` | 蓝牙适配器和已配对设备的名称、连接状态 |
+| `bluetooth_control` | 需同时声明 `bluetooth`。打开系统蓝牙设置管理连接 |
+| `power` | 只读电池、充电和外接电源状态 |
 | `feed` | 构建状态 `build` 和组件来源的 `value`、`detail`、`status`、`percent`。来源还需在本机单独授权，见[本地数据源](widget-feeds.md) |
 | `storage` | 允许管理器在本机为此实例保存最多 4 KiB 的 `state`，供下次启动恢复 |
 | `actions` | 在用户手势中请求[允许的桌面动作](widgets.md#编排和分享)，例如打开概览或切换工作区 |
@@ -112,10 +119,13 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 
 | 事件 | 触发条件 |
 | --- | --- |
+| `services` | 已授权的系统设备快照变化，或本实例收到系统操作回执 |
 | `desktop` | 已授权 `desktop`，工作区列表、活动窗口布局、活动标题或暂停状态变化 |
 | `media` | 已授权 `media`，当前会话出现、消失，或曲目、播放状态、控制能力及本实例的动作回执改变 |
 | `visibility` | `data.panel` 在 `null`、`"popup"`、`"sidebar"` 之间变化 |
 | `tick` | 实例运行时的定时更新，可与其他订阅组合 |
+
+[设备速览](../tools/extension/examples/device-panel/index.tsx) 演示了 `subscribe("services")`、`data.services`、`data.serviceResult` 与 `controlService`。见[设备数据和手势](system-services.md#扩展接口)。自动事件和预览均不能操作系统设备。
 
 订阅只控制回调，不增加权限。自动事件、初始化、恢复与 `render` 均不能发起桌面或媒体动作。宿主可合并连续变化，按最新快照同步三个视图。需要按时间显示进度的顶栏可订阅 `tick`。
 
