@@ -6,7 +6,7 @@ mod order;
 use crate::popup::{Dock, DockPosition};
 use crate::ui::*;
 use ::ui::{input::input as ui_input, scaled_text, search};
-use lattide_control::{Activation, Entry, Layout, LayoutSubscription, window_label};
+use lattide_control::{Activation, DesktopLayout, Entry, LayoutSubscription, window_label};
 use nsh_core::prelude::*;
 use std::time::{Duration, Instant};
 
@@ -104,7 +104,7 @@ fn starts_group(rows: &[Item], index: usize, size: usize) -> bool {
             || if row.section.is_some() {
                 row.section != rows[index - 1].section
             } else {
-                row.group() != rows[index - 1].group()
+                row.workspace != rows[index - 1].workspace || row.group() != rows[index - 1].group()
             }
     })
 }
@@ -211,6 +211,26 @@ fn cursor_after_refresh(old: &[Item], index: usize, rows: &[Item], follow: bool)
         .unwrap_or_else(|| index.min(rows.len().saturating_sub(1)))
 }
 
+// Pinned title panels follow their own bar, even while another display
+// holds focus. A detached owner must not fall back to a different monitor.
+fn visible_entries(
+    state: DesktopLayout,
+    owner: Option<usize>,
+) -> impl Iterator<Item = (usize, Entry)> {
+    state
+        .displays
+        .into_iter()
+        .enumerate()
+        .filter(move |(_, d)| owner.is_none() || d.bar == owner)
+        .flat_map(move |(i, d)| {
+            d.layout
+                .windows
+                .into_iter()
+                .filter(move |e| owner.is_none() || e.workspace == d.layout.current)
+                .map(move |e| (i, e))
+        })
+}
+
 pub fn panel(dock: Option<Dock>) -> impl IntoElement {
     let compact = dock.is_some();
     let position = signal(dock.map(|d| d.position).unwrap_or_default());
@@ -256,7 +276,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
     let slots = signal(9usize);
     let connected = signal(false);
     let feed = stored(None::<LayoutSubscription>);
-    let snapshot = stored(Layout::default());
+    let snapshot = stored(DesktopLayout::default());
     let pending = stored(None::<Activation>);
     if let Some(d) = dock {
         d.follow(
@@ -296,7 +316,7 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
                     connected.set(false);
                     pending.replace(None);
                     error.set(String::new());
-                    snapshot.replace(Layout::default());
+                    snapshot.replace(DesktopLayout::default());
                     items.set(Vec::new());
                 }
                 return;
@@ -332,12 +352,23 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         }
         next_title.replace(Instant::now() + Duration::from_millis(900));
         let s = snapshot.get();
-        let totals = s.counts();
-        let next: Vec<_> = s
-            .windows
-            .into_iter()
-            .filter(|entry| !compact || entry.workspace == s.current)
-            .map(|entry| {
+        let owner = dock.map(|d| d.owner);
+        let current = owner
+            .and_then(|id| s.displays.iter().find(|d| d.bar == Some(id)))
+            .map_or(0, |d| d.layout.current);
+        let n = s
+            .displays
+            .iter()
+            .map(|d| {
+                config.as_ref().map_or(9, |c| {
+                    c.workspace_count(d.layout.current, &d.layout.counts())
+                })
+            })
+            .max()
+            .unwrap_or(9);
+        let label_display = !compact && s.displays.len() > 1;
+        let next: Vec<_> = visible_entries(s, owner)
+            .map(|(display, entry)| {
                 let i = entry.workspace;
 
                 let name = config
@@ -348,6 +379,15 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
                     format!("工作区 {}", i + 1)
                 } else {
                     format!("{}  {name}", i + 1)
+                };
+                let workspace = if label_display {
+                    if display == 0 {
+                        format!("主屏  ·  {workspace}")
+                    } else {
+                        format!("屏幕 {}  ·  {workspace}", display + 1)
+                    }
+                } else {
+                    workspace
                 };
                 Item {
                     title: window_label(entry.id),
@@ -369,11 +409,8 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
                 }
             })
             .collect();
-        let n = config
-            .as_ref()
-            .map_or(9, |c| c.workspace_count(s.current, &totals));
-        if compact && filter.get() != Some(s.current) {
-            filter.set(Some(s.current));
+        if compact && filter.get() != Some(current) {
+            filter.set(Some(current));
             selected.set(0);
         } else if !compact && filter.get().is_some_and(|i| i >= n) {
             filter.set(None);
@@ -545,6 +582,52 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         .child(crate::popup::accent_line(move || {
             compact && crate::popup::show_line()
         }))
+}
+
+#[test]
+fn overview_sees_all_outputs_but_title_panels_follow_their_own_bar() {
+    let state = DesktopLayout {
+        active: 0,
+        displays: (1..=2)
+            .map(|n| lattide_control::DisplayLayout {
+                id: lattide_control::DisplayId::new(n).unwrap(),
+                bar: Some(n as usize),
+                layout: lattide_control::Layout {
+                    current: n as usize - 1,
+                    windows: (0..=1)
+                        .map(|workspace| Entry {
+                            workspace,
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+            })
+            .collect(),
+    };
+    let entries = |owner| {
+        visible_entries(state.clone(), owner)
+            .map(|(i, e)| (i, e.workspace))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(entries(None), [(0, 0), (0, 1), (1, 0), (1, 1)]);
+    assert_eq!(entries(Some(2)), [(1, 1)]);
+    assert!(entries(Some(3)).is_empty());
+}
+
+#[test]
+fn overview_separates_identical_columns_across_screens() {
+    let first = Item {
+        entry: Entry::default(),
+        workspace: "主屏  ·  工作区 1".into(),
+        title: "窗口".into(),
+        exe: String::new(),
+        section: None,
+    };
+    let mut second = first.clone();
+    second.workspace = "屏幕 2  ·  工作区 1".into();
+    assert!(matches(&second, "屏幕 2", Some(0)));
+    assert!(starts_group(&[first, second], 1, 6));
 }
 
 #[test]

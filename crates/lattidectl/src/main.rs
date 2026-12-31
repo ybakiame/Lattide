@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::process::ExitCode;
 
 const USAGE: &str = "lattidectl <command>
-  status | watch [--once]
+  status | watch [--all] [--once]
   build [--source local.ID] <running|success|failed|warning> [ttl-seconds]
   build [--source local.ID] clear
   widget publish local.ID <value> [--detail TEXT] [--percent 0..100]
@@ -55,22 +55,28 @@ fn execute(args: &[&str]) -> Result<(), String> {
                 "effects":s.effects.map(|e|json!({"enabled":e.enabled, "active":e.active, "inactive":e.inactive}))})
             );
         }
-        ["watch", "--once"] => println!(
-            "{}",
-            event(&control::layout().ok_or("无法读取 Lattide 布局")?)
-        ),
+        ["watch", "--once"] | ["watch", "--all", "--once"] | ["watch", "--once", "--all"] => {
+            let state = control::desktop_layout().ok_or("无法读取 Lattide 布局")?;
+            println!("{}", layout_event(&state, args.contains(&"--all")));
+        }
         #[cfg(windows)]
-        ["watch"] => {
+        ["watch"] | ["watch", "--all"] => {
             use std::io::Write;
+            let all = args.contains(&"--all");
+            let mut previous = None;
             return control::watch(|s| {
+                let message = layout_event(&s, all);
+                if previous.as_ref() == Some(&message) {
+                    return true;
+                }
                 let mut out = std::io::stdout().lock();
-                writeln!(out, "{}", event(&s))
-                    .and_then(|_| out.flush())
-                    .is_ok()
+                let sent = writeln!(out, "{message}").and_then(|_| out.flush()).is_ok();
+                previous = Some(message);
+                sent
             });
         }
         #[cfg(not(windows))]
-        ["watch"] => return Err("Window management requires Windows.".into()),
+        ["watch"] | ["watch", "--all"] => return Err("Window management requires Windows.".into()),
         _ => {
             let plain = args.strip_suffix(&["--result"]);
             let outcome = control::send(command(plain.unwrap_or(args)).ok_or(USAGE)?)?.wait()?;
@@ -112,6 +118,27 @@ fn command(args: &[&str]) -> Option<Command> {
         ["overview"] => Command::Overview,
         _ => return None,
     })
+}
+
+fn layout_event(s: &control::DesktopLayout, all: bool) -> Value {
+    let active = &s.displays[s.active];
+    if !all {
+        let mut value = event(&active.layout);
+        value["display"] = json!(active.id);
+        return value;
+    }
+    let displays: Vec<_> = s
+        .displays
+        .iter()
+        .enumerate()
+        .map(|(index, d)| {
+            let mut value = event(&d.layout);
+            value["display"] = json!(d.id);
+            value["primary"] = json!(index == 0);
+            value
+        })
+        .collect();
+    json!({"event":"displays","version":1,"active":active.id,"displays":displays})
 }
 
 fn event(s: &Layout) -> Value {
@@ -175,6 +202,32 @@ mod tests {
         assert!(execute(&["quit", "now"]).is_err());
         assert!(execute(&["watch", "oops"]).is_err());
     }
+    #[test]
+    fn all_displays_include_empty_workspaces_without_exposing_bar_handles() {
+        let state = control::DesktopLayout {
+            active: 1,
+            displays: (1..=2)
+                .map(|n| control::DisplayLayout {
+                    id: DisplayId::new(n).unwrap(),
+                    bar: Some(123),
+                    layout: Layout {
+                        current: n as usize,
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+        };
+        let all = layout_event(&state, true);
+        assert_eq!(all["active"], "0000000000000002");
+        assert_eq!(all["displays"][0]["workspace"], 2);
+        assert_eq!(all["displays"][0]["primary"], true);
+        assert_eq!(all["displays"][1]["windows"], json!([]));
+        assert!(all["displays"][1].get("bar").is_none());
+        let current = layout_event(&state, false);
+        assert_eq!(current["display"], all["active"]);
+        assert_eq!(current["workspace"], 3);
+    }
+
     #[test]
     fn layout_metadata_is_one_based_and_title_free() {
         let s = Layout {

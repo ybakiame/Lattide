@@ -980,6 +980,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
         }
         let render = busy || refresh;
         busy = false;
+        let mut displays = Vec::new();
         for (i, m) in outputs.screens.iter_mut().enumerate() {
             if render {
                 busy |= m.render(now, refresh);
@@ -989,8 +990,14 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                 continue;
             }
             let layout = m.shell_layout();
+            if refresh {
+                displays.push(lattide_control::DisplayLayout {
+                    id: m.display.id,
+                    bar: m.bar.as_ref().map(bar::Bar::owner_id),
+                    layout,
+                });
+            }
             if refresh && i == outputs.active {
-                server.publish_layout(layout);
                 server.publish_feeds(
                     m.bar
                         .as_ref()
@@ -1007,6 +1014,12 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             if let Some(store) = m.store.as_mut() {
                 store.sync(&m.config, m.bar.as_ref());
             }
+        }
+        if refresh {
+            server.publish_layout(lattide_control::DesktopLayout {
+                active: outputs.active,
+                displays,
+            });
         }
         unsafe {
             MsgWaitForMultipleObjects(

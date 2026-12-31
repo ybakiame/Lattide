@@ -428,10 +428,11 @@ pub(crate) fn auto_dialog(
         manual.set(String::new());
     };
     let running = stored(
-        lattide_control::layout()
+        lattide_control::desktop_layout()
             .unwrap_or_default()
-            .windows
+            .displays
             .into_iter()
+            .flat_map(|d| d.layout.windows)
             .filter_map(|r| lattide_control::window_executable(r.id))
             .collect::<Vec<_>>(),
     );

@@ -241,6 +241,25 @@ impl Layout {
         counts
     }
 }
+/// One coherent publication, in the same order as the display list.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct DesktopLayout {
+    pub active: usize,
+    pub displays: Vec<DisplayLayout>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayLayout {
+    pub id: DisplayId,
+    /// Native owner of this output's panels, absent when the bar is hidden.
+    pub bar: Option<usize>,
+    pub layout: Layout,
+}
+
+#[cfg(not(windows))]
+pub fn desktop_layout() -> Option<DesktopLayout> {
+    None
+}
 #[cfg(not(windows))]
 pub fn layout() -> Option<Layout> {
     None
@@ -262,7 +281,7 @@ impl LayoutSubscription {
     pub fn connect() -> Result<Self, String> {
         Err("管理器未运行".into())
     }
-    pub fn poll(&mut self) -> Result<Option<Layout>, String> {
+    pub fn poll(&mut self) -> Result<Option<DesktopLayout>, String> {
         Err("管理器未运行".into())
     }
     pub fn activate(&self, _: usize, _: usize) -> Result<Activation, String> {
@@ -271,7 +290,7 @@ impl LayoutSubscription {
 }
 #[cfg(not(windows))]
 impl Activation {
-    pub fn finished(&self, _: &Layout) -> Result<bool, String> {
+    pub fn finished(&self, _: &DesktopLayout) -> Result<bool, String> {
         Err("管理器未运行".into())
     }
 }

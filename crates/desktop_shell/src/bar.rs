@@ -170,6 +170,9 @@ impl Bar {
     pub fn take_update(&self) -> bool {
         self.dirty.swap(false, Ordering::AcqRel)
     }
+    pub fn owner_id(&self) -> usize {
+        self.hwnd as usize
+    }
     pub fn floating(&self) -> bool {
         self.floating
     }
