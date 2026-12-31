@@ -3,7 +3,7 @@ use crate::widget::cover::Cover;
 pub use lattide_config::widget_data::MediaCommand as Action;
 use lattide_config::widget_data::{MediaStatus, PlayerSnapshot, VolumeStatus};
 mod artwork;
-mod mixer;
+pub(crate) mod mixer;
 mod receipt;
 mod shared;
 use receipt::Command;
@@ -760,6 +760,21 @@ mod tests {
                 println!("active track available: {}", item.is_some());
                 if let Some(t) = item {
                     assert!(!t.label.is_empty());
+                    match mixer::resolve(&m, &t.source, !t.player.playing) {
+                        Ok(binding) => {
+                            let expected = binding.read().zip(binding.key.is_default);
+                            let actual =
+                                crate::services::native::mixer_readback(&binding.key.session);
+                            assert!(
+                                expected.is_some() && actual == expected,
+                                "current media and mixer disagree"
+                            );
+                            println!("Media and mixer agree on volume and output role");
+                        }
+                        Err(reason) => {
+                            println!("Current session has no unique mixer binding: {reason:?}")
+                        }
+                    }
                 }
             } else {
                 println!("No current player");

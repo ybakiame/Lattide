@@ -51,7 +51,7 @@ impl Binding {
 }
 
 // Strings returned by the Shell and Core Audio belong to the COM allocator.
-unsafe fn take_string(raw: PWSTR) -> Option<String> {
+pub(crate) unsafe fn take_string(raw: PWSTR) -> Option<String> {
     if raw.is_null() {
         return None;
     }

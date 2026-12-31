@@ -14,6 +14,7 @@ mod icon;
 pub mod layered;
 #[cfg(windows)]
 mod media;
+pub mod services;
 pub mod switcher;
 pub mod widget;
 use lattide_config::{Appearance, Config, Rgb};

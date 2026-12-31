@@ -2177,6 +2177,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "windows",
+ "windows-collections",
  "windows-future",
  "windows-sys 0.61.2",
 ]

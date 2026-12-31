@@ -20,6 +20,11 @@ use windows::{
 fn private_transport() {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED).unwrap() };
     let result = roundtrip();
+    // Mixer fixtures leave idle sessions until this process exits. Run them
+    // after the transport assertions that require exactly one idle session.
+    if result.is_ok() {
+        verify_private_mixer();
+    }
     unsafe { RoUninitialize() };
     result.unwrap();
 }
@@ -486,6 +491,10 @@ fn roundtrip() -> windows::core::Result<()> {
         std::thread::sleep(Duration::from_millis(30));
     };
     assert_eq!(playing.default_output, Some(true));
+    assert_eq!(
+        crate::services::native::mixer_readback(&audio.key),
+        Some((61, true))
+    );
     assert_eq!(playing.volume_status, Some(VolumeStatus::Ready));
     let mut stale = broker.control(t_generation, Action::Volume(0));
     assert_eq!(wait_receipt(&mut stale), MediaStatus::Stale);
@@ -521,6 +530,10 @@ fn roundtrip() -> windows::core::Result<()> {
         let mut request = broker.control(routed.generation, Action::Volume(23));
         assert_eq!(wait_receipt(&mut request), MediaStatus::Accepted);
         assert_eq!(alternate.level()?, 23);
+        assert_eq!(
+            crate::services::native::mixer_readback(&alternate.key),
+            Some((23, false))
+        );
         assert_eq!(audio.level()?, 61);
         assert_eq!(alternate.master()?, before);
         assert_eq!(audio.master()?, master);
@@ -682,5 +695,22 @@ impl SilentSession {
     }
     fn master(&self) -> windows::core::Result<f32> {
         unsafe { self.endpoint.GetMasterVolumeLevelScalar() }
+    }
+}
+
+fn verify_private_mixer() {
+    let first = SilentSession::new().unwrap();
+    let other = SilentSession::new().unwrap();
+    let master = first.master().unwrap();
+    crate::services::native::probe_private(&first.key).unwrap();
+    assert_eq!((first.level().unwrap(), other.level().unwrap()), (42, 35));
+    assert_eq!(first.master().unwrap(), master);
+    if let Some(second) = SilentSession::alternate().unwrap() {
+        let before = second.master().unwrap();
+        crate::services::native::probe_private(&second.key).unwrap();
+        assert_eq!((second.level().unwrap(), other.level().unwrap()), (42, 35));
+        assert_eq!(second.master().unwrap(), before);
+        assert_eq!(first.master().unwrap(), master);
+        println!("Alternate output verified");
     }
 }
