@@ -9,11 +9,22 @@ use anyhow::{Context, Result, ensure};
 use project::Project;
 use std::{env, io::Read, path::Path};
 
-const USAGE: &str = "lattide-ext new <目录> <扩展ID> | check <目录> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
+const USAGE: &str = "lattide-ext new <目录> <扩展ID> | check <目录> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        [cmd, path, rest @ ..] if cmd == "prune" => {
+            let apply = matches!(rest,[flag] if flag=="--apply");
+            ensure!(rest.is_empty() || apply, "{USAGE}");
+            for path in lattide_ext::installed::prune(Path::new(path), apply)? {
+                println!(
+                    "{} {}",
+                    if apply { "已回收" } else { "可回收" },
+                    path.display()
+                );
+            }
+        }
         [cmd, dir, id] if cmd == "new" => {
             Project::create(Path::new(dir), id.to_str().context("ID 需要 UTF-8")?)?;
         }

@@ -18,7 +18,8 @@ use ::ui::{
     scale::{self, space},
     status::{self, BadgeTone},
 };
-use lattide_config::{Config, open, save};
+use lattide_config::{Config, open};
+use lattide_ext::installed::save;
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 use ui::*;

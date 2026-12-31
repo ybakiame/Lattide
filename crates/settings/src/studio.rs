@@ -205,7 +205,7 @@ impl Document {
             return Err("配置已更改，请重新加载".into());
         }
         project.store(&path).map_err(|e| format!("{e:#}"))?;
-        let src = lattide_config::save(&path, &self.source.get_untracked(), &c)?;
+        let src = lattide_ext::installed::save(&path, &self.source.get_untracked(), &c)?;
         self.source.set(src);
         self.config.set(c);
         self.baseline.replace(Some(r));

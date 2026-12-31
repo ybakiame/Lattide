@@ -115,7 +115,7 @@ pub fn read_text(reader: impl Read) -> Result<String> {
     Ok(text)
 }
 
-fn checked_meta(path: &Path) -> std::io::Result<fs::Metadata> {
+pub(crate) fn checked_meta(path: &Path) -> std::io::Result<fs::Metadata> {
     let meta = path.symlink_metadata()?;
     #[cfg(windows)]
     {
@@ -309,13 +309,28 @@ impl Project {
     pub fn store(&self, config: &Path) -> Result<lattide_config::ExtensionRef> {
         let reference = self.reference();
         let dir = reference.directory(config).map_err(anyhow::Error::msg)?;
+        fs::create_dir_all(lattide_config::parent(config))?;
+        let _lock = lattide_config::lock_directory(config).map_err(anyhow::Error::msg)?;
+        let parent = dir.parent().unwrap();
+        for folder in [parent.parent().unwrap(), parent] {
+            if !folder.try_exists()? {
+                fs::create_dir(folder)?
+            }
+            ensure!(checked_meta(folder)?.is_dir(), "无效的扩展存储路径");
+        }
         if dir.try_exists()? {
             ensure!(
                 Self::from_dir(&dir)?.files == self.files,
                 "扩展目录已被外部修改"
             );
         } else {
-            self.publish(&dir)?;
+            let temp = tempfile::tempdir_in(parent)?;
+            self.write_to(temp.path())?;
+            fs::write(
+                temp.path().join(crate::installed::OWNER),
+                crate::installed::owner(config)?,
+            )?;
+            fs::rename(temp.path(), &dir)?;
         }
         Ok(reference)
     }

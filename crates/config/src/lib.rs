@@ -562,7 +562,7 @@ pub fn path() -> PathBuf {
                 .join("Lattide/lattide.toml")
         })
 }
-fn parent(p: &Path) -> &Path {
+pub fn parent(p: &Path) -> &Path {
     p.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
@@ -584,15 +584,45 @@ fn err(e: std::io::Error) -> String {
     e.to_string()
 }
 pub fn save(p: &Path, src: &str, c: &Config) -> Result<String, String> {
-    let updated = c.edit(src)?;
-    let mut t = tempfile::NamedTempFile::new_in(parent(p)).map_err(err)?;
-    t.write_all(updated.as_bytes()).map_err(err)?;
-    t.as_file().sync_all().map_err(err)?;
-    if fs::read_to_string(p).map_err(err)? != src {
-        return Err("文件已更改，请重新加载".into());
+    lock_directory(p)?.save(src, c)
+}
+
+/// Serialize the final optimistic check, atomic replacement and snapshot
+/// retirement across settings, workbench and maintenance processes.
+pub struct DirectoryLock<'a> {
+    config: &'a Path,
+    _file: fs::File,
+}
+
+pub fn lock_directory(p: &Path) -> Result<DirectoryLock<'_>, String> {
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(parent(p).join(".lattide.lock"))
+        .map_err(err)?;
+    file.try_lock()
+        .map_err(|e| format!("配置正由其他操作使用，请稍后重试 · {e}"))?;
+    Ok(DirectoryLock {
+        config: p,
+        _file: file,
+    })
+}
+
+impl DirectoryLock<'_> {
+    pub fn save(&self, src: &str, c: &Config) -> Result<String, String> {
+        let p = self.config;
+        let updated = c.edit(src)?;
+        let mut t = tempfile::NamedTempFile::new_in(parent(p)).map_err(err)?;
+        t.write_all(updated.as_bytes()).map_err(err)?;
+        t.as_file().sync_all().map_err(err)?;
+        if fs::read_to_string(p).map_err(err)? != src {
+            return Err("文件已更改，请重新加载".into());
+        }
+        t.persist(p).map_err(|e| e.to_string())?;
+        Ok(updated)
     }
-    t.persist(p).map_err(|e| e.to_string())?;
-    Ok(updated)
 }
 #[cfg(test)]
 mod tests {
