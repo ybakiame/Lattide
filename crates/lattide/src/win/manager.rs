@@ -5,6 +5,7 @@ mod session;
 use Action::*;
 use guard::Guard;
 use layers::Client;
+pub(super) use session::verify_restart;
 use std::collections::{HashMap, HashSet};
 
 use lattide_control::{Command as Request, Operation, Outcome, Server};

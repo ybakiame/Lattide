@@ -185,6 +185,9 @@ fn border(c: &layers::Client, p: Plan) -> bool {
     }
 }
 pub fn verify() -> Result<(), String> {
+    if std::env::args().nth(2).as_deref() == Some("--restart") {
+        return manager::verify_restart();
+    }
     let fixture = Fixture::new()?;
     if std::env::args().nth(2).as_deref() == Some("--layout") {
         return verify_layout(&fixture);

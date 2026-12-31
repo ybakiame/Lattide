@@ -1,5 +1,6 @@
 //! Voluntary manager restarts only. Native recovery owns a separate journal
 //! and always runs before we consider a saved workspace.
+mod verify;
 use super::*;
 use lattide_workspace::SavedLayout;
 use lifecycle::{Away, Identity, Lifecycle};
@@ -10,6 +11,7 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
 };
+pub(in crate::win) use verify::verify_restart;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
 const MARK: *const u16 = w!("Lattide.Workspace.1");
