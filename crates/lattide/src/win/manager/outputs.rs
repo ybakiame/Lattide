@@ -119,6 +119,23 @@ impl Outputs {
         Ok(())
     }
 
+    fn scan_displays(&mut self, now: Instant) -> bool {
+        // Windows can restore a minimized window to a returning monitor
+        // before the periodic scan. Reclaim it before laying out the fallback.
+        let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
+        if now < self.scan_at && (count <= 0 || count as usize == self.screens.len()) {
+            return false;
+        }
+        self.scan_at = now + Duration::from_secs(1);
+        if let Ok(displays) = Display::all()
+            && !self.screens.iter().map(|m| &m.display).eq(&displays)
+        {
+            self.rescan(displays);
+            return true;
+        }
+        false
+    }
+
     pub fn refresh(
         &mut self,
         src: &mut String,
@@ -129,16 +146,7 @@ impl Outputs {
         if !self.screens[0].guard.borrow_mut().alive() {
             return Err("恢复进程已退出".into());
         }
-        let mut changed = false;
-        if self.desktop && now >= self.scan_at {
-            self.scan_at = now + Duration::from_secs(1);
-            if let Ok(displays) = Display::all()
-                && !self.screens.iter().map(|m| &m.display).eq(&displays)
-            {
-                self.rescan(displays);
-                changed = true;
-            }
-        }
+        let changed = self.desktop && self.scan_displays(now);
         if let Err(e) = self.reload(src, server) {
             if !self.screens[0].warning {
                 eprintln!("{e}");

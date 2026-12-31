@@ -194,7 +194,14 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
         displays[0].contains(id as HWND)
     })?;
     println!("PASS simulated removal keeps clients and primary bar");
-    outputs.rescan(displays.clone());
+    // The actual secondary monitor is still present on this test desktop.
+    // A count change must override the polling deadline before the next render.
+    let now = Instant::now();
+    outputs.scan_at = now + Duration::from_secs(30);
+    if !outputs.scan_displays(now) || outputs.scan_displays(now) {
+        return Err("did not immediately reconcile a monitor count change exactly once".into());
+    }
+    println!("PASS monitor count change bypasses periodic scan deadline");
     outputs.discover(ids.clone())?;
     let second = &mut outputs.screens[1];
     if second.clients.get(&id).map(|c| c.original.cookie) != Some(token)
