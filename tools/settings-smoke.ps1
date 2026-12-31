@@ -223,6 +223,9 @@ try{
         if((Find-StaticControl Text 'panel-sizes').Current.Name -notmatch '360 px'){throw 'default volume width'}
         Invoke-WidgetControl 'panel-wide'
         Set-SettingSlider 'panel-gap' 12
+        $header=(Get-WidgetControl 'panel-header').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if($header.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off){throw 'Popup header should default to hidden'}
+        $header.Toggle()
         (Get-WidgetControl 'panel-line').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
         Start-Sleep -Milliseconds 350
         Save-SettingView 'desktop-panels'
@@ -309,7 +312,7 @@ try{
         if($shell -notmatch '(?m)^widgets = \[[^\]]*"build"'){throw 'Missing build status widget'}
         if($shell -notmatch '(?m)^widgets = \[[^\]]*"volume"'){throw 'Missing right-side volume widget'}
         if($shell -notmatch 'widgets_middle = \["clock", "title"\]' -or $shell -notmatch '(?s)widget_styles.*clock.*gap = 8.*radius = 8.*background = "#AC37BE"'){throw 'Widget edits missing'}
-        if($shell -notmatch '(?s)\[panels\].*width = "wide"' -or $shell -notmatch 'accent_line = true' -or $shell -notmatch 'gap = 12'){throw 'Missing panel settings'}
+        if($shell -notmatch '(?s)\[panels\].*width = "wide"' -or $shell -notmatch 'show_header = true' -or $shell -notmatch 'accent_line = true' -or $shell -notmatch 'gap = 12'){throw 'Missing panel settings'}
         if($shell -notmatch 'window_motion\s*=\s*false'){throw 'Missing motion preference'}
         if($shell -notmatch 'theme = "graphite"'){throw 'Missing saved preset'}
         if($shell -notmatch 'bar_floating = true' -or $shell -notmatch 'launcher_icons = true'){throw 'shell preferences'}

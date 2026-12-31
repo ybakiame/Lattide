@@ -11,7 +11,7 @@ $watch=$null
 $ui=$null
 $p=$null
 try {
-    'gap = 8','column_width = 50','bar = true','widgets = ["cpu","memory","center","clock"]','dynamic_workspaces = true','workspace_names = ["Code", "Chat"]','[effects]','animation_ms = 0' | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
+    'gap = 8','column_width = 50','bar = true','widgets = ["cpu","memory","center","clock"]','dynamic_workspaces = true','workspace_names = ["Code", "Chat"]','[effects]','animation_ms = 0','[panels]','show_header = true' | Set-Content -LiteralPath $env:LATTIDE_CONFIG -Encoding ASCII
     $p=Start-Process "$Bin\lattide.exe" -ArgumentList demo -PassThru
     Wait-Condition { [Demo]::FindWindow("Lattide.Bar","Lattide") -ne [IntPtr]::Zero } "bar"
     $bar=[Demo]::FindWindow("Lattide.Bar","Lattide")

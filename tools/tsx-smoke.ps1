@@ -49,6 +49,7 @@ default="First"
     if(!(Test-Path $dest)){Move-Item -LiteralPath $dir -Destination $dest}
     # The denied local source identifies the config revision in status without
     # authorizing any reader. It is independent of the TSX widget.
+    $header=if($stage -eq 'enabled'){'false'}else{'true'}
     $text=@"
 gap=8
 column_width=50
@@ -56,6 +57,8 @@ bar=true
 widgets_left=["custom.first"]
 widgets_middle=[]
 widgets=["custom.probe"]
+[panels]
+show_header=$header
 [[custom_widgets]]
 id="first"
 name="TSX"
@@ -117,6 +120,11 @@ try {
     # Allow the initial compilation and the next bar update before clicking.
     Start-Sleep -Milliseconds 650
     $popup=Open-Counter first popup
+    Assert-Counter $popup 'First 0' widget-action
+    $root=[Windows.Automation.AutomationElement]::FromHandle($popup.MainWindowHandle)
+    if((Find-WidgetControl $root 'widget-pin') -or (Find-WidgetControl $root 'widget-close')){throw 'Unexpected popup toolbar'}
+    $config=[IO.File]::ReadAllText($env:LATTIDE_CONFIG)
+    [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$config.Replace('show_header=false','show_header=true'))
     Assert-Counter $popup 'First 0' widget-pin
     Invoke-WidgetButton $popup widget-action
     Assert-Counter $popup 'First 1' widget-pin

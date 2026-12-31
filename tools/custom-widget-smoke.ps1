@@ -23,6 +23,8 @@ bar=true
 widgets_left=[$left]
 widgets_middle=[]
 widgets=[$right]
+[panels]
+show_header=true
 "@
     # Identical source and initial state. Only button events change the count.
     $template=@'
