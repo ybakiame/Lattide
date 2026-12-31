@@ -347,3 +347,46 @@ fn watch_retains_preview_on_failed_build_and_swaps_only_a_valid_first_frame() {
     drop(input);
     assert!(watcher.wait().unwrap().success());
 }
+
+#[test]
+fn vscode_tasks_use_the_same_cli_and_do_not_change_the_package() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    run(dir, &["new", "clock", "org.test.clock"], true);
+    let compile = || run(dir, &["compile", "clock"], true).stdout;
+    let baseline = compile();
+    let project = dir.join("clock");
+    fs::write(project.join("tsconfig.json"), "personal").unwrap();
+    run(dir, &["vscode", "clock"], false);
+    assert!(!project.join("lattide.d.ts").exists());
+    assert_eq!(
+        fs::read_to_string(project.join("tsconfig.json")).unwrap(),
+        "personal"
+    );
+    fs::remove_file(project.join("tsconfig.json")).unwrap();
+    for _ in 0..2 {
+        run(dir, &["vscode", "clock"], true);
+    }
+    let workspace: Value =
+        serde_json::from_slice(&fs::read(project.join("Lattide.code-workspace")).unwrap()).unwrap();
+    let tasks = workspace["tasks"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 5);
+    assert!(tasks.iter().all(|t| t["type"] == "process"));
+    assert_eq!(
+        tasks[4]["args"],
+        serde_json::json!(["watch", ".", "--events"])
+    );
+    assert_eq!(baseline, compile());
+    fs::write(
+        project.join("index.tsx"),
+        "import './part.ts'; export default () => null",
+    )
+    .unwrap();
+    fs::write(project.join("part.ts"), "// line\nconst = 42").unwrap();
+    let error = run(dir, &["check", "clock"], false);
+    assert!(
+        String::from_utf8(error.stderr)
+            .unwrap()
+            .starts_with("part.ts:2:7: ")
+    );
+}

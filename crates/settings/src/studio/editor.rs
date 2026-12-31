@@ -109,7 +109,7 @@ impl Document {
             return Err("请使用未占用的包内路径".into());
         }
         let body = if name.ends_with(".tsx") {
-            "export default function Part({ ui: { Label } }) {\n  return <Label>新组件</Label>\n}\n"
+            "export default function Part({ ui: { Label } }: WidgetContext) {\n  return <Label>新组件</Label>\n}\n"
         } else {
             "export const value = 0\n"
         };

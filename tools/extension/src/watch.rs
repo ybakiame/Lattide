@@ -37,7 +37,7 @@ impl Watch {
                     return Ok(());
                 }
                 self.load_error = Some(msg.clone());
-                return self.error(json!({"error":msg}));
+                return self.error(crate::editor::diagnostic(&msg));
             }
         };
         self.load_error = None;
@@ -50,9 +50,7 @@ impl Watch {
                 preview::emit(&frame)
             }
             Ok((_, frame)) => self.error(frame),
-            Err(e) => {
-                self.error(json!({"error":format!("{e:#}").chars().take(1600).collect::<String>()}))
-            }
+            Err(e) => self.error(crate::editor::diagnostic(&format!("{e:#}"))),
         }
     }
 

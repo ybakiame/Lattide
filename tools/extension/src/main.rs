@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod compiler;
+mod editor;
 mod preview;
 mod watch;
 use lattide_ext::{archive, project};
@@ -9,11 +10,12 @@ use anyhow::{Context, Result, ensure};
 use project::Project;
 use std::{env, io::Read, path::Path};
 
-const USAGE: &str = "lattide-ext new <目录> <扩展ID> | check <目录> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
+const USAGE: &str = "lattide-ext new <目录> <扩展ID> | vscode <工程目录> | check <目录> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        [cmd, dir] if cmd == "vscode" => editor::setup(Path::new(dir))?,
         [cmd, path, rest @ ..] if cmd == "prune" => {
             let apply = matches!(rest,[flag] if flag=="--apply");
             ensure!(rest.is_empty() || apply, "{USAGE}");
@@ -60,29 +62,20 @@ fn main() -> Result<()> {
             };
             let (project, module) = match build() {
                 Ok(pair) => pair,
-                Err(e) if cmd == "compile" => {
+                Err(e) if cmd == "compile" || cmd == "check" => {
                     let detail = format!("{e:#}");
-                    let mut fields = detail.splitn(4, ':');
-                    let file = fields.next().unwrap_or_default().trim();
-                    let line = fields
-                        .next()
-                        .and_then(|s| s.trim().parse::<usize>().ok())
-                        .unwrap_or(1);
-                    let column = fields
-                        .next()
-                        .and_then(|s| s.split_whitespace().next()?.parse::<usize>().ok())
-                        .unwrap_or(1);
-                    let file = if file.ends_with(".ts") || file.ends_with(".tsx") {
-                        file
-                    } else if detail.contains("manifest.toml") {
-                        "manifest.toml"
+                    let error = editor::diagnostic(&detail);
+                    if cmd == "compile" {
+                        println!("{error}");
                     } else {
-                        "index.tsx"
-                    };
-                    println!(
-                        "{}",
-                        serde_json::json!({"error":detail.chars().take(1600).collect::<String>(),"file":file,"line":line,"column":column})
-                    );
+                        eprintln!(
+                            "{}:{}:{}: {}",
+                            error["file"].as_str().unwrap(),
+                            error["line"],
+                            error["column"],
+                            detail
+                        );
+                    }
                     std::process::exit(1);
                 }
                 Err(e) => return Err(e),
