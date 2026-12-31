@@ -123,54 +123,72 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         },
         move |_| escape(),
     );
-    let height = signal(484.);
+    // A click only cancels hover dismissal. Like the volume popup, the
+    // focused window closes on blur unless it has docked as a sidebar.
+    let body_height = signal(484.);
+    let header_height = signal(0.);
     dock.follow(
         position,
-        move || mode.get_untracked() == PanelMode::Popup,
-        move || height.get(),
+        || true,
+        move || {
+            body_height.get()
+                + if show_header(position.get()) {
+                    header_height.get()
+                } else {
+                    0.
+                }
+        },
     );
     // Move only once the host has transferred the anchor and acknowledged it.
     let pin = move || {
         #[cfg(windows)]
         lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, 0, 0);
     };
-    let header = view()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .px_4()
-        .py_2()
-        .border_b_1()
-        .border_color(move || palette().hairline)
-        .child(
+    let name = widget.name;
+    let header = when(
+        move || show_header(position.get()),
+        move || {
             view()
-                .text_color(move || palette().primary)
-                .child(icon::symbol(Lucide::Layers, 18.)),
-        )
-        .child(
-            text(widget.name)
-                .ml_1()
-                .flex_1()
-                .truncate()
-                .text_size(scaled_text(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || palette().text),
-        )
-        .child(dynamic(move || {
-            if position.get().pinned() {
-                icon::action(palette, "widget-unpin", "取消固定", Lucide::PinOff, pin)
-                    .into_element()
-            } else {
-                icon::action(palette, "widget-pin", "固定到侧栏", Lucide::Pin, pin).into_element()
-            }
-        }))
-        .child(icon::action(
-            palette,
-            "widget-close",
-            "关闭",
-            Lucide::X,
-            close,
-        ));
+                .on_layout(move |r: &Bounds<Points>| header_height.set(r.size.height.0))
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(move || palette().hairline)
+                .child(
+                    view()
+                        .text_color(move || palette().primary)
+                        .child(icon::symbol(Lucide::Layers, 18.)),
+                )
+                .child(
+                    text(name.clone())
+                        .ml_1()
+                        .flex_1()
+                        .truncate()
+                        .text_size(scaled_text(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || palette().text),
+                )
+                .child(dynamic(move || {
+                    if position.get().pinned() {
+                        icon::action(palette, "widget-unpin", "取消固定", Lucide::PinOff, pin)
+                            .into_element()
+                    } else {
+                        icon::action(palette, "widget-pin", "固定到侧栏", Lucide::Pin, pin)
+                            .into_element()
+                    }
+                }))
+                .child(icon::action(
+                    palette,
+                    "widget-close",
+                    "关闭",
+                    Lucide::X,
+                    close.clone(),
+                ))
+        },
+    );
     let press = move |mounted: usize| -> Press {
         Rc::new(move |n| {
             let (button_token, group) = nodes.with_untracked(|(_, token, group)| (*token, *group));
@@ -213,7 +231,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
                         .p_4()
                         .child(content)
                         .on_layout(move |r: &Bounds<Points>| {
-                            height.set((r.size.height.0 + 52.).max(116.))
+                            body_height.set(r.size.height.0.ceil().max(1.))
                         }),
                 ),
         )

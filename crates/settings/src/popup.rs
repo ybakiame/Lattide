@@ -41,12 +41,7 @@ impl Dock {
         max_height: impl Fn() -> f32 + Clone + 'static,
     ) {
         let win = nsh_core::element::desktop::current_window();
-        let dismiss = win.clone();
-        win.on_focus_change(move |focused| {
-            if !focused && !position.get_untracked().pinned() && can_close() {
-                dismiss.close();
-            }
-        });
+        dismiss_on_blur(position, can_close);
         let last = stored(None);
         let align = move || {
             let Some(anchor) = self.anchor(&nsh_core::element::desktop::displays()) else {
@@ -77,6 +72,15 @@ impl Dock {
     }
 }
 
+fn dismiss_on_blur(position: Signal<DockPosition>, can_close: impl Fn() -> bool + 'static) {
+    let win = nsh_core::element::desktop::current_window();
+    win.clone().on_focus_change(move |focused| {
+        if !focused && !position.get_untracked().pinned() && can_close() {
+            win.close();
+        }
+    });
+}
+
 mod calendar;
 pub(crate) mod custom;
 pub(crate) mod volume;
@@ -97,6 +101,10 @@ pub(crate) fn accent_line(enabled: impl Fn() -> bool + 'static) -> impl IntoElem
         .bg(move || palette().primary)
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
+}
+
+pub(crate) fn show_header(position: DockPosition) -> bool {
+    position != DockPosition::Anchor || global::<PanelSettings>().get().show_header
 }
 
 pub(crate) fn show_line() -> bool {
@@ -130,4 +138,54 @@ pub fn utility(dock: Dock) -> AnyElement {
         .child(scroll().flex_1().child(body))
         .child(accent_line(show_line))
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[component]
+    fn PopupFocus() -> impl IntoElement {
+        let position = signal(DockPosition::Anchor);
+        view()
+            .child(text("outside").test_id("outside").on_press(|_: &()| {}))
+            .child(
+                nsh_core::element::desktop::window()
+                    .id("panel")
+                    .default_size(size(px(300.), px(100.)))
+                    .content(move || {
+                        dismiss_on_blur(position, || true);
+                        view()
+                            .child(when(move || show_header(position.get()), || text("header")))
+                            .child(
+                                text("dock")
+                                    .test_id("dock")
+                                    .on_press(move |_: &()| position.set(DockPosition::Right)),
+                            )
+                            .child(
+                                text("undock")
+                                    .test_id("undock")
+                                    .on_press(move |_: &()| position.set(DockPosition::Anchor)),
+                            )
+                    }),
+            )
+    }
+
+    #[test]
+    fn only_docked_panels_keep_their_header_and_stay_open_on_blur_by_default() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<PopupFocus>());
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        app.wait_for("id:dock").unwrap();
+        assert!(!app.shows("header"));
+        app.press("id:dock").unwrap();
+        app.wait_for("header").unwrap();
+        app.press("id:outside").unwrap();
+        app.wait_for("id:undock").unwrap();
+        app.press("id:undock").unwrap();
+        assert!(!app.shows("header"));
+        app.press("id:outside").unwrap();
+        assert!(!app.shows("id:dock"));
+    }
 }

@@ -112,6 +112,22 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                 .child(
                     setting_row(
                         palette,
+                        "弹窗标题栏",
+                        switch(
+                            palette,
+                            || "弹窗标题栏".into(),
+                            move || style().show_header,
+                            || false,
+                            move |v| draft.update(|c| c.panels.show_header = v),
+                        )
+                        .test_id("panel-header"),
+                    )
+                    .help("在组件弹窗和窗口列表顶部显示标题、停靠和关闭按钮。侧栏始终显示。")
+                    .divided(true),
+                )
+                .child(
+                    setting_row(
+                        palette,
                         "主题色顶线",
                         switch(
                             palette,
@@ -137,7 +153,7 @@ pub(super) fn editor(draft: Signal<Config>) -> impl IntoElement {
                             move || draft.update(|c| c.panels = PanelSettings::default()),
                         ),
                     )
-                    .help("仅重置面板宽度、间距和顶线")
+                    .help("仅重置面板宽度、间距、标题栏和顶线")
                     .divided(true),
                 ),
         )

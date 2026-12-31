@@ -204,6 +204,7 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
         gap: 24,
         width: PanelWidth::Wide,
         accent_line: true,
+        ..Default::default()
     };
     assert_eq!(
         a.place(Panel::Switcher, DockPosition::Right, custom),

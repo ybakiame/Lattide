@@ -266,7 +266,12 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
                 if editing.get() {
                     484.
                 } else {
-                    264. + items.with(|v| v.len().clamp(1, 3)) as f32 * 92.
+                    let base_height = if crate::popup::show_header(position.get()) {
+                        264.
+                    } else {
+                        222.
+                    };
+                    base_height + items.with(|v| v.len().clamp(1, 3)) as f32 * 92.
                 }
             },
         );
@@ -493,7 +498,11 @@ pub fn panel(dock: Option<Dock>) -> impl IntoElement {
         .size_full()
         .bg(move || palette().background)
         .child(if compact {
-            dock::toolbar(position, filter).into_element()
+            when(
+                move || crate::popup::show_header(position.get()),
+                move || dock::toolbar(position, filter),
+            )
+            .into_element()
         } else {
             title_bar("窗口概览").into_element()
         })

@@ -16,6 +16,7 @@ pub struct PanelSettings {
     pub width: PanelWidth,
     pub gap: u8,
     pub accent_line: bool,
+    pub show_header: bool,
 }
 
 impl Default for PanelSettings {
@@ -24,6 +25,7 @@ impl Default for PanelSettings {
             width: PanelWidth::Standard,
             gap: 8,
             accent_line: false,
+            show_header: false,
         }
     }
 }
@@ -51,6 +53,7 @@ mod tests {
             width: PanelWidth::Wide,
             gap: 24,
             accent_line: true,
+            show_header: true,
         };
         let saved = c.edit(DEFAULT).unwrap();
         assert_eq!(Config::parse(&saved).unwrap(), c);
@@ -69,6 +72,7 @@ mod tests {
             "gap=25",
             "gap=-1",
             "accent_line=1",
+            "show_header=1",
             "unknown=true",
         ] {
             assert!(
