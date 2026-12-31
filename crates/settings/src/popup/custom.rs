@@ -107,14 +107,21 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         }
         dismiss.close();
     });
-    let dismiss = win.clone();
+    let close = move || {
+        #[cfg(windows)]
+        if lattide_desktop_shell::bar::close_panel(dock.owner, dock.generation) {
+            return;
+        }
+        win.close();
+    };
+    let escape = close.clone();
     on_key_with(
         "escape",
         KeyOptions {
             when: nsh_core::keymap::When::Always,
             ..Default::default()
         },
-        move |_| dismiss.close(),
+        move |_| escape(),
     );
     let height = signal(484.);
     dock.follow(
@@ -154,7 +161,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
                 icon::action(palette, "widget-unpin", "取消固定", Lucide::PinOff, pin)
                     .into_element()
             } else {
-                icon::action(palette, "widget-pin", "固定到右侧", Lucide::Pin, pin).into_element()
+                icon::action(palette, "widget-pin", "固定到侧栏", Lucide::Pin, pin).into_element()
             }
         }))
         .child(icon::action(
@@ -162,7 +169,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             "widget-close",
             "关闭",
             Lucide::X,
-            move || win.close(),
+            close,
         ));
     let press = move |button_token: usize| -> Press {
         Rc::new(move |n| {

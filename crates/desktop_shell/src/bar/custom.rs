@@ -83,6 +83,21 @@ impl Instance {
             .map_or(0, |frame| frame.button_token(pinned))
     }
 
+    pub(super) fn panel_anchor(
+        &self,
+        sidebar: bool,
+    ) -> Option<lattide_config::widget_data::PanelAnchor> {
+        let names = self.tsx.frame.as_ref()?.panels;
+        Some(
+            if sidebar {
+                names.sidebar?
+            } else {
+                names.popup?
+            }
+            .anchor,
+        )
+    }
+
     pub(super) fn hover_enabled(&self, w: &CustomWidget) -> bool {
         w.script_enabled
             && w.on_click == WidgetAction::Popup

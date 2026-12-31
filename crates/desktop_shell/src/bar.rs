@@ -9,7 +9,7 @@ pub use feeds::{run_build_host, run_feed_host};
 use lattide_config::BuildSource;
 use lattide_control::build::{Diagnostics, Status as BuildStatus};
 use std::collections::{BTreeMap, VecDeque};
-pub use switcher::panel_button;
+pub use switcher::{close_panel, panel_button};
 mod media_widget;
 mod slots;
 mod switcher;
@@ -459,6 +459,10 @@ impl Bar {
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        switcher::CLOSE_PANEL => {
+            enqueue(Action::ClosePanel(wp));
+            0
+        }
         switcher::BUTTON => {
             enqueue(Action::PanelButton(wp, lp as u16, (lp as usize) >> 16));
             0

@@ -15,6 +15,8 @@ pub enum Action {
     Requested(WidgetId, lattide_config::WidgetAction),
     #[cfg(windows)]
     PanelButton(usize, u16, usize),
+    #[cfg(windows)]
+    ClosePanel(usize),
 }
 use Action::{Dispatch, Open};
 

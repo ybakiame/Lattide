@@ -2,6 +2,7 @@
 //! can stay open while browsing the calendar or adjusting volume.
 use super::*;
 use crate::widget::{PanelData as Data, PanelMode};
+use lattide_config::widget_data::PanelAnchor;
 use lattide_config::{CustomWidget, WidgetId};
 use std::{
     io::Write,
@@ -11,6 +12,11 @@ use std::{
         mpsc::{SyncSender, sync_channel},
     },
 };
+pub(super) const CLOSE_PANEL: u32 = WM_APP + 0x345;
+pub fn close_panel(owner: usize, generation: usize) -> bool {
+    unsafe { PostMessageW(owner as HWND, CLOSE_PANEL, generation, 0) != 0 }
+}
+
 pub(super) const BUTTON: u32 = WM_APP + 0x344;
 
 pub fn panel_button(owner: usize, generation: usize, index: u16, button_token: usize) {
@@ -82,8 +88,8 @@ pub(super) struct Attached {
 
 fn properties(panel: Panel) -> (*const u16, *const u16) {
     match panel {
-        Panel::Custom(_, true) => (w!("Lattide.SideCenter"), w!("Lattide.SidePanel")),
-        Panel::Custom(_, false) => (w!("Lattide.WidgetCenter"), w!("Lattide.WidgetPanel")),
+        Panel::Custom(_, true) => (w!("Lattide.SideAnchor"), w!("Lattide.SidePanel")),
+        Panel::Custom(_, false) => (w!("Lattide.WidgetAnchor"), w!("Lattide.WidgetPanel")),
         Panel::Switcher => (w!("Lattide.TitleCenter"), w!("Lattide.TitlePanel")),
         Panel::Calendar | Panel::Volume => {
             (w!("Lattide.UtilityCenter"), w!("Lattide.UtilityPanel"))
@@ -94,6 +100,15 @@ fn properties(panel: Panel) -> (*const u16, *const u16) {
 impl Bar {
     pub fn owns_panel(&self, pid: u32) -> bool {
         self.panels.iter().flatten().any(|p| p.child.id() == pid)
+    }
+    /// A delayed close must not dismiss a newer panel in the same slot.
+    pub fn close_custom(&mut self, generation: usize) -> Option<u32> {
+        let index = (2..4).find(|&i| {
+            self.panels[i]
+                .as_ref()
+                .is_some_and(|p| p.generation == generation)
+        })?;
+        self.detach(index).map(|panel| panel.child.id())
     }
     pub fn dismiss_panel(&mut self) {
         self.detach(0);
@@ -111,8 +126,26 @@ impl Bar {
         let Some(slot) = slots.iter().find(|s| s.widget == kind.widget()) else {
             return false;
         };
-        let x = 1 + (slot.left + slot.right) / 2;
-        unsafe { SetPropW(self.hwnd, properties(kind).0, x as usize as HANDLE) != 0 }
+        let middle = slot.left + (slot.right - slot.left) / 2;
+        let value = if let Panel::Custom(id, sidebar) = kind {
+            let align = self
+                .instances
+                .0
+                .get(&id)
+                .and_then(|i| i.panel_anchor(sidebar))
+                .unwrap_or(PanelAnchor::Center);
+            // One property keeps the edge and its physical offset atomic.
+            // Zero is reserved for a detached window.
+            let (x, tag) = match align {
+                PanelAnchor::Start => (slot.left, 1),
+                PanelAnchor::Center => (middle, 2),
+                PanelAnchor::End => (slot.right, 3),
+            };
+            (x as usize) << 2 | tag
+        } else {
+            middle as usize + 1
+        };
+        unsafe { SetPropW(self.hwnd, properties(kind).0, value as HANDLE) != 0 }
     }
     pub(super) fn update_anchor(&mut self, slots: &[Slot]) {
         for i in 0..self.panels.len() {
@@ -443,24 +476,38 @@ pub fn panel_anchor(kind: Panel, owner: usize, generation: usize) -> Option<Anch
         (center, token) = properties(Panel::Custom(id, !pinned));
     }
     let mut bar = RECT::default();
-    let mut area = RECT::default();
+    let mut monitor = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     unsafe {
         let x = GetPropW(hwnd, center) as usize;
         if x == 0
             || generation == 0
             || GetPropW(hwnd, token) as usize != generation
             || GetWindowRect(hwnd, &mut bar) == 0
-            || SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0) == 0
+            || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mut monitor) == 0
         {
             return None;
         }
-        let scale = 96. / GetDpiForWindow(hwnd).max(1) as f32;
-        Some(Anchor {
-            center: (bar.left + x as i32 - 1) as f32 * scale,
-            top: bar.bottom as f32 * scale,
-            bottom: area.bottom as f32 * scale,
-            left: area.left as f32 * scale,
-            right: area.right as f32 * scale,
-        })
+        let (offset, align) = if matches!(kind, Panel::Custom(..)) {
+            let align = match x & 3 {
+                1 => PanelAnchor::Start,
+                2 => PanelAnchor::Center,
+                3 => PanelAnchor::End,
+                _ => return None,
+            };
+            (x >> 2, align)
+        } else {
+            (x - 1, PanelAnchor::Center)
+        };
+        let area = monitor.rcWork;
+        Anchor::from_pixels(
+            bar.left.checked_add(i32::try_from(offset).ok()?)?,
+            align,
+            bar.bottom,
+            [area.left, area.top, area.right, area.bottom],
+            GetDpiForWindow(hwnd),
+        )
     }
 }

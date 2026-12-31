@@ -1,4 +1,5 @@
 //! Panel positions in logical screen points. No space is reserved in the tiling area.
+use lattide_config::widget_data::PanelAnchor;
 use lattide_config::{PanelSettings, PanelWidth, Widget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +42,8 @@ impl Panel {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor {
-    pub center: f32,
+    pub x: f32,
+    pub align: PanelAnchor,
     pub top: f32,
     pub bottom: f32,
     pub left: f32,
@@ -67,6 +69,29 @@ impl DockPosition {
 }
 
 impl Anchor {
+    #[cfg(any(windows, test))]
+    pub(crate) fn from_pixels(
+        x: i32,
+        align: PanelAnchor,
+        bar_bottom: i32,
+        work: [i32; 4],
+        dpi: u32,
+    ) -> Option<Self> {
+        let [left, top, right, bottom] = work;
+        if dpi == 0 || right <= left || bottom <= top.max(bar_bottom) {
+            return None;
+        }
+        let points = |v: i32| v as f32 * 96. / dpi as f32;
+        Some(Self {
+            x: points(x),
+            align,
+            top: points(top.max(bar_bottom)),
+            bottom: points(bottom),
+            left: points(left),
+            right: points(right),
+        })
+    }
+
     pub fn place(self, panel: Panel, position: DockPosition, settings: PanelSettings) -> [f32; 4] {
         let w = panel.width(settings.width);
         let h = match panel {
@@ -87,7 +112,9 @@ impl Anchor {
             [(left + end) / 2., top + (height - h) / 2., width, h]
         } else if position.pinned() && matches!(panel, Panel::Switcher | Panel::Custom(..)) {
             [
-                if position == DockPosition::Left {
+                if position == DockPosition::Left
+                    || (matches!(panel, Panel::Custom(..)) && self.align == PanelAnchor::Start)
+                {
                     left
                 } else {
                     end
@@ -98,7 +125,12 @@ impl Anchor {
             ]
         } else {
             [
-                (self.center - width / 2.).clamp(left, end),
+                match self.align {
+                    PanelAnchor::Start => self.x,
+                    PanelAnchor::Center => self.x - width / 2.,
+                    PanelAnchor::End => self.x - width,
+                }
+                .clamp(left, end),
                 top,
                 width,
                 height.min(h),
@@ -112,7 +144,8 @@ impl Anchor {
 fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
     let style = PanelSettings::default();
     let mut a = Anchor {
-        center: 820.,
+        x: 820.,
+        align: PanelAnchor::Center,
         top: 60.,
         bottom: 940.,
         left: 20.,
@@ -122,7 +155,7 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
         a.place(Panel::Switcher, DockPosition::Anchor, style),
         [610., 68., 420., 484.]
     );
-    a.center = 40.;
+    a.x = 40.;
     assert_eq!(
         a.place(Panel::Switcher, DockPosition::Anchor, style)[0],
         28.
@@ -139,7 +172,7 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
         a.place(Panel::Switcher, DockPosition::Center, style),
         [610., 258., 420., 484.]
     );
-    a.center = 1610.;
+    a.x = 1610.;
     assert_eq!(
         a.place(Panel::Switcher, DockPosition::Anchor, style)[0],
         1192.
@@ -180,4 +213,36 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
         a.place(Panel::Switcher, DockPosition::Anchor, style),
         [28., 68., 304., 294.]
     );
+}
+
+#[cfg(test)]
+#[test]
+fn named_anchors_follow_the_bar_monitor_and_its_dpi() {
+    use PanelAnchor::*;
+    let work = [-2400, -600, 0, 840];
+    let style = PanelSettings::default();
+    let id = lattide_config::WidgetId::parse("now-playing").unwrap();
+    let place = |align, position| {
+        Anchor::from_pixels(-1200, align, -546, work, 144)
+            .unwrap()
+            .place(Panel::Custom(id, false), position, style)
+    };
+    assert_eq!(
+        place(Center, DockPosition::Anchor),
+        [-1010., -356., 420., 484.]
+    );
+    assert_eq!(place(Start, DockPosition::Anchor)[0], -800.);
+    assert_eq!(place(End, DockPosition::Anchor)[0], -1220.);
+    assert_eq!(
+        place(Start, DockPosition::Right),
+        [-1592., -356., 420., 908.]
+    );
+    assert_eq!(place(End, DockPosition::Right)[0], -428.);
+    let shifted = Anchor::from_pixels(5000, Start, 60, [3840, 0, 6000, 2000], 192).unwrap();
+    assert_eq!(
+        shifted.place(Panel::Custom(id, false), DockPosition::Anchor, style),
+        [2500., 38., 420., 484.]
+    );
+    assert!(Anchor::from_pixels(0, Center, 0, work, 0).is_none());
+    assert!(Anchor::from_pixels(0, Center, 900, work, 96).is_none());
 }

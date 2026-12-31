@@ -24,6 +24,11 @@ pub type Checkpoint = serde_json::Map<String, serde_json::Value>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 pub struct Frame {
+    #[serde(
+        default,
+        skip_serializing_if = "lattide_config::widget_data::PanelNames::is_empty"
+    )]
+    pub panels: lattide_config::widget_data::PanelNames,
     pub bar: Vec<WidgetNode>,
     #[serde(default)]
     pub popup: Vec<WidgetNode>,
@@ -69,7 +74,12 @@ impl Frame {
     pub fn button_token(&self, pinned: bool) -> usize {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
-        (self.generation, pinned).hash(&mut hash);
+        let panel = if pinned && !self.sidebar.is_empty() || self.popup.is_empty() {
+            self.panels.sidebar
+        } else {
+            self.panels.popup
+        };
+        (self.generation, pinned, panel.map(|p| p.id)).hash(&mut hash);
         for node in WidgetNode::buttons(self.panel(pinned)) {
             (node.id, node.action.key()).hash(&mut hash);
             if node.id.is_none() {
@@ -96,6 +106,9 @@ impl Frame {
     }
 
     fn validate(&self) -> Result<(), Diagnostic> {
+        self.panels
+            .validate(!self.popup.is_empty(), !self.sidebar.is_empty())
+            .map_err(Diagnostic::new)?;
         if self
             .checkpoint
             .as_ref()
@@ -195,6 +208,7 @@ struct Input<'a> {
     surface: &'a str,
     button: u16,
     button_id: Option<lattide_config::WidgetId>,
+    expected_panel: Option<lattide_config::WidgetId>,
     slider: Option<SliderChange>,
     allow: bool,
     restore: Option<Checkpoint>,
@@ -206,6 +220,7 @@ impl<'a> Input<'a> {
             surface: "bar",
             button: 0,
             button_id: None,
+            expected_panel: None,
             slider: None,
             allow: false,
             restore: None,
@@ -397,6 +412,7 @@ impl Worker {
             surface,
             button,
             button_id,
+            expected_panel,
             slider,
             allow,
             restore,
@@ -411,7 +427,7 @@ impl Worker {
                     "button" | "click" | "middle" | "right" | "scroll_up" | "scroll_down"
                 ),
         );
-        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"buttonId":button_id,"slider":slider,"capture":self.capture,"restore":restore});
+        let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"buttonId":button_id,"expectedPanel":expected_panel,"slider":slider,"capture":self.capture,"restore":restore});
         self.send.try_send((msg.to_string(), permit)).is_ok()
     }
 }
@@ -580,6 +596,12 @@ impl Runtime {
                     };
                     input.button_id = node.id;
                 }
+                input.expected_panel = match surface {
+                    "popup" => frame.panels.popup,
+                    "sidebar" => frame.panels.sidebar,
+                    _ => None,
+                }
+                .map(|spec| spec.id);
             }
             worker.submit(p, data, input);
         }
@@ -854,6 +876,12 @@ mod tests {
         frame.generation += 1;
         assert_ne!(frame.button_token(false), token);
         frame.generation -= 1;
+        frame.panels.popup = Some(lattide_config::widget_data::PanelSpec {
+            id: lattide_config::WidgetId::parse("player").unwrap(),
+            anchor: lattide_config::widget_data::PanelAnchor::Center,
+        });
+        assert_ne!(frame.button_token(false), token);
+        frame.panels.popup = None;
         frame.popup.remove(0);
         assert_ne!(frame.button_token(false), token);
     }

@@ -538,6 +538,30 @@ impl Manager {
             bar::Action::Custom(..) | bar::Action::PanelButton(..) | bar::Action::Requested(..) => {
                 return Ok(());
             }
+            bar::Action::ClosePanel(generation) => {
+                // Resolve the current workspace target before dropping panel
+                // ownership. A passive preview must never change foreground.
+                let target = self.active_client();
+                let foreground = unsafe { GetForegroundWindow() };
+                if let Some(owner) = self
+                    .bar
+                    .as_mut()
+                    .and_then(|bar| bar.close_custom(generation))
+                    && let Some(id) = target
+                    && !foreground.is_null()
+                    && pid(foreground) == owner
+                    && self.life.identity.contains_key(&id)
+                    && unsafe {
+                        IsWindowVisible(id as HWND) != 0
+                            && IsIconic(id as HWND) == 0
+                            && GetForegroundWindow() == foreground
+                    }
+                {
+                    unsafe {
+                        SetForegroundWindow(id as HWND);
+                    }
+                }
+            }
             bar::Action::Dispatch(cmd) => {
                 self.dispatch(cmd);
             }
