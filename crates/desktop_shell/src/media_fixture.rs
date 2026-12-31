@@ -370,6 +370,13 @@ fn roundtrip() -> windows::core::Result<()> {
         "only the test-created audio session may be modified"
     );
     assert_eq!(playing.volume, Some(35));
+    let retired = Arc::new(());
+    let handle = Arc::downgrade(&retired);
+    drop(retired);
+    let mut revoked = broker.control_scoped(playing.generation, Action::Volume(96), Some(handle));
+    assert_eq!(wait_receipt(&mut revoked), MediaStatus::Stale);
+    assert_eq!(audio.level()?, 35);
+    println!("revoked instance write blocked, volume remains 35");
     slider(&mut runtime, 2, 61, Action::Volume(61));
     let deadline = Instant::now() + Duration::from_secs(3);
     while wait(true).volume != Some(61) {

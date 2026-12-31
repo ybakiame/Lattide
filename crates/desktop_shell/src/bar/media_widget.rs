@@ -37,11 +37,15 @@ pub(super) fn release_cover() {
         }
     });
 }
-pub(super) fn control(generation: u64, command: crate::media::Action) -> crate::media::Ticket {
+pub(super) fn control(
+    generation: u64,
+    command: crate::media::Action,
+    scope: &std::sync::Arc<()>,
+) -> crate::media::Ticket {
     PLAYER.with_borrow(|player| {
         player.as_ref().map_or_else(
             || crate::media::Ticket::unavailable(command),
-            |p| p.control(generation, command),
+            |p| p.control_scoped(generation, command, Some(std::sync::Arc::downgrade(scope))),
         )
     })
 }

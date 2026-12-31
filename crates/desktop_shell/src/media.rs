@@ -25,6 +25,34 @@ use windows::{
     Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
 };
 
+use windows_future::{AsyncOperationCompletedHandler, IAsyncOperation};
+
+// Keep a stalled provider from indefinitely blocking the media worker.
+fn complete<T: windows::core::RuntimeType + 'static>(
+    op: IAsyncOperation<T>,
+    deadline: Instant,
+    register: impl FnOnce(SyncSender<bool>) -> bool,
+) -> Result<T, MediaStatus> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let done = tx.clone();
+    op.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
+        let _ = done.try_send(true);
+        Ok(())
+    }))
+    .map_err(|_| MediaStatus::Failed)?;
+    if !register(tx)
+        || rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) != Ok(true)
+    {
+        let _ = op.Cancel();
+        return Err(MediaStatus::Timeout);
+    }
+    op.GetResults().map_err(|_| MediaStatus::Failed)
+}
+
+fn read_operation<T: windows::core::RuntimeType + 'static>(op: IAsyncOperation<T>) -> Option<T> {
+    complete(op, Instant::now() + Duration::from_secs(2), |_| true).ok()
+}
+
 // Windows media timestamps are 100 ns intervals since 1601. Clamp missing
 // or inconsistent time ranges instead of claiming a duration for live streams.
 fn timeline(start: i64, end: i64, position: i64, age_ms: u64, rate: f64) -> Option<(u64, u64)> {
@@ -107,7 +135,7 @@ impl Track {
             _ => return None,
         };
         let controls = info.Controls().ok()?;
-        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        let props = read_operation(s.TryGetMediaPropertiesAsync().ok()?)?;
         let title = props.Title().ok()?.to_string();
         if title.trim().is_empty() {
             return None;
@@ -195,12 +223,16 @@ impl Track {
             },
         })
     }
-    fn send(&self, manager: &Manager, s: &Session, action: Action) -> MediaStatus {
+    fn send(&self, manager: &Manager, s: &Session, command: &Command) -> MediaStatus {
+        let action = command.action;
         if !self.player.supports(action) {
             return MediaStatus::Unavailable;
         }
         if !Self::read(s).is_some_and(|t| self.same_target(&t)) {
             return MediaStatus::Stale;
+        }
+        if let Some(status) = command.invalid() {
+            return status;
         }
         let op = match action {
             Action::Seek(percent) => {
@@ -214,8 +246,13 @@ impl Track {
                 return match mixer::resolve(manager, &self.source, !self.player.playing) {
                     Err(_) => MediaStatus::Unavailable,
                     Ok(b) if self.audio_key.as_ref() != Some(&b.key) => MediaStatus::Stale,
-                    Ok(b) if b.set(percent) => MediaStatus::Accepted,
-                    Ok(_) => MediaStatus::Failed,
+                    Ok(b) => command.invalid().unwrap_or_else(|| {
+                        if b.set(percent) {
+                            MediaStatus::Accepted
+                        } else {
+                            MediaStatus::Failed
+                        }
+                    }),
                 };
             }
             Action::Previous => s.TrySkipPreviousAsync(),
@@ -236,10 +273,13 @@ impl Track {
                 }
             }
         };
-        match op.and_then(|op| op.join()) {
+        match op
+            .map_err(|_| MediaStatus::Failed)
+            .and_then(|op| complete(op, Instant::now() + command.remaining(), |_| true))
+        {
             Ok(true) => MediaStatus::Accepted,
             Ok(false) => MediaStatus::Rejected,
-            Err(_) => MediaStatus::Failed,
+            Err(status) => status,
         }
     }
 }
@@ -364,7 +404,16 @@ impl Player {
         }
     }
     pub fn control(&self, generation: u64, action: Action) -> Ticket {
-        let (command, ticket) = Command::new(generation, action);
+        self.control_scoped(generation, action, None)
+    }
+    pub(super) fn control_scoped(
+        &self,
+        generation: u64,
+        action: Action,
+        owner: Option<Weak<()>>,
+    ) -> Ticket {
+        let (mut command, ticket) = Command::new(generation, action);
+        command.owner = owner;
         if action.percent().is_some() {
             let index = usize::from(matches!(action, Action::Volume(_)));
             let replaced = self.inbox.adjustments.lock().unwrap()[index].replace(command);
@@ -416,7 +465,7 @@ fn monitor(
             break;
         };
         if manager.is_none() {
-            manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
+            manager = Manager::RequestAsync().ok().and_then(read_operation);
             if let Some(m) = &manager {
                 watch!(
                     global,
@@ -558,8 +607,8 @@ fn monitor(
             delay = delay.min(next_probe.saturating_duration_since(Instant::now()));
         }
         let send = |command: Command| {
-            let status = if command.expired() {
-                MediaStatus::Timeout
+            let status = if let Some(status) = command.invalid() {
+                status
             } else if let (Some(shown), Some(m)) = (&track, &manager)
                 && shown.player.generation == command.generation
                 && let Some(current) = select(m)
@@ -569,7 +618,7 @@ fn monitor(
                         || mail.volume.load(Ordering::Acquire)
                 })
             {
-                shown.send(m, &current, command.action)
+                shown.send(m, &current, &command)
             } else {
                 MediaStatus::Stale
             };

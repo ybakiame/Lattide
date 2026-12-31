@@ -3,7 +3,6 @@
 use super::*;
 use crate::widget::cover::MAX_BYTES;
 use windows::Storage::Streams::DataReader;
-use windows_future::{AsyncOperationCompletedHandler, IAsyncOperation};
 
 pub(super) type Properties =
     windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties;
@@ -29,21 +28,11 @@ impl Request<'_> {
     }
 
     fn wait<T: windows::core::RuntimeType + 'static>(&self, op: IAsyncOperation<T>) -> Option<T> {
-        let (tx, rx) = mpsc::sync_channel(1);
-        let done = tx.clone();
-        op.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
-            let _ = done.try_send(true);
-            Ok(())
-        }))
-        .ok()?;
-        if !self.current(|slot| slot.cancel = Some(tx))
-            || rx.recv_timeout(self.deadline.saturating_duration_since(Instant::now())) != Ok(true)
-        {
-            let _ = op.Cancel();
-            return None;
-        }
+        let result = complete(op, self.deadline, |tx| {
+            self.current(|slot| slot.cancel = Some(tx))
+        });
         self.current(|slot| slot.cancel = None)
-            .then(|| op.GetResults().ok())
+            .then_some(result.ok())
             .flatten()
     }
 

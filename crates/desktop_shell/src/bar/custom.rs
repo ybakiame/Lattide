@@ -21,6 +21,7 @@ pub(super) struct Instance {
     toggled: bool,
     tsx: tsx::Runtime,
     ticket: Option<crate::media::Ticket>,
+    media_scope: Option<std::sync::Arc<()>>,
     tsx_grant: Option<BuildSource>,
     compiled: bool,
 }
@@ -164,6 +165,7 @@ impl Instance {
             || w.extension.as_ref().is_none_or(|p| !self.tsx.matches(p))
         {
             self.ticket = None;
+            self.media_scope = None;
         }
         if let Some(p) = &w.extension {
             self.worker = None;
@@ -196,7 +198,8 @@ impl Instance {
                             && (!matches!(command, crate::media::Action::Volume(_))
                                 || p.permissions.contains(&Permission::MediaVolume))
                         {
-                            self.ticket = Some(media_widget::control(generation, command));
+                            let scope = self.media_scope.get_or_insert_with(Default::default);
+                            self.ticket = Some(media_widget::control(generation, command, scope));
                         }
                     }
                 }

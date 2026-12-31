@@ -6,6 +6,7 @@ use lattide_config::widget_data::MediaResult;
 const TIMEOUT: Duration = Duration::from_secs(3);
 pub(super) struct Command {
     pub generation: u64,
+    pub owner: Option<super::Weak<()>>,
     pub action: Action,
     deadline: Instant,
     reply: mpsc::SyncSender<MediaStatus>,
@@ -25,6 +26,7 @@ impl Command {
         (
             Self {
                 generation,
+                owner: None,
                 action,
                 deadline,
                 reply,
@@ -37,8 +39,17 @@ impl Command {
             },
         )
     }
-    pub fn expired(&self) -> bool {
-        Instant::now() >= self.deadline
+    pub fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+    pub fn invalid(&self) -> Option<MediaStatus> {
+        if self.owner.as_ref().is_some_and(|o| o.strong_count() == 0) {
+            Some(MediaStatus::Stale)
+        } else if self.remaining().is_zero() {
+            Some(MediaStatus::Timeout)
+        } else {
+            None
+        }
     }
     pub fn finish(self, status: MediaStatus) -> bool {
         self.reply.try_send(status).is_ok()
@@ -77,6 +88,19 @@ impl Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dropping_a_receipt_does_not_revoke_an_instance_but_unloading_does() {
+        let scope = std::sync::Arc::new(());
+        let (mut command, ticket) = Command::new(1, Action::Volume(80));
+        command.owner = Some(std::sync::Arc::downgrade(&scope));
+        drop(ticket);
+        assert_eq!(command.invalid(), None);
+        drop(scope);
+        assert_eq!(command.invalid(), Some(MediaStatus::Stale));
+        let (mut late, _) = Command::new(1, Action::Toggle);
+        late.deadline = Instant::now();
+        assert_eq!(late.invalid(), Some(MediaStatus::Timeout));
+    }
     #[test]
     fn private_results_expire_and_late_replies_cannot_replace_timeouts() {
         let (a, mut first) = Command::new(3, Action::Next);
