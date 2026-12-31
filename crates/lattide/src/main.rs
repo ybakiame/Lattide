@@ -49,7 +49,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(windows)]
 mod win;
 
-const USAGE: &str = "lattide [run [--pid PID]|demo|overview|recover|check|defaults|displays|verify [--layout|--restart|--recovery]|studio|settings|shortcuts|launcher|center]
+const USAGE: &str = "lattide [run [--pid PID]|demo|overview|recover|check|defaults|displays|verify [--layout|--restart|--recovery|--displays]|studio|settings|shortcuts|launcher|center]
 Use lattidectl to control a running manager.";
 fn execute() -> Result<(), String> {
     let command = std::env::args().nth(1);

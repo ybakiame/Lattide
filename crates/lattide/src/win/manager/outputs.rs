@@ -1,6 +1,8 @@
 //! One event loop, control endpoint and recovery guard. Each output owns
 //! its own workspace history, clients, virtual desktops and shell surfaces.
 use super::*;
+mod verify;
+pub(in crate::win) use verify::verify_displays;
 
 pub(super) struct Outputs {
     pub screens: Vec<Manager>,

@@ -8,6 +8,7 @@ mod session;
 use Action::*;
 use guard::Guard;
 use layers::Client;
+pub(super) use outputs::verify_displays;
 pub(super) use session::verify_restart;
 use std::collections::{HashMap, HashSet};
 

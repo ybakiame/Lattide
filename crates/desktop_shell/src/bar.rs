@@ -819,6 +819,18 @@ fn paint(dc: HDC, m: &Model) {
     }
 }
 impl Bar {
+    pub fn probe_bounds(&self) -> Option<([i32; 4], u32)> {
+        let mut r = RECT::default();
+        unsafe {
+            (GetWindowRect(self.hwnd, &mut r) != 0 && IsWindowVisible(self.hwnd) != 0).then(|| {
+                (
+                    [r.left, r.top, r.right - r.left, r.bottom - r.top],
+                    GetDpiForWindow(self.hwnd),
+                )
+            })
+        }
+    }
+
     pub fn probe_click(&self) {
         let x = self.state.read(|m| {
             m.slots

@@ -211,6 +211,9 @@ fn verify_interruptions(id: usize, restored: impl Fn() -> bool) -> Result<(), St
 }
 
 pub fn verify() -> Result<(), String> {
+    if std::env::args().nth(2).as_deref() == Some("--displays") {
+        return manager::verify_displays();
+    }
     if std::env::args().nth(2).as_deref() == Some("--restart") {
         return manager::verify_restart();
     }
