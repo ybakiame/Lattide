@@ -43,7 +43,7 @@ Lattide 计算最终几何位置、滚动距离和选中窗口，视觉引擎根
 
 [显示器枚举](../crates/lattide/src/win/display.rs)在每屏 DPI 感知模式下读取物理坐标、工作区域、有效 DPI 和主屏标记。设备标识复用顶栏弹窗定位所用的设备接口名，失败时回退到显示设备名。对外暴露摘要，原生监视器句柄只在当前拓扑中使用。
 
-[显示器调度](../crates/lattide/src/win/manager/outputs.rs)共用一个控制端点、消息循环和守护进程。每屏维护自己的工作区、焦点、Windows 虚拟桌面历史、列标签、顶栏及扩展实例。窗口首次接管时按所在显示器分配，已托管的窗口按归属分配，防止停放在屏外的窗口丢失。每秒复查拓扑，枚举失败时保留当前状态。唤醒时立即重新枚举。工作区域或缩放变化时，浮窗重新映射到可用区域，顶栏和列标签重新定位。
+[显示器调度](../crates/lattide/src/win/manager/outputs.rs)共用一个控制端点、消息循环和守护进程。每屏维护自己的工作区、焦点、Windows 虚拟桌面历史、列标签、顶栏及扩展实例。窗口首次接管时按所在显示器分配，已托管的窗口按归属分配，防止停放在屏外的窗口丢失。每秒复查拓扑，刷新时若屏幕数量变化则立即重新枚举，先处理窗口归属再排布。枚举失败时保留当前状态。唤醒时立即重新枚举。工作区域或缩放变化时，浮窗重新映射到可用区域，顶栏和列标签重新定位。
 
 [显示器断开与重连](../crates/lattide/src/win/manager/outputs/topology.rs)按 Windows 虚拟桌面和工作区编号合并列，保持主屏已有列和导航焦点。临时浮动和最小化窗口在合并后的布局中重建插槽。守护标记不变，断开记录只在内存中保存布局和窗口标记。重连时检查设备、窗口、标记、所属桌面与工作区，忽略已关闭、被复用或用户已移走的窗口。手动跨屏移交会撤销对应的回迁记录。断开期间正常退出时只保存仍在线屏幕的布局。
 
@@ -64,9 +64,9 @@ Lattide 计算最终几何位置、滚动距离和选中窗口，视觉引擎根
 
 切换 Lattide 工作区时，管理器把移出的窗口停在虚拟屏幕外。这些窗口仍可被 Windows 激活。控制中心发出工作区请求时允许管理器接管前台，管理器渲染后尝试聚焦目标窗口，空工作区则转交给系统桌面。面板关闭期间，如果系统恢复了已移出工作区的窗口，管理器会重试焦点交接。保护仅限同一次输入，最长一秒，新输入或显式选窗可提前结束。见 [FocusHandoff](../crates/workspace/src/handoff.rs)。
 
-各屏顶栏从本屏布局快照读取工作区、窗口数和焦点，控制端点发布活动屏的快照，标题仅在本地查询。点击标题按 `title_action` 选择当前工作区弹窗、侧栏或全局概览。概览快捷键和 `lattidectl overview` 始终打开独立概览。附属面板读取顶栏标题区域的中心坐标，结合工作区和 DPI 计算位置。顶栏销毁或移除标题时，附属面板失去锚点并退出。侧栏覆盖显示，不参与桌面占位。
+各屏顶栏从本屏布局快照读取工作区、窗口数和焦点，控制端点在同一修订号下发布活动屏索引和所有屏幕的布局。顶栏窗口列表按所属顶栏句柄定位本屏，概览汇总各屏窗口，并在本地查询标题。点击标题按 `title_action` 选择当前工作区弹窗、侧栏或全局概览。概览快捷键和 `lattidectl overview` 始终打开独立概览。附属面板读取顶栏标题区域的中心坐标，结合工作区和 DPI 计算位置。顶栏销毁或移除标题时，附属面板失去锚点并退出。侧栏覆盖显示，不参与桌面占位。
 
-[概览](../crates/settings/src/windows.rs)与启动器复用 [nsh-ui 搜索结果行与分页底栏](../vendor/nsh-ui/crates/components/src/search.rs)，各自维护过滤条件和选中项。概览订阅布局变更，合并重复通知后读取一致快照。每秒核对一次修订号以补漏，标题在本机独立刷新。断线时清空旧条目并重连，搜索条件保留。键盘移动列表高亮时保持桌面焦点目标不变。点击或确认后发送激活请求，管理器校验进程、托管关系和原窗口标记，再通过[统一选窗路径](../crates/lattide/src/win/manager/navigation.rs)处理跨区切换、选中标签或还原最小化窗口。概览核对目标进程、布局焦点和 Windows 前台窗口后关闭。超过 1.8 秒仍未确认时显示提示，保留概览，不自动重发。
+[概览](../crates/settings/src/windows.rs)与启动器复用 [nsh-ui 搜索结果行与分页底栏](../vendor/nsh-ui/crates/components/src/search.rs)，各自维护过滤条件和选中项。概览订阅布局变更，合并重复通知后读取一致快照。多屏下相同工作区编号的窗口可以一起筛选，按布局浏览时按屏幕分列。每秒核对一次修订号以补漏，标题在本机独立刷新。断线时清空旧条目并重连，搜索条件保留。键盘移动列表高亮时保持桌面焦点目标不变。点击或确认后发送激活请求，管理器校验进程、托管关系和原窗口标记，再通过[统一选窗路径](../crates/lattide/src/win/manager/navigation.rs)处理跨区切换、选中标签或还原最小化窗口。概览核对目标进程、布局焦点和 Windows 前台窗口后关闭。超过 1.8 秒仍未确认时显示提示，保留概览，不自动重发。
 
 ### 视觉和恢复
 
@@ -88,28 +88,32 @@ Lattide 计算最终几何位置、滚动距离和选中窗口，视觉引擎根
 .\lattidectl.exe watch --once
 ```
 
-[命令行输出](../crates/lattidectl/src/main.rs)为逐行 JSON。每条 `layout` 记录都是完整快照。下面用虚构句柄展示一个双标签列和相邻的单窗口列。第一列显示第二个标签，焦点在第二列。
+[命令行输出](../crates/lattidectl/src/main.rs)为逐行 JSON。每条 `layout` 记录都是活动屏的完整快照，`display` 与 `lattide displays` 的设备 ID 相同。
+
+`lattidectl watch --all` 输出 `event = "displays"`、`version = 1`、活动设备 ID `active` 和数组 `displays`。每项都是一条 `layout` 记录并带有 `primary` 标记，空屏也会列出。各屏的工作区、列和行从 1 独立编号。其他屏幕变化不会令默认订阅重复输出相同记录。
+
+下面用虚构句柄展示一个双标签列和相邻的单窗口列。第一列显示第二个标签，焦点在第二列。
 
 ```json
-{"event":"layout","version":1,"workspace":1,"paused":false,"warning":false,"windows":[{"id":101,"workspace":1,"column":1,"row":1,"rows":2,"selected":false,"active":false,"tabbed":true,"floating":false,"minimized":false,"expanded":false,"width":50},{"id":102,"workspace":1,"column":1,"row":2,"rows":2,"selected":true,"active":false,"tabbed":true,"floating":false,"minimized":false,"expanded":false,"width":50},{"id":103,"workspace":1,"column":2,"row":1,"rows":1,"selected":true,"active":true,"tabbed":false,"floating":false,"minimized":false,"expanded":false,"width":50}]}
+{"event":"layout","version":1,"display":"0123456789abcdef","workspace":1,"paused":false,"warning":false,"windows":[{"id":101,"workspace":1,"column":1,"row":1,"rows":2,"selected":false,"active":false,"tabbed":true,"floating":false,"minimized":false,"expanded":false,"width":50},{"id":102,"workspace":1,"column":1,"row":2,"rows":2,"selected":true,"active":false,"tabbed":true,"floating":false,"minimized":false,"expanded":false,"width":50},{"id":103,"workspace":1,"column":2,"row":1,"rows":1,"selected":true,"active":true,"tabbed":false,"floating":false,"minimized":false,"expanded":false,"width":50}]}
 ```
 
 | 字段 | 消费方式 |
 | --- | --- |
-| 顶层 `workspace`、`paused`、`warning` | 管理器当前工作区、窗口效果暂停状态和配置警告。范围限于当前 Windows 虚拟桌面的活动屏 |
+| 顶层 `workspace`、`paused`、`warning` | 对应屏幕的当前工作区、窗口效果暂停状态和配置警告 |
 | `id` | 当前实现使用原始 HWND 数值。窗口销毁后句柄可能复用，禁止作为持久身份保存 |
 | `workspace`、`column`、`row`、`rows` | 工作区、逻辑列和行从 1 开始。`rows` 是该列窗口总数。工作区编号为 1–9 |
 | `tabbed`、`selected`、`active` | 标签列标志、列内选中项和管理器当前焦点。多个列可以同时有选中项。`selected` 不表示位于当前视口 |
 | `width`、`expanded` | 逻辑列宽百分比和窗口铺满状态。实际像素位置还受工作区域、间距、临时尺寸和布局模式影响 |
 | `floating`、`minimized` | 临时浮动或最小化的条目不参与当前平铺，忽略行列号与列宽 |
 
-[快照发布器](../crates/control/src/windows/layout.rs)最多发布 1024 个窗口。连续变更可能合并，消费者应以最新完整快照替换本地副本。管理器退出后当前订阅结束，命令行流随之退出。输出省略窗口标题，不含会话 ID、增量序号或动作回执。
+[快照发布器](../crates/control/src/windows/layout.rs)每个修订号最多发布 64 块屏幕、共 1024 个窗口。连续变更可能合并，消费者应以最新完整快照替换本地副本。管理器退出后当前订阅结束，命令行流随之退出。输出省略窗口标题，不含会话 ID、增量序号或动作回执。
 
 运行时简要状态与布局流各有用途。`lattide.state.v1` 提供工作区、暂停和配置警告，`lattide.pid.v1` 与 `lattide.effects.v1` 提供所选平铺窗口的进程和匹配效果。上述消息与属性供同版本内置组件协作，第三方 SDK 尚未开放。
 
 ### 操作结果与窗口实例
 
-控制中心、概览和控制命令通过[临时消息窗口](../crates/control/src/windows/receipt.rs)接收异步回执。每个请求独占一个返回地址和序号，管理器在最近 128 条请求内去重。管理器区分受理、已执行、无需变化和拒绝。面板进程启动后返回受理，布局动作返回执行结果。客户端等待上限为 1.8 秒，超时不会自动重试。退出走独立的关闭流程。
+控制中心、概览和控制命令通过[临时消息窗口](../crates/control/src/windows/receipt.rs)接收异步回执。每个请求独占一个返回地址和序号，管理器在最近 128 条请求内去重。管理器区分受理、已执行、无需变化和拒绝。面板进程启动后返回受理，布局动作返回执行结果。`focus-display` 和 `move-display` 指定设备时，回执窗口携带完整设备 ID。执行前重新比对当前显示配置，屏幕离线或拓扑尚未同步时拒绝请求，不按枚举下标回退。客户端等待上限为 1.8 秒，超时不会自动重试。退出走独立的关闭流程。
 
 概览以当前管理器连接和窗口接管时的实例标记定位目标。管理器重新校验实例和原窗口，避免同一进程重用 HWND 后误操作。布局 JSON 仍只提供临时句柄。辅助键拖动使用同一实例标记，松手时重新命中目标并核对预览。普通移动继续按窗口中心换位。
 
