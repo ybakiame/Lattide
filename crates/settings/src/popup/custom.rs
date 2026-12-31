@@ -48,7 +48,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     };
     let data = signal(Data::default());
     let art = signal(None::<ImageSrc>);
-    let nodes = signal((None::<Vec<WidgetNode>>, 0usize));
+    let nodes = signal((None::<Vec<WidgetNode>>, 0usize, 0usize));
     let (tx, mut rx) = tokio::sync::watch::channel::<Option<PanelData>>(None);
     std::thread::spawn(move || {
         let mut last_cover = None;
@@ -100,7 +100,7 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
                 last_cover = value.cover;
             }
             data.set(value.data);
-            let frame = (value.nodes, value.button_token);
+            let frame = (value.nodes, value.button_token, value.mount_token);
             if nodes.get_untracked() != frame {
                 nodes.set(frame)
             }
@@ -171,8 +171,12 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
             Lucide::X,
             close,
         ));
-    let press = move |button_token: usize| -> Press {
+    let press = move |mounted: usize| -> Press {
         Rc::new(move |n| {
+            let (button_token, group) = nodes.with_untracked(|(_, token, group)| (*token, *group));
+            if mounted != group {
+                return;
+            }
             #[cfg(windows)]
             lattide_desktop_shell::bar::panel_button(dock.owner, dock.generation, n, button_token);
             #[cfg(not(windows))]
@@ -180,13 +184,13 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
         })
     };
     let content = if widget.extension.is_some() {
-        // Bind gestures to the token of the mounted controls. A new token
-        // invalidates any gesture that started against a different player.
-        let token = computed(move || nodes.with(|(_, token)| *token));
+        // A play/pause acknowledgement rotates the dispatch token without
+        // replacing focused controls. Remount on track, route or control changes.
+        let token = computed(move || nodes.with(|(_, _, group)| *group));
         dynamic(move || {
             let press = press(token.get());
             live_body(
-                move || nodes.with(|(tree, _)| tree.clone().unwrap_or_default()),
+                move || nodes.with(|(tree, _, _)| tree.clone().unwrap_or_default()),
                 data,
                 press,
                 Artwork::Live(art),

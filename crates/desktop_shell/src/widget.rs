@@ -174,6 +174,7 @@ pub struct PanelData {
     #[serde(default)]
     pub reuse_cover: bool,
     pub button_token: usize,
+    pub mount_token: usize,
     pub data: Data,
     pub nodes: Option<Vec<WidgetNode>>,
 }

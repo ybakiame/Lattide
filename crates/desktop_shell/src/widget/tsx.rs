@@ -40,6 +40,8 @@ pub struct Frame {
     pub media_command: Option<MediaCommand>,
     #[serde(skip)]
     pub generation: u64,
+    #[serde(skip)]
+    control_group: u64,
     pub subscriptions: Option<Subscriptions>,
     #[serde(skip_serializing)]
     pub checkpoint: Option<Checkpoint>,
@@ -72,6 +74,13 @@ impl Frame {
     /// Invalidate delayed ordinal clicks on repin, control changes or player replacement.
     /// Progress-only updates leave the token intact.
     pub fn button_token(&self, pinned: bool) -> usize {
+        self.panel_token(pinned, self.generation)
+    }
+    #[cfg(any(windows, test))]
+    pub fn mount_token(&self, pinned: bool) -> usize {
+        self.panel_token(pinned, self.control_group)
+    }
+    fn panel_token(&self, pinned: bool, identity: u64) -> usize {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         let panel = if pinned && !self.sidebar.is_empty() || self.popup.is_empty() {
@@ -79,7 +88,7 @@ impl Frame {
         } else {
             self.panels.popup
         };
-        (self.generation, pinned, panel.map(|p| p.id)).hash(&mut hash);
+        (identity, pinned, panel.map(|p| p.id)).hash(&mut hash);
         for node in WidgetNode::buttons(self.panel(pinned)) {
             (node.id, node.action.key()).hash(&mut hash);
             if node.id.is_none() {
@@ -168,6 +177,7 @@ struct Permit {
     volume: bool,
     slider: Option<u8>,
     generation: u64,
+    control_group: u64,
 }
 impl Permit {
     fn for_input(p: &ExtensionRef, d: &Data, allow: bool) -> Self {
@@ -181,10 +191,12 @@ impl Permit {
                 && p.permissions.contains(&Permission::Media)
                 && p.permissions.contains(&Permission::MediaControl),
             generation,
+            control_group: d.player.as_ref().map_or(0, |t| t.control_group),
         }
     }
     fn apply(self, f: &mut Frame) {
         f.generation = self.generation;
+        f.control_group = self.control_group;
         let conflict = f.action.is_some() && f.media_command.is_some();
         if !self.actions || conflict || self.slider.is_some() {
             f.action = None;
@@ -978,6 +990,9 @@ mod tests {
         assert_eq!(frame.button_token(false), token);
         frame.generation += 1;
         assert_ne!(frame.button_token(false), token);
+        assert_eq!(frame.mount_token(false), token);
+        frame.control_group += 1;
+        assert_ne!(frame.mount_token(false), token);
         frame.generation -= 1;
         frame.panels.popup = Some(lattide_config::widget_data::PanelSpec {
             id: lattide_config::WidgetId::parse("player").unwrap(),

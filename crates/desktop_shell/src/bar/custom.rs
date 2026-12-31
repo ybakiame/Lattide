@@ -120,6 +120,7 @@ impl Instance {
             Some(PanelData {
                 mode,
                 reuse_cover: false,
+                mount_token: frame.mount_token(pinned),
                 cover: frame
                     .cover_generation(pinned, &self.data)
                     .and_then(read_cover),
@@ -135,6 +136,7 @@ impl Instance {
                 mode,
                 reuse_cover: false,
                 cover: None,
+                mount_token: 0,
                 button_token: self.button_token(pinned),
                 data: self.data.clone(),
                 nodes: None,

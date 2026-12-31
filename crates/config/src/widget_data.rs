@@ -162,6 +162,9 @@ pub struct PlayerSnapshot {
     pub duration_ms: Option<u64>,
     #[serde(skip)]
     pub generation: u64,
+    /// Stable through transport toggles on the same track and route.
+    #[serde(skip)]
+    pub control_group: u64,
 }
 
 impl PlayerSnapshot {
@@ -277,6 +280,7 @@ impl Data {
                 position_ms: Some(72_000),
                 duration_ms: Some(226_000),
                 generation: 0,
+                control_group: 0,
             }),
             ..Default::default()
         }

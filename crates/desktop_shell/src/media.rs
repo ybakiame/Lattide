@@ -115,11 +115,14 @@ impl Track {
     }
 
     fn same_target(&self, other: &Self) -> bool {
+        self.player.playing == other.player.playing && self.same_controls(other)
+    }
+
+    fn same_controls(&self, other: &Self) -> bool {
         let (a, b) = (&self.player, &other.player);
         self.source == other.source
             && a.title == b.title
             && a.artist == b.artist
-            && a.playing == b.playing
             && a.duration_ms == b.duration_ms
             && a.can_toggle == b.can_toggle
             && a.can_previous == b.can_previous
@@ -220,6 +223,7 @@ impl Track {
                 position_ms: times.map(|t| t.0),
                 duration_ms: times.map(|t| t.1),
                 generation: 0,
+                control_group: 0,
             },
         })
     }
@@ -561,17 +565,20 @@ fn monitor(
                     cover_key += 1;
                 }
                 current.cover_key = cover_key;
-                current.player.generation = match last.as_ref() {
-                    Some(old)
-                        if !switched
-                            && current.audio_key == old.audio_key
-                            && current.player.volume_status == old.player.volume_status
-                            && current.same_target(old) =>
-                    {
-                        old.player.generation
-                    }
-                    _ => NEXT.fetch_add(1, Ordering::Relaxed),
-                };
+                let previous = last.as_ref().filter(|old| {
+                    !switched
+                        && current.audio_key == old.audio_key
+                        && current.player.volume_status == old.player.volume_status
+                        && current.same_controls(old)
+                });
+                current.player.generation = previous
+                    .filter(|old| old.player.playing == current.player.playing)
+                    .map_or_else(
+                        || NEXT.fetch_add(1, Ordering::Relaxed),
+                        |old| old.player.generation,
+                    );
+                current.player.control_group =
+                    previous.map_or(current.player.generation, |old| old.player.control_group);
             }
             let generation = |t: &Option<Track>| t.as_ref().map(|t| t.player.generation);
             let changed = generation(&last) != generation(&track);
@@ -727,7 +734,11 @@ mod tests {
         let mut changed = t.clone();
         changed.player.position_ms = Some(190);
         assert!(t.same_target(&changed));
+        changed.player.playing = false;
+        assert!(t.same_controls(&changed));
+        assert!(!t.same_target(&changed));
         changed.player.artist = "different".into();
+        assert!(!t.same_controls(&changed));
         assert!(!t.same_target(&changed));
     }
     #[test]

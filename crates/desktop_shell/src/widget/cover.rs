@@ -92,6 +92,7 @@ mod tests {
                 cover: cover.clone(),
                 reuse_cover: false,
                 button_token: 1,
+                mount_token: 1,
                 data: Default::default(),
                 nodes: None,
             };
