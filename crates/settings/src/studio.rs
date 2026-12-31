@@ -509,8 +509,9 @@ fn api_reference() -> impl IntoElement {
         .child(hint("Ctrl+F 查找，Esc 关闭。Ctrl+Space 或 Alt+/ 补全。README 用 Ctrl+1、2、3 切换源码、块编辑和只读。在段首输入 / 插入块，选中文字设置格式。"))
         .child(heading("视图元素"))
         .child(hint(
-            "从 ui 解构所需组件。\n布局  Row  Column  List  Divider\n内容  Label  Heading  Icon  Progress\n交互  Button  Slider\n封面  Cover（需要 media）",
+            "从 ui 解构所需组件。\n布局  Panel  Row  Column  List  Divider\n内容  Label  Heading  Icon  Progress\n交互  Button  Slider\n封面  Cover（需要 media）",
         ))
+        .child(hint("弹窗和侧栏可用 Panel 作为根节点。id 在实例内唯一，anchor 可选 start、end，弹窗还支持 center。togglePanel(id) 需要手势和 actions 权限。"))
         .child(hint("Cover 和 Slider 仅用于弹窗与侧栏。滑块使用唯一 id 和读屏名称 label，松开时 onChange 收到 0–100 的整数。长标题可用 truncate 单行显示。"))
         .child(heading("隔离预览"))
         .child(hint(

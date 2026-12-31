@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use lattide_config::{
     ExtensionRef, WidgetId, WidgetSetting, WidgetValues, validate_widget_settings,
-    widget_data::{Data, filtered},
+    widget_data::{Data, PanelNames, filtered},
 };
 use lattide_ext::project::Project;
 use serde::Deserialize;
@@ -52,6 +52,7 @@ pub(super) struct Preview {
     output: BufReader<ChildStdout>,
     reference: ExtensionRef,
     schema: Vec<WidgetSetting>,
+    panels: PanelNames,
     settings: WidgetValues,
     data: Data,
     checkpoint: Option<Value>,
@@ -112,6 +113,7 @@ impl Preview {
             output,
             reference,
             schema: project.manifest.settings.clone(),
+            panels: PanelNames::default(),
             settings,
             data,
             checkpoint,
@@ -134,29 +136,49 @@ impl Preview {
         self.dispatch(event)
     }
 
+    fn resolve(&self, surface: String) -> Result<(String, Option<WidgetId>)> {
+        let Some(name) = surface.strip_prefix("panel:") else {
+            return Ok((surface, None));
+        };
+        let id = WidgetId::parse(name).map_err(anyhow::Error::msg)?;
+        let action = self.panels.action(id).context("当前画面没有该命名面板")?;
+        Ok((action.key(), Some(id)))
+    }
+
     fn dispatch(&mut self, next: Event) -> Result<Value> {
+        let (surface, expected) = self.resolve(next.surface)?;
         let mut settings = self.settings.clone();
         settings.extend(next.settings);
         validate_widget_settings(&self.schema, &settings).map_err(anyhow::Error::msg)?;
         if next.event == "visibility" {
+            let panel = next
+                .panel
+                .map(|name| self.resolve(name).map(|p| p.0))
+                .transpose()?;
             ensure!(
-                matches!(next.panel.as_deref(), None | Some("popup" | "sidebar")),
+                matches!(panel.as_deref(), None | Some("popup" | "sidebar")),
                 "无效面板"
             );
-            self.data.panel = next.panel;
+            self.data.panel = panel;
         }
         let restore = (next.event == "resume").then_some(&self.checkpoint);
         writeln!(
             self.input,
             "{}",
             json!({"data":self.data,"settings":settings,"event":next.event,
-            "surface":next.surface,"button":next.button,"buttonId":next.button_id,"slider":next.slider,
+            "surface":surface,"expectedPanel":expected,"button":next.button,"buttonId":next.button_id,"slider":next.slider,
             "capture":self.watch,"restore":restore})
         )?;
         let line = read_line(&mut self.output, 68 * 1024 + 32)?.context("未返回预览画面")?;
         let mut frame: Value = serde_json::from_str(&line)?;
         let result = frame.as_object_mut().context("预览响应无效")?;
         if !result.contains_key("error") {
+            self.panels = result
+                .get("panels")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?
+                .unwrap_or_default();
             self.settings = settings;
             self.checkpoint = result.remove("checkpoint");
         }

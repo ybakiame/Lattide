@@ -60,6 +60,7 @@ cargo build --locked --workspace
 ## 工程约定
 
 - [默认模板](template/index.tsx) 提供一个时钟。查看[控制中心示例](examples/control-center/index.tsx)了解如何复用子组件、导入 TS 工具函数和读取参数。可直接运行 `./target/debug/lattide-ext preview tools/extension/examples/control-center`。
+- [命名面板](../../docs/tsx.md#命名面板与锚点)使用 Panel 根节点。render 和 watch 返回的 panels 列出当前名称和锚点，事件可以用 panel:名称 选择视图。
 - [manifest.toml](examples/control-center/manifest.toml) 必须指定小写域名形式的 ID、名称、语义化版本、整数 `api = 2` 及 `entry = "index.tsx"`。声明 `hover_popup = true` 可启用[悬停预览与点击固定](../../docs/tsx.md#悬停预览与点击固定)。可选的 `permissions` 数组接受 desktop、system、media、media_control（需 media）、feed、actions，仅声明需求。可选的 `[[settings]]` 使用[组件参数](../../docs/widgets.md#组件设置)的字段和校验规则。用户授权、实例值和状态不能写入清单。
 - 入口默认导出同步函数。预览传入 `surface`、`data`、`settings`、`state`、`event`、`button`、`slider`、`request` 和 `ui`。从 `ui` 解构 Row、Column、List、Label、Heading、Button、Divider、Icon、Progress、Cover、Slider。默认首帧只触发初始化与重绘。对三个视图分别返回合适内容。
 - 只支持包内相对静态导入，写明 .ts 或 .tsx。使用正斜杠，文件名由 ASCII 字母、数字、点、连字符与下划线组成，避免隐藏文件、系统保留名和大小写冲突。包内路径最多 180 字节、12 段，每段最多 80 字节。禁止目录链接、动态导入、require、import.meta 和外部依赖。

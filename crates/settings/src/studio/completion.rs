@@ -93,7 +93,7 @@ pub(super) fn suggest(
     }
     for key in [
         "Row", "Column", "List", "Label", "Heading", "Progress", "Cover", "Slider", "Icon",
-        "Divider", "Button",
+        "Divider", "Button", "Panel",
     ] {
         member("ui", key, "从 ui 解构后用于 JSX");
     }
@@ -138,6 +138,11 @@ pub(super) fn suggest(
             "subscribe",
             "订阅 media、visibility 或 tick，空参数停止定时更新",
         ),
+        (
+            "anchor",
+            "弹窗对齐 start / center / end，侧栏停靠 start / end",
+        ),
+        ("togglePanel", "切换本实例的命名面板 · actions"),
         ("request", "动作请求 · actions"),
         (
             "controlMedia",
@@ -169,8 +174,13 @@ pub(super) fn suggest(
     items
 }
 
-fn tags() -> [C; 11] {
+fn tags() -> [C; 12] {
     [
+        C::snippet(
+            "Panel",
+            "<Panel id=\"${1:details}\">${2:}</Panel>$0",
+            "命名弹窗或侧栏根节点",
+        ),
         C::snippet("Row", "<Row gap={8}>${1:}</Row>$0", "横排容器"),
         C::snippet("Column", "<Column gap={8}>${1:}</Column>$0", "竖排容器"),
         C::snippet("List", "<List gap={6}>${1:}</List>$0", "带分隔线列表"),

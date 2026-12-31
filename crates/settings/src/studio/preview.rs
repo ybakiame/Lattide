@@ -219,7 +219,26 @@ impl Preview {
                 };
                 format!("{at}{}", d.error)
             } else {
-                self.log.get()
+                let log = self.log.get();
+                let panel = self.frame.with(|frame| {
+                    let names = frame.as_ref()?.panels;
+                    match self.surface.get() {
+                        1 => names.popup,
+                        2 => names.sidebar,
+                        _ => None,
+                    }
+                });
+                if let Some(panel) = panel {
+                    use lattide_config::widget_data::PanelAnchor;
+                    let edge = match panel.anchor {
+                        PanelAnchor::Start => "左对齐",
+                        PanelAnchor::Center => "居中",
+                        PanelAnchor::End => "右对齐",
+                    };
+                    format!("{log} · {} · {edge}", panel.id.as_str())
+                } else {
+                    log
+                }
             }
         })
         .test_id("tsx-log")

@@ -127,6 +127,28 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 - `positionMs` 和 `durationMs` 使用相对开始时间的毫秒数。无有效范围时均为 `null`。播放中由宿主按系统时间线、更新时间和速率估算，暂停时停止推进。
 - 根据 `canPrevious`、`canToggle`、`canNext` 决定显示哪些按钮。通过 `onPress={() => controlMedia("toggle")}` 请求播放或暂停，另有 `"previous"` 与 `"next"`。与 `request` 共用单次手势限额，无需 `actions`。桌面只操作当前 Windows 媒体会话，会话、曲目或能力变化会使旧请求失效。指令没有同步回执，界面以接下来的快照为准。
 
+### 命名面板与锚点
+
+可以给弹窗和侧栏各声明一个 `Panel` 根节点。下面的入口用两个独立的顶栏按钮按名称切换视图。需要在清单中声明 `actions` 并获得授权。
+
+```tsx
+export default function Widget({ ui, surface, togglePanel, data }: WidgetContext) {
+    const { Panel, Row, Button, Heading, Label } = ui
+    if (surface === "bar") return <Row>
+        <Button id="clock" onPress={() => togglePanel("time")}>时钟</Button>
+        <Button id="date" onPress={() => togglePanel("day")}>日期</Button>
+    </Row>
+    if (surface === "popup")
+        return <Panel id="time" anchor="end"><Heading>{data.time}</Heading></Panel>
+    return <Panel id="day" anchor="start"><Label>{data.date}</Label></Panel>
+}
+```
+
+- `id` 在当前实例的两处视图中唯一。使用 1–24 个小写字母、数字、短横线或下划线，以字母开头。面板需要包含内容，不可嵌套或放在顶栏。
+- 弹窗的 `start`、`center`、`end` 分别对齐入口左边、中线、右边，默认居中。侧栏的 `start` 和 `end` 分别停靠在工作区左侧和右侧，默认靠右。宿主会在顶栏所在屏幕的可用范围内定位。
+- `togglePanel(id)` 按本帧声明解析，和 `request`、`controlMedia` 共用一次手势的动作额度。工作台和命令行不会打开系统窗口。使用系统配置的左键弹窗、右键侧栏与悬停无需额外申请 `actions`。
+- 工作台预览日志显示名称与对齐方式。CLI 返回的 `panels` 记录命名视图。事件可以使用 `"surface":"panel:time"` 指定目标，或在 visibility 事件中传入 `"panel":"panel:day"`。脚本内的 `surface` 和 `data.panel` 仍使用物理视图名。
+
 ### 悬停预览与点击固定
 
 在工程的 `manifest.toml` 顶层声明 `hover_popup = true`。默认关闭。实例需要已授权运行，左键动作设为弹窗，并返回非空的 `popup` 视图。纯悬停只会改变面板可见性，不会派发点击事件或授予媒体控制手势。
