@@ -1,9 +1,12 @@
 # Run in a dedicated PowerShell 7 process alongside the desktop manager.
 # Never trigger lock, sleep, input, activation or a workspace change.
-param([ValidateRange(1,604800)][int]$Seconds=28800)
+param([ValidateRange(1,604800)][int]$Seconds=28800,
+      [string]$Bin="$env:LOCALAPPDATA\Programs\Lattide")
 $ErrorActionPreference='Stop'
 $inspect=Join-Path $PSScriptRoot 'inspect-desktop.ps1'
-$null=& $inspect
+. "$PSScriptRoot/display-state.ps1"
+$previousPrimary=$null
+$primaryRef=[ref]$previousPrimary
 $ctrl=[LattideInspection]::FindWindowEx([IntPtr](-3),[IntPtr]::Zero,'Lattide.Manager.1','')
 $manager=Get-Process -Id ([LattideInspection]::Owner($ctrl))
 $null=$manager.Handle
@@ -14,8 +17,9 @@ function Read-LattideSnapshot([string]$kind,[datetime]$at){
         Time=$at.ToString('o'); Event=$kind; Manager=$manager.Id
         Workspace=$null; Warning=$null; QuitKeyPublished=$null
         Windows=$null; Onscreen=$null; Offscreen=$null; Cloaked=$null; Unknown=$null; Hung=$null
-        LastHealthEvent=$null; LastHealthTime=$null
+        LastHealthEvent=$null; LastHealthTime=$null; PrimaryChanged=$null
     }
+    $row+=New-LattideDisplayFields
     if($kind -in 'Start','Sample','Check','End' -and !$manager.HasExited){
         try {
             if([LattideInspection]::Owner($ctrl) -ne $manager.Id){throw 'Controller changed'}
@@ -23,6 +27,7 @@ function Read-LattideSnapshot([string]$kind,[datetime]$at){
             $row.Workspace=$state -band 15
             $row.Warning=[bool]($state -band 32)
             $row.QuitKeyPublished=[LattideInspection]::GetProp($ctrl,'lattide.key.81') -ne [IntPtr]::Zero
+            Read-LattideDisplays $manager $Bin $row $primaryRef
             $windows=@(& $inspect 3>&1)
             if(@($windows|Where-Object {$_ -is [System.Management.Automation.WarningRecord] -and $_.Message -ne 'Effects paused'}).Count){throw 'Incomplete inspection'}
             $windows=@($windows|Where-Object {$_ -isnot [System.Management.Automation.WarningRecord]})
@@ -44,6 +49,7 @@ function Read-LattideSnapshot([string]$kind,[datetime]$at){
 try {
     Register-ObjectEvent ([Microsoft.Win32.SystemEvents]) SessionSwitch -SourceIdentifier "$source.session"
     Register-ObjectEvent ([Microsoft.Win32.SystemEvents]) PowerModeChanged -SourceIdentifier "$source.power"
+    Register-ObjectEvent ([Microsoft.Win32.SystemEvents]) DisplaySettingsChanged -SourceIdentifier "$source.display"
     Register-ObjectEvent $manager Exited -SourceIdentifier "$source.exit"
     $manager.EnableRaisingEvents=$true
     Read-LattideSnapshot Start (Get-Date)
@@ -58,9 +64,10 @@ try {
             Remove-Event -EventIdentifier $e.EventIdentifier
             $kind=if($e.SourceIdentifier -eq "$source.session"){[string]$e.SourceEventArgs.Reason}
                   elseif($e.SourceIdentifier -eq "$source.power"){[string]$e.SourceEventArgs.Mode}
-            if($kind -in 'SessionLock','SessionUnlock','Suspend','Resume'){
+                  elseif($e.SourceIdentifier -eq "$source.display"){'DisplaySettingsChanged'}
+            if($kind -in 'SessionLock','SessionUnlock','Suspend','Resume','DisplaySettingsChanged'){
                 Read-LattideSnapshot $kind $e.TimeGenerated
-                $check=if($kind -in 'Resume','SessionUnlock'){[datetime]::UtcNow.AddSeconds(5)}
+                $check=if($kind -in 'Resume','SessionUnlock','DisplaySettingsChanged'){[datetime]::UtcNow.AddSeconds(5)}
             }
         }
         if($check -and [datetime]::UtcNow -ge $check){

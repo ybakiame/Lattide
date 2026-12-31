@@ -14,9 +14,13 @@ function Wait-Event([int]$Timeout){
         }
         $null=New-Event -SourceIdentifier $id -EventArguments @($null,$argsObject)
     }
+    $null=New-Event -SourceIdentifier "$source.display" -EventArguments @($null,[EventArgs]::Empty)
 }
 $rows=@(& "$PSScriptRoot/watch-resume.ps1" -Seconds 8)
-if(($rows.Event -join ',') -ne 'Start,SessionLock,Suspend,Resume,SessionUnlock,Check,End'){throw "Unexpected events $($rows.Event)"}
-if($rows[5].Workspace -notin 1..9 -or !$rows[5].QuitKeyPublished){throw 'Controller not ready'}
+if(($rows.Event -join ',') -ne 'Start,SessionLock,Suspend,Resume,SessionUnlock,DisplaySettingsChanged,Check,End'){throw "Unexpected events $($rows.Event)"}
+$settled=$rows[6]
+if(!$settled.LayoutReady -or $settled.Displays -lt 1 -or $settled.BarErrors -ne 0 -or
+   $settled.PrimaryChanged -ne $false){throw 'Displays did not settle'}
+if($settled.Workspace -notin 1..9 -or !$settled.QuitKeyPublished){throw 'Controller not ready'}
 if(@(Get-EventSubscriber|Where-Object SourceIdentifier -like 'Lattide.*').Count){throw 'Leaked subscription'}
-'PASS synthetic lock, suspend, resume, unlock, settled snapshot and cleanup'
+'PASS synthetic lock, suspend, resume, unlock, display change, settled snapshot and cleanup'

@@ -1,28 +1,7 @@
 # Inspect only Lattide's own recovery records. Never move, activate or message clients.
 param([switch]$LayoutOnly)
 $ErrorActionPreference='Stop'
-if(!('LattideInspection' -as [type])){
-Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class LattideInspection {
- [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left,top,right,bottom; }
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string name);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string key);
- [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint process);
- [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect bounds);
- [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
- [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
- [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
- [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
- [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
- [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
- [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h,out uint color,out byte alpha,out uint flags);
- public static uint Owner(IntPtr h){uint pid; GetWindowThreadProcessId(h,out pid);return pid;}
- public static int Alpha(IntPtr h){uint color,flags;byte a;return GetLayeredWindowAttributes(h,out color,out a,out flags) && (flags&2)!=0 ? a : -1;}
-}
-'@
-}
+. "$PSScriptRoot/inspection.ps1"
 # IsWindowVisible checks style flags only. DWM can cloak a window whose
 # coordinates and WS_VISIBLE flag still suggest it is on this desktop.
 if(!('LattideCloak' -as [type])){
