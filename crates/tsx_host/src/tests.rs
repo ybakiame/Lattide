@@ -259,7 +259,7 @@ fn subscriptions_restore_only_valid_state_and_never_grant_actions() {
         let frame = &results[i];
         assert_eq!(
             frame["subscriptions"],
-            json!({"media":true,"visibility":true,"tick":false})
+            json!({"media":true,"visibility":true,"tick":false,"desktop":false})
         );
         assert!(frame.get("action").is_none() && frame.get("media_command").is_none());
         for surface in ["bar", "popup", "sidebar"] {
@@ -352,6 +352,23 @@ fn slider_commits_once_and_cannot_trigger_actions_or_retarget() {
         assert!(frame.get("action").is_none() && frame.get("media_command").is_none());
     }
     assert!(frames[5]["error"].is_string());
+}
+
+#[test]
+fn desktop_and_media_receipts_are_read_only_and_not_gestures() {
+    let code = r#"export default ({ui,subscribe,data,request,controlMedia})=>{
+        subscribe("desktop");
+        const {desktop,mediaResult}=data;
+        if (![desktop,desktop.active,desktop.workspaces,desktop.workspaces[0],mediaResult,mediaResult.command].every(Object.isFrozen)) throw Error("mutable");
+        request("overview");controlMedia("next");
+        return ui.Label({children:desktop.workspaces[0].name+mediaResult.status})
+    }"#;
+    let mut input = request("desktop", "bar", 0);
+    input["data"] = json!({"desktop":{"active":{"rows":1},"workspaces":[{"name":"two"}]},"mediaResult":{"status":"stale","command":{"volume":14}}});
+    let out = run(&[json!({"module":code}), input]);
+    assert_eq!(out[1]["bar"][0]["text"], "twostale");
+    assert_eq!(out[1]["subscriptions"]["desktop"], true);
+    assert!(out[1].get("action").is_none() && out[1].get("media_command").is_none());
 }
 
 #[test]

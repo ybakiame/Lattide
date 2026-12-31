@@ -69,7 +69,8 @@ impl Engine {
         let interactive = match req.event.as_str() {
             "button" if req.button > 0 => true,
             "click" | "right" | "middle" | "scroll_up" | "scroll_down" if req.button == 0 => true,
-            "init" | "tick" | "render" | "media" | "visibility" | "slider" | "resume"
+            "init" | "tick" | "render" | "media" | "desktop" | "visibility" | "slider"
+            | "resume"
                 if req.button == 0 =>
             {
                 false

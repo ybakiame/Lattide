@@ -139,9 +139,9 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
         target_panel = id;
     }
     function subscribe(...events) {
-        subscriptions ??= { tick: false, media: false, visibility: false };
+        subscriptions ??= { tick: false, media: false, visibility: false, desktop: false };
         for (const name of events) {
-            if (name !== "tick" && name !== "media" && name !== "visibility")
+            if (name !== "tick" && name !== "media" && name !== "visibility" && name !== "desktop")
                 throw Error("未知订阅事件");
             subscriptions[name] = true;
         }
@@ -168,6 +168,16 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
         media_command = command;
     }
     if (data.player) freeze(data.player);
+    if (data.desktop) {
+        for (const space of data.desktop.workspaces) freeze(space);
+        freeze(data.desktop.workspaces);
+        if (data.desktop.active) freeze(data.desktop.active);
+        freeze(data.desktop);
+    }
+    if (data.mediaResult) {
+        freeze(data.mediaResult.command);
+        freeze(data.mediaResult);
+    }
     const buttonId = event === "button" ? target ?? null : null;
     const slider = event === "slider" ? freeze(change) : null;
     const snapshot = freeze({...data, event, button, buttonId, slider});

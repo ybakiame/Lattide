@@ -84,6 +84,64 @@ pub struct Subscriptions {
     pub tick: bool,
     pub media: bool,
     pub visibility: bool,
+    #[serde(default)]
+    pub desktop: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VolumeStatus {
+    Ready,
+    Inactive,
+    Ambiguous,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaStatus {
+    Accepted,
+    Rejected,
+    Stale,
+    Unavailable,
+    Failed,
+    Busy,
+    Superseded,
+    Timeout,
+}
+
+/// Only the instance that submitted this gesture receives its result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaResult {
+    pub command: MediaCommand,
+    pub status: MediaStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceInfo {
+    pub index: usize,
+    pub name: String,
+    pub windows: usize,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowInfo {
+    pub column: Option<usize>,
+    pub row: Option<usize>,
+    pub rows: usize,
+    pub tabbed: bool,
+    pub expanded: bool,
+    pub floating: bool,
+    pub minimized: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopInfo {
+    pub workspaces: Vec<WorkspaceInfo>,
+    pub active: Option<WindowInfo>,
+    pub paused: bool,
 }
 
 /// Native identity stays in the broker. The generation only travels with local requests.
@@ -98,6 +156,8 @@ pub struct PlayerSnapshot {
     pub can_next: bool,
     pub can_seek: bool,
     pub volume: Option<u8>,
+    pub volume_status: Option<VolumeStatus>,
+    pub default_output: Option<bool>,
     pub position_ms: Option<u64>,
     pub duration_ms: Option<u64>,
     #[serde(skip)]
@@ -143,6 +203,9 @@ pub struct Data {
     pub media: String,
     pub preview: bool,
     pub player: Option<PlayerSnapshot>,
+    #[serde(rename = "mediaResult")]
+    pub media_result: Option<MediaResult>,
+    pub desktop: Option<DesktopInfo>,
     pub panel: Option<String>,
     pub event: String,
     pub button: u16,
@@ -164,6 +227,32 @@ impl Data {
             status: "running".into(),
             script: "42".into(),
             workspace: 1,
+            desktop: Some(DesktopInfo {
+                paused: false,
+                workspaces: vec![
+                    WorkspaceInfo {
+                        index: 1,
+                        name: "工作".into(),
+                        windows: 3,
+                        current: true,
+                    },
+                    WorkspaceInfo {
+                        index: 2,
+                        name: String::new(),
+                        windows: 0,
+                        current: false,
+                    },
+                ],
+                active: Some(WindowInfo {
+                    column: Some(1),
+                    row: Some(1),
+                    rows: 2,
+                    tabbed: true,
+                    expanded: false,
+                    minimized: false,
+                    floating: false,
+                }),
+            }),
             windows: 3,
             clock: "09:41".into(),
             time: "09:41:28".into(),
@@ -183,6 +272,8 @@ impl Data {
                 can_next: true,
                 can_seek: true,
                 volume: Some(35),
+                volume_status: Some(VolumeStatus::Ready),
+                default_output: Some(true),
                 position_ms: Some(72_000),
                 duration_ms: Some(226_000),
                 generation: 0,
@@ -262,6 +353,7 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
         d.title.clone_from(&input.title);
         d.workspace = input.workspace;
         d.windows = input.windows;
+        d.desktop.clone_from(&input.desktop);
     }
     if project.permissions.contains(&System) {
         d.cpu.clone_from(&input.cpu);
@@ -275,6 +367,14 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
             && let Some(t) = &mut d.player
         {
             t.volume = None;
+            t.volume_status = None;
+            t.default_output = None;
+        }
+        if project.permissions.contains(&MediaControl) {
+            d.media_result = input.media_result.filter(|result| {
+                !matches!(result.command, MediaCommand::Volume(_))
+                    || project.permissions.contains(&MediaVolume)
+            });
         }
     }
     if project.permissions.contains(&Feed) {
