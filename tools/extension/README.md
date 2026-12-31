@@ -16,7 +16,17 @@ cargo build --locked --workspace
 
 ## 外部编辑器
 
-将可执行文件目录加入 PATH 后，可在 VS Code 的任务中用 `process` 类型启动 `lattide-ext`，参数为 `["check", "${workspaceFolder}"]` 或 `["render", "${workspaceFolder}"]`。将扩展目录作为工作区根目录。渲染建议手动触发。
+用「听见」练习时先复制工程，以下命令从仓库根目录运行。
+
+~~~sh
+cp -R tools/extension/examples/now-playing .tmp/listen
+./target/debug/lattide-ext vscode .tmp/listen
+code .tmp/listen/Lattide.code-workspace
+~~~
+
+命令生成工作区文件、`tsconfig.json` 和 `lattide.d.ts`。已有文件内容不同就停止，不覆盖个人配置。三者均无需打包。工作区任务记录本机 CLI 的绝对路径，移动工具后请更新任务路径，或备份并移走工作区文件后重新生成。
+
+在 VS Code 按 Ctrl+Shift+B 运行「检查」，从「问题」面板跳转到报错文件。通过「运行任务」选择「编译」「模拟预览」「交互预览」或「监听与交互」。预览只对可信工程手动运行。交互任务可在终端逐行输入下文的 JSON 事件。任务读取已保存的文件，使用模拟数据，不授予桌面权限。编辑器类型检查由 TypeScript 提供。
 
 - `check` 显示构建摘要。`compile` 成功时标准输出为单行 JSON，含 `extension`（id、version、revision、permissions，可选 hover_popup）和编译后的 `module`。失败返回非零退出码，标准输出含 `error`、`file`、`line`、`column`。语法错误行列从 1 起，列按 UTF-16 计数。缺少定位信息时使用首行首列。
 - `render` 和 `preview` 输出顶栏、弹窗和侧栏的首帧 JSON 节点，使用模拟数据和默认参数。**只对可信源码执行。** QuickJS 独立进程使用当前用户权限，没有系统级权限沙箱。预览不会执行桌面动作。
@@ -70,3 +80,9 @@ cargo build --locked --workspace
 ## 验证
 
 构建工作区后，运行 `cargo test --locked -p lattide-ext -- --include-ignored` 覆盖真实宿主往返。
+
+## 回收安装快照
+
+保存并关闭编辑中的草稿后，运行 `lattide-ext prune <主配置文件路径>` 列出可回收的安装快照。检查路径，确认后追加 `--apply` 才会删除。命令与配置写入共用目录锁。检查范围包括同一目录的其他 TOML 配置。请勿让目录外的配置共用这个快照根目录。
+
+仅回收宿主管理且无引用的完整快照。手工添加的文件、内容差异、缺失的管理标记或链接会阻止清理。作者工程和 CLI 解包目录请自行保管。
