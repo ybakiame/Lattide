@@ -151,7 +151,7 @@ impl Manager {
                     .insert(id, life.identity.remove(&id).unwrap());
                 life.forget(id, desk, false);
                 let mut client = src.clients.remove(&id).unwrap();
-                client.desktop_resumed(Instant::now());
+                client.display_reconnected(from.dpi, to.dpi);
                 self.clients.insert(id, client);
                 src.pending_focus = None;
                 src.handoff.cancel();

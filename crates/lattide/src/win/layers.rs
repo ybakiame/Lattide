@@ -343,6 +343,7 @@ pub struct Client {
     preserve_caption: bool,
     native_corners: bool,
     resumed_at: Option<Instant>,
+    reconnect_dpi: Option<u32>,
     hidden: bool,
     reveal: Reveal,
     settling: Option<Instant>,
@@ -376,6 +377,7 @@ impl Client {
             preserve_caption: false,
             native_corners: o.layered,
             resumed_at: None,
+            reconnect_dpi: None,
             hidden: false,
             reveal: Reveal::Idle,
             settling: None,
@@ -457,14 +459,41 @@ impl Client {
         // A queued move may not yet be visible in GetWindowRect. On a
         // reversal, enqueue the new target even if it matches the live rect.
         let moved = f.rect != self.last.rect;
-        if (moved || refresh)
+        let reconnect = !hidden && !offscreen && self.reconnect_dpi.is_some();
+        if (moved || refresh || reconnect)
             && let Some(actual) = rect(h)
-            && (moved || actual != f.rect)
         {
-            if f.rect[2..] != actual[2..] {
+            // Windows can restore a minimized HWND directly to the original
+            // pixels and DPI while its embedded view still uses the fallback
+            // scale. Only force a size event when layout won't provide one.
+            let reflow = if reconnect {
+                self.reconnect_dpi.take().filter(|&dpi| {
+                    actual == plan.frame.rect
+                        && actual == f.rect
+                        && unsafe {
+                            GetDpiForWindow(h) == dpi
+                                && GetAwarenessFromDpiAwarenessContext(
+                                    GetWindowDpiAwarenessContext(h),
+                                ) == DPI_AWARENESS_PER_MONITOR_AWARE
+                        }
+                })
+            } else {
+                None
+            };
+            if reflow.is_some() || f.rect[2..] != actual[2..] {
                 corners::clear(h);
             }
-            position(h, f.rect);
+            if let Some(dpi) = reflow {
+                // Queue both moves together, without activation or a timer.
+                let mut smaller = actual;
+                smaller[3] -= ((4 * dpi + 48) / 96) as i32;
+                if smaller[3] > 0 && position(h, smaller) {
+                    self.settling = Some(now);
+                }
+            }
+            if reflow.is_some() || moved || actual != f.rect {
+                position(h, f.rect);
+            }
         }
         if self.caps.opacity && f.alpha != self.last.alpha && !opacity(h, f.alpha) {
             self.caps.opacity = false;
@@ -650,7 +679,13 @@ impl Client {
         self.reveal = Reveal::Deferred;
     }
 
+    pub fn display_reconnected(&mut self, from: i32, to: i32) {
+        self.desktop_resumed(Instant::now());
+        self.reconnect_dpi = (from != to).then_some(to as u32);
+    }
+
     pub fn desktop_resumed(&mut self, now: Instant) {
+        self.reconnect_dpi = None;
         self.suspend();
         self.settling = None;
         self.request_reveal();
