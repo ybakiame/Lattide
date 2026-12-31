@@ -55,9 +55,10 @@ impl Health {
             GetProcessTimes(h, &mut start, &mut end, &mut kernel, &mut user);
             let ticks =
                 |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-            let _ = writeln!(
-                f,
-                "{epoch},{},{},{event},{windows},{},{handles},{},{},{}",
+            // Build the whole row before appending so an interrupted process
+            // cannot leave a sequence of separately written fields behind.
+            let row = format!(
+                "{epoch},{},{},{event},{windows},{},{handles},{},{},{}\n",
                 std::process::id(),
                 self.start.elapsed().as_secs(),
                 mem.WorkingSetSize,
@@ -65,6 +66,7 @@ impl Health {
                 GetGuiResources(h, GR_USEROBJECTS),
                 (ticks(kernel) + ticks(user)) / 10000
             );
+            let _ = f.write_all(row.as_bytes());
         }
     }
 }

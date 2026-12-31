@@ -8,24 +8,20 @@ $ErrorActionPreference='Stop'
 $index=@{}
 $segment=0
 $prev=$null
-$previous=[IO.Path]::ChangeExtension($Health,'previous.csv')
-foreach($path in @($previous,$Health)){
-    if($path -eq $previous -and !(Test-Path -LiteralPath $path)){continue}
-    foreach($row in (Import-Csv -LiteralPath $path)){
-        if($row.cpu_ms -notmatch '^\d+$'){continue}
-        $time=[long]$row.unix
-        $gap=$time-[long]$prev.unix
-        $age=[long]$row.uptime_s-[long]$prev.uptime_s
-        if(!$prev -or $prev.pid -ne $row.pid -or $prev.event -eq 'stop' -or
-           $row.event -eq 'resume' -or $gap -lt 0 -or $gap -gt 330 -or
-           $age -lt 0 -or $age -gt 330 -or [Math]::Abs($gap-$age) -gt 2){
-            $segment++
-        }
-        $row | Add-Member NoteProperty Segment $segment
-        $key="$($row.pid)/$([Math]::Floor($time/300))"
-        $index[$key]+=@($row)
-        $prev=$row
+if(!(Test-Path -LiteralPath $Health)){throw "No desktop samples yet: $Health"}
+foreach($row in (& "$PSScriptRoot/read-health.ps1" -Path $Health)){
+    $time=[long]$row.unix
+    $gap=$time-[long]$prev.unix
+    $age=[long]$row.uptime_s-[long]$prev.uptime_s
+    if(!$prev -or $prev.pid -ne $row.pid -or $prev.event -eq 'stop' -or
+       $row.event -eq 'resume' -or $gap -lt 0 -or $gap -gt 330 -or
+       $age -lt 0 -or $age -gt 330 -or [Math]::Abs($gap-$age) -gt 2){
+        $segment++
     }
+    $row | Add-Member NoteProperty Segment $segment
+    $key="$($row.pid)/$([Math]::Floor($time/300))"
+    $index[$key]+=@($row)
+    $prev=$row
 }
 $groups=@{}
 $skipped=0

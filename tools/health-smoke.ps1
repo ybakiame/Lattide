@@ -33,6 +33,18 @@ try{
     if($none.Count){throw 'empty interval'}
     $short=@(& "$PSScriptRoot/health.ps1" -Path $file -Since ([DateTimeOffset]::FromUnixTimeSeconds(390300)))
     if($short[0].EightHoursSampled -or $short[0].LongestContinuousSeconds -ne 28500){throw 'out-of-range samples counted'}
+    $gapFile=Join-Path $dir 'gap.csv'
+    $zeros=([string][char]0)*60
+    $header,'100,11,0,sample,5,1234,10,2,1,20',"${zeros}500,12,0,sample,2,1234,10,2,1,20" |
+        Set-Content $gapFile -Encoding Ascii
+    $gap=@(& "$PSScriptRoot/health.ps1" -Path $gapFile -History)
+    if($gap.Count -ne 2 -or $gap[1].ManagerPid -ne 12 -or $gap[1].LongestContinuousSeconds -ne 0){throw 'padded restart'}
+    "6${zeros}00,12,100,sample,2,1234,10,2,1,30" | Add-Content $gapFile -Encoding Ascii
+    try{
+        & "$PSScriptRoot/health.ps1" -Path $gapFile | Out-Null
+        throw 'embedded corruption accepted'
+    }catch{if($_.Exception.Message -notlike 'Invalid health record*'){throw}}
+    'PASS interrupted append before restart and rejected embedded corruption'
     $weekFile=Join-Path $dir 'trial.csv'
     $day=[datetime]::Today.AddDays(-4)
     $midnight=([DateTimeOffset]$day.AddDays(1)).ToUnixTimeSeconds()

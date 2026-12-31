@@ -15,14 +15,7 @@ try {
     throw
 }
 # Keep the order across rotation, including any intervening exit or restart.
-$previous=[IO.Path]::ChangeExtension($Path,'previous.csv')
-$rows=@(foreach($file in @($previous,$Path)){
-    if(Test-Path -LiteralPath $file){
-        Import-Csv -LiteralPath $file | Where-Object {
-            $_.unix -match '^\d+$' -and $_.cpu_ms -match '^\d+$'
-        }
-    }
-})
+$rows=@(& "$PSScriptRoot/read-health.ps1" -Path $Path)
 if(!$rows.Count){throw 'No health samples available'}
 $lock=$null
 foreach($e in $events){

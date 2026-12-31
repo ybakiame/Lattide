@@ -73,27 +73,18 @@ function Measure-LattideSession($session,[bool]$latest) {
 $session=New-Object 'System.Collections.Generic.List[object]'
 $matched=$false
 $prior=$null
-$previous=[IO.Path]::ChangeExtension($Path,'previous.csv')
-foreach($file in @($previous,$Path)){
-    if(!(Test-Path -LiteralPath $file)){continue}
-    foreach($row in (Import-Csv -LiteralPath $file)){
-        if($row.cpu_ms -notmatch '^\d+$'){continue}
-        if($row.event -notin 'sample','resume','stop' -or
-            "$($row.unix),$($row.pid),$($row.uptime_s),$($row.windows),$($row.working_set_bytes),$($row.handles),$($row.gdi),$($row.user)" -notmatch '^\d+(,\d+){7}$'){
-            throw "Invalid health record in $file"
+foreach($row in (& "$PSScriptRoot/read-health.ps1" -Path $Path)){
+    if($session.Count -and ($row.pid -ne $session[-1].pid -or $session[-1].event -eq 'stop' -or
+        [long]$row.uptime_s -lt [long]$session[-1].uptime_s -or [long]$row.cpu_ms -lt [long]$session[-1].cpu_ms)){
+        if($matched){
+            if($History){Measure-LattideSession $session $false}
+            else{$prior=Measure-LattideSession $session $false}
         }
-        if($session.Count -and ($row.pid -ne $session[-1].pid -or $session[-1].event -eq 'stop' -or
-            [long]$row.uptime_s -lt [long]$session[-1].uptime_s -or [long]$row.cpu_ms -lt [long]$session[-1].cpu_ms)){
-            if($matched){
-                if($History){Measure-LattideSession $session $false}
-                else{$prior=Measure-LattideSession $session $false}
-            }
-            $matched=$false
-            $session.Clear()
-        }
-        if([long]$row.unix -ge $startUnix -and [long]$row.unix -lt $endUnix){$matched=$true}
-        $session.Add($row)
+        $matched=$false
+        $session.Clear()
     }
+    if([long]$row.unix -ge $startUnix -and [long]$row.unix -lt $endUnix){$matched=$true}
+    $session.Add($row)
 }
 if(!$session.Count){throw 'No complete samples'}
 if($matched){Measure-LattideSession $session $true}
