@@ -1,6 +1,6 @@
 id = "org.lattide.now-playing"
 name = "听见 · 媒体指示器"
-version = "0.5.0"
+version = "0.5.1"
 hover_popup = true
 api = 2
 entry = "index.tsx"

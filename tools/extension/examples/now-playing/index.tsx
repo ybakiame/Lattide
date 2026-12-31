@@ -2,6 +2,24 @@ import { compact, elapsed } from "./format.ts"
 
 type PreviewState = { position?: number; volume?: number }
 
+function feedback(player: WidgetPlayer, result: WidgetMediaResult | null) {
+    switch (result?.status) {
+        case "rejected": return "播放器拒绝了这次操作"
+        case "unavailable": return "当前控制不可用"
+        case "failed": return "操作失败，请重试"
+        case "busy": return "播放器忙，请稍后再试"
+        case "timeout": return "播放器未及时响应"
+        case "stale": return "播放状态已变，请重试"
+    }
+    switch (player.volumeStatus) {
+        case "ambiguous": return "多个会话共享音频，暂不可调"
+        case "inactive": return "音频会话已暂停"
+        case "unavailable": return "未找到可调的音频会话"
+    }
+    if (player.durationMs === null) return "播放器未提供进度"
+    return player.defaultOutput === false ? "正在使用其他输出设备" : ""
+}
+
 export default function NowPlaying({ data, state, surface, ui, subscribe, controlMedia }: WidgetContext<PreviewState>) {
     const { Panel, Row, Column, Icon, Heading, Label, Progress, Button, Cover, Slider } = ui
     subscribe("media", "visibility")
@@ -48,6 +66,7 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
         </Row>
         : null
 
+    const note = feedback(player, data.mediaResult)
     const metadata = <Column gap={4}>
         <Heading truncate>{title}</Heading>
         {artist.length > 0 && <Label truncate>{artist}</Label>}
@@ -71,5 +90,6 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
         {timing}
         {transport}
         {mixer}
+        {note.length > 0 && <Label truncate>{note}</Label>}
     </Column>)
 }
