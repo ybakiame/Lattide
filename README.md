@@ -182,6 +182,10 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 
 桌面模式每五分钟将本地资源计数写入 `%LOCALAPPDATA%\Lattide\health.csv`，其中不包含窗口标题。
 
+在源码目录用 PowerShell 7 运行 `./tools/watch-resume.ps1`，可在解锁、唤醒或显示设置变化后等待 5 秒，检查多屏布局是否与系统显示器一致（`LayoutReady`）、主屏有无变化（`PrimaryChanged`），以及可见顶栏是否重复、越界或缩放不符（`BarErrors`）。全屏应用可以隐藏所在屏幕的顶栏。脚本不触发锁屏、休眠或显示设置变化。
+
+用 `./tools/watch-resources.ps1 | Export-Csv resources.csv -NoTypeInformation` 采样后，运行 `./tools/resource-report.ps1 -Resources resources.csv` 按分辨率、DPI、窗口、可见顶栏和扩展宿主数量比较资源变化。报告中的 `HealthWindows` 取自最近的健康记录，`LayoutWindows` 是采样时当前虚拟桌面的跨屏窗口总数。两个采样脚本默认观察 8 小时，支持 `-Seconds` 指定时长，若安装在其他目录可用 `-Bin` 指定程序目录。
+
 ## 从源码构建
 
 设置程序使用 `nsh 0.11.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin`。
