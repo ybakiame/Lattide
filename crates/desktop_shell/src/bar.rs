@@ -112,7 +112,7 @@ struct BarState {
     tracking: Cell<bool>,
     wheel: Cell<Option<(lattide_config::WidgetId, i32)>>,
     actions: RefCell<VecDeque<Action>>,
-    player: RefCell<Option<crate::media::Player>>,
+    player: RefCell<Option<crate::media::Subscription>>,
     volume: RefCell<Option<(crate::audio::Audio, crate::audio::VolumeWheel)>>,
 }
 impl BarState {

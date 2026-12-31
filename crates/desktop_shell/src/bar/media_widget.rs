@@ -1,6 +1,6 @@
 //! Media controls share the layout slot used for hit-testing.
 use super::*;
-use crate::media::Player;
+use crate::media::Subscription;
 
 impl BarState {
     pub(super) fn snapshot(&self, enabled: bool, wake: &crate::widget::tsx::Wake) -> Option<Track> {
@@ -10,12 +10,12 @@ impl BarState {
             return None;
         }
         if player.is_none() {
-            *player = Player::start(wake.clone());
+            *player = Subscription::start(wake.clone());
         }
-        player.as_ref().and_then(Player::snapshot)
+        player.as_ref()?.snapshot()
     }
     pub(super) fn watch_volume(&self, enabled: bool) {
-        if let Some(player) = self.player.borrow().as_ref() {
+        if let Some(player) = self.player.borrow_mut().as_mut() {
             player.watch_volume(enabled);
         }
     }
@@ -35,7 +35,7 @@ impl BarState {
     ) -> crate::media::Ticket {
         self.player.borrow().as_ref().map_or_else(
             || crate::media::Ticket::unavailable(command),
-            |p| p.control_scoped(generation, command, Some(std::sync::Arc::downgrade(scope))),
+            |p| p.control(generation, command, scope),
         )
     }
 }

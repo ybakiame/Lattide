@@ -5,8 +5,10 @@ use lattide_config::widget_data::{MediaStatus, PlayerSnapshot, VolumeStatus};
 mod artwork;
 mod mixer;
 mod receipt;
+mod shared;
 use receipt::Command;
 pub(super) use receipt::Ticket;
+pub(super) use shared::Subscription;
 use std::{
     sync::{
         Arc, Mutex, Weak,
@@ -355,18 +357,10 @@ impl Player {
         select: impl Fn(&Manager) -> Option<Session> + Send + 'static,
         notify: crate::widget::tsx::Wake,
     ) -> Option<Self> {
-        let latest = Arc::new(Mutex::new(None));
-        let state = latest.clone();
-        let (tx, rx) = mpsc::sync_channel(8);
-        let inbox = Arc::new(Inbox {
-            tx,
-            dirty: AtomicBool::new(false),
-            artwork_changed: AtomicBool::new(false),
-            volume: AtomicBool::new(false),
-            adjustments: Mutex::default(),
-        });
-        let weak = Arc::downgrade(&inbox);
-        let signal = notify.clone();
+        let (player, rx) = Self::channel(notify);
+        let weak = Arc::downgrade(&player.inbox);
+        let signal = player.notify.clone();
+        let state = player.latest.clone();
         std::thread::Builder::new()
             .name("lattide-media".into())
             .spawn(move || {
@@ -377,12 +371,26 @@ impl Player {
                 unsafe { RoUninitialize() };
             })
             .ok()?;
-        Some(Self {
-            latest,
-            inbox,
-            notify,
-            art: None,
-        })
+        Some(player)
+    }
+    fn channel(notify: crate::widget::tsx::Wake) -> (Self, mpsc::Receiver<Message>) {
+        let (tx, rx) = mpsc::sync_channel(8);
+        let inbox = Arc::new(Inbox {
+            tx,
+            dirty: AtomicBool::new(false),
+            artwork_changed: AtomicBool::new(false),
+            volume: AtomicBool::new(false),
+            adjustments: Mutex::default(),
+        });
+        (
+            Self {
+                latest: Arc::default(),
+                inbox,
+                notify,
+                art: None,
+            },
+            rx,
+        )
     }
     pub fn cover(&mut self, generation: u64) -> Option<Cover> {
         let track = self
