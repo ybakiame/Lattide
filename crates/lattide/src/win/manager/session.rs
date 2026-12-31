@@ -74,18 +74,17 @@ fn groups(config: &Config) -> u64 {
 }
 
 impl Store {
-    pub(super) fn open() -> Option<Self> {
+    pub(super) fn open(path: &std::path::Path) -> Option<Self> {
         let mut session = 0;
         if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
             return None;
         }
         let root = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Lattide/layouts");
-        let config = lattide_config::path();
-        let key = fingerprint(config.canonicalize().unwrap_or(config));
+        let key = fingerprint(path.canonicalize().unwrap_or_else(|_| path.to_owned()));
         Some(Self::read(root.join(format!("{session}-{key:016x}.json"))))
     }
 
-    fn read(path: PathBuf) -> Self {
+    pub(super) fn read(path: PathBuf) -> Self {
         let load = || -> Option<File> {
             let mut bytes = Vec::new();
             fs::File::open(&path)
@@ -204,7 +203,7 @@ impl Manager {
         if !saved.matches(id)
             || !manageable(h, true)
             || fullscreen(h)
-            || !primary(h)
+            || !self.display.contains(h)
             || !self.desktops.belongs_here(id)
             || self.clients.contains_key(&id)
         {
@@ -219,9 +218,9 @@ impl Manager {
         {
             return None;
         }
-        let original = self.guard.attach(id).ok()?;
+        let original = self.guard.borrow_mut().attach(id).ok()?;
         if !saved.matches(id) || !original.valid() {
-            self.guard.release(original);
+            self.guard.borrow_mut().release(original);
             return None;
         }
         self.clients.insert(id, Client::new(original, name));

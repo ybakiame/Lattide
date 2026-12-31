@@ -116,12 +116,6 @@ pub fn work() -> Rect {
         [r.left, r.top, r.right - r.left, r.bottom - r.top]
     }
 }
-pub fn primary(h: HWND) -> bool {
-    unsafe {
-        MonitorFromWindow(h, MONITOR_DEFAULTTONULL)
-            == MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)
-    }
-}
 pub fn eligible(h: HWND) -> bool {
     manageable(h, false)
 }

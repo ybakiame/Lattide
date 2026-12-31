@@ -1,6 +1,9 @@
 use super::*;
 mod drag;
 mod navigation;
+mod outputs;
+use display::Display;
+use std::{cell::RefCell, rc::Rc};
 mod session;
 use Action::*;
 use guard::Guard;
@@ -68,6 +71,8 @@ impl PendingFocus {
 }
 
 struct Manager {
+    display: Display,
+    store: Option<bar::Store>,
     pending_focus: Option<PendingFocus>,
     handoff: lattide_workspace::FocusHandoff,
     config: Config,
@@ -80,7 +85,7 @@ struct Manager {
     bar: Option<bar::Bar>,
     suspended: bar::Suspended,
     tabs: tabs::Host,
-    guard: Guard,
+    guard: Rc<RefCell<Guard>>,
     last_fg: usize,
     warning: bool,
     paused: bool,
@@ -88,11 +93,29 @@ struct Manager {
     drag: Option<drag::Drag>,
 }
 impl Manager {
-    fn new(config: Config, desktop: bool) -> Result<Self, String> {
-        Ok(Self {
+    fn fixture(config: Config) -> Result<Self, String> {
+        Ok(Self::on_display(
+            config,
+            false,
+            Display::all()?.remove(0),
+            Rc::new(RefCell::new(Guard::start()?)),
+        ))
+    }
+    fn on_display(
+        config: Config,
+        desktop: bool,
+        display: Display,
+        guard: Rc<RefCell<Guard>>,
+    ) -> Self {
+        let path = display.config_path();
+        let store = desktop.then(|| bar::Store::open(&path, &config));
+        Self {
+            suspended: store.as_ref().map(bar::Store::initial).unwrap_or_default(),
+            store,
+            display,
             config,
             desk: Desktop::default(),
-            session: desktop.then(session::Store::open).flatten(),
+            session: desktop.then(|| session::Store::open(&path)).flatten(),
             desktops: if desktop {
                 virtual_desktops::Desktops::connect()
             } else {
@@ -102,9 +125,8 @@ impl Manager {
             clients: HashMap::new(),
             life: Default::default(),
             bar: None,
-            suspended: Default::default(),
             tabs: Default::default(),
-            guard: Guard::start()?,
+            guard,
             handoff: Default::default(),
             pending_focus: None,
             last_fg: 0,
@@ -112,7 +134,7 @@ impl Manager {
             paused: false,
             drag: None,
             animate: true,
-        })
+        }
     }
 
     fn suspend_bar(&mut self) {
@@ -144,7 +166,7 @@ impl Manager {
         if let Some(c) = self.clients.remove(&id) {
             self.desktops.forget(id);
             self.life.forget(id, &mut self.desk, !c.original.valid());
-            self.guard.release(c.original);
+            self.guard.borrow_mut().release(c.original);
         }
     }
     fn reconcile(&mut self, ids: Vec<usize>, fg: usize) {
@@ -226,7 +248,7 @@ impl Manager {
                 self.desktops.forget(id);
                 key.resolve(&self.config, &c.name)
             } else {
-                if !primary(h) {
+                if !self.display.contains(h) {
                     continue;
                 }
                 let Some(name) = exe(h) else { continue };
@@ -237,7 +259,7 @@ impl Manager {
                 if rule.floating {
                     continue;
                 }
-                let Ok(o) = self.guard.attach(id) else {
+                let Ok(o) = self.guard.borrow_mut().attach(id) else {
                     continue;
                 };
                 self.clients.insert(id, Client::new(o, name));
@@ -350,57 +372,31 @@ impl Manager {
         }
         self.last_fg = fg;
     }
+    fn configure(&mut self, config: &Config) {
+        if config.column_width != self.config.column_width {
+            self.desktops.set_width(config.column_width);
+            self.desk.set_width(config.column_width);
+        }
+        if config.title_action != self.config.title_action
+            && let Some(bar) = &mut self.bar
+        {
+            bar.dismiss_panel();
+        }
+        self.config = config.clone();
+    }
+
+    fn fullscreen_here(&self) -> bool {
+        let h = unsafe { GetForegroundWindow() };
+        self.display.contains(h) && fullscreen(h)
+    }
+
     fn refresh(
         &mut self,
-        src: &mut String,
         ids: Vec<usize>,
-        server: &mut Server,
+        desktop: Option<windows::core::GUID>,
     ) -> Result<(), String> {
-        if !self.guard.alive() {
-            return Err("恢复进程已退出".into());
-        }
-        match std::fs::read_to_string(lattide_config::path()) {
-            Ok(s) if s != *src => {
-                *src = s;
-                match Config::parse(src).and_then(|c| {
-                    if self.config.shortcuts != c.shortcuts {
-                        server.apply(&c.shortcuts)?;
-                    }
-                    Ok(c)
-                }) {
-                    Ok(c) => {
-                        if c.column_width != self.config.column_width {
-                            self.desktops.set_width(c.column_width);
-                            self.desk.set_width(c.column_width)
-                        }
-                        if c.title_action != self.config.title_action
-                            && let Some(bar) = &mut self.bar
-                        {
-                            bar.dismiss_panel();
-                        }
-                        self.config = c;
-                        self.warning = false;
-                    }
-                    Err(e) => {
-                        self.warning = true;
-                        eprintln!("{e}")
-                    }
-                }
-            }
-            Err(e) => {
-                if !self.warning {
-                    eprintln!("{e}")
-                }
-                self.warning = true;
-                src.clear();
-            }
-            _ => {}
-        }
-        let foreground = unsafe { GetForegroundWindow() } as usize;
-        let switched = self
-            .desktops
-            .detect(foreground, &ids)
-            .is_some_and(|next| self.desktops.switch(next, &mut self.desk, &mut self.life));
+        let switched =
+            desktop.is_some_and(|next| self.desktops.switch(next, &mut self.desk, &mut self.life));
         if switched {
             let now = Instant::now();
             self.reset_desktop(now);
@@ -412,7 +408,7 @@ impl Manager {
                 }
             }
         }
-        let show = self.config.bar && !fullscreen(unsafe { GetForegroundWindow() });
+        let show = self.config.bar && !self.fullscreen_here();
         if !show
             || self
                 .bar
@@ -435,9 +431,9 @@ impl Manager {
         Ok(())
     }
     fn area(&self) -> Rect {
-        let mut area = work();
+        let mut area = self.display.work;
         if self.bar.is_some() {
-            let reserve = bar::reserved(&self.config);
+            let reserve = bar::reserved(&self.config, self.display.dpi);
             area[1] += reserve;
             area[3] -= reserve;
         }
@@ -487,8 +483,8 @@ impl Manager {
         }
         let single = unsafe { GetSystemMetrics(SM_CMONITORS) == 1 };
         let settings = self.config.tabs;
-        let dpi = unsafe { GetDpiForSystem() }.max(96) as i32;
-        let show = !fullscreen(unsafe { GetForegroundWindow() });
+        let dpi = self.display.dpi;
+        let show = !self.fullscreen_here();
         let snapshot = self.desk.snapshot();
         let columns: HashMap<_, _> = snapshot
             .chunk_by(|a, b| (a.workspace, a.column) == (b.workspace, b.column))
@@ -662,7 +658,7 @@ impl Manager {
     fn shell_layout(&mut self) -> lattide_control::Layout {
         let snapshot = self.layout_snapshot();
         if let Some(bar) = &mut self.bar {
-            bar.update(work(), &self.config, &snapshot);
+            bar.update(self.display.work, self.display.dpi, &self.config, &snapshot);
         }
         snapshot
     }
@@ -832,12 +828,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
     {
         eprintln!("{e}");
     }
-    let mut m = Manager::new(config, matches!(scope, scope::Scope::Desktop))?;
-    let mut store = matches!(scope, scope::Scope::Desktop).then(|| {
-        let store = bar::Store::open(&lattide_config::path(), &m.config);
-        m.suspended = store.initial();
-        store
-    });
+    let mut outputs = outputs::Outputs::new(config, matches!(scope, scope::Scope::Desktop))?;
     let mut events = events::Events::new();
     let mut health = if matches!(scope, scope::Scope::Desktop) {
         health::Health::new()
@@ -852,24 +843,25 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
-                    m.save_session();
+                    outputs.save();
                     return Ok(());
                 }
                 if server.subscribe(&msg) {
                     continue;
                 } else if let Some(request) = server.request(&msg) {
-                    let outcome = m.execute(request.operation);
+                    let outcome = outputs.execute(request.operation);
                     request.reply(outcome);
                     due = Instant::now();
                 } else if msg.message == WM_HOTKEY {
                     if let Some((action, label)) = server.action(msg.wParam) {
+                        let m = outputs.target();
                         if m.config.key_echo
                             && let Some(bar) = &mut m.bar
                         {
                             bar.notify(label.to_owned());
                         }
                         if !m.key(action) {
-                            m.save_session();
+                            outputs.save();
                             return Ok(());
                         }
                     }
@@ -881,63 +873,88 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             }
         }
         for (id, start) in events::moves() {
-            m.handle_drag(id, start);
-            due = Instant::now();
-        }
-        if let Some(id) = events::moving() {
-            if !m.moving(id) {
-                m.handle_drag(id, true);
+            if let Some(m) = outputs.owner(id) {
+                m.handle_drag(id, start);
+                due = Instant::now();
             }
-        } else if let Some(drag) = &m.drag
-            && drag.since.elapsed() > Duration::from_secs(2)
-            && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) } >= 0
-        {
-            m.handle_drag(drag.id, false);
-            due = Instant::now();
         }
-        m.preview_drag();
+        let moving = events::moving();
+        for m in &mut outputs.screens {
+            if let Some(id) = moving {
+                if m.clients.contains_key(&id) && !m.moving(id) {
+                    m.handle_drag(id, true);
+                }
+            } else if let Some(drag) = &m.drag
+                && drag.since.elapsed() > Duration::from_secs(2)
+                && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) }
+                    >= 0
+            {
+                m.handle_drag(drag.id, false);
+                due = Instant::now();
+            }
+            m.preview_drag();
+        }
         while let Some(action) = tabs::take() {
-            m.tab_action(action);
-            due = Instant::now();
-        }
-        while let Some(n) = bar::click() {
-            if let Err(e) = m.bar_action(n) {
-                eprintln!("{e}");
+            let (tabs::Action::Select(id)
+            | tabs::Action::Close(id)
+            | tabs::Action::Reorder(id, _)
+            | tabs::Action::Detach(id)) = action;
+            if let Some(m) = outputs.owner(id) {
+                m.tab_action(action);
+                due = Instant::now();
             }
-            due = Instant::now();
         }
-        if let Some(panel) = m.bar.as_mut().and_then(|bar| bar.poll_hover(&m.config)) {
-            if let Err(e) = m.open_panel(panel, true) {
-                eprintln!("{e}");
+        for (i, m) in outputs.screens.iter_mut().enumerate() {
+            while let Some(action) = m.bar.as_ref().and_then(bar::Bar::click) {
+                outputs.active = i;
+                if let Err(e) = m.bar_action(action) {
+                    eprintln!("{e}");
+                }
+                due = Instant::now();
             }
-            due = Instant::now();
+            if let Some(panel) = m.bar.as_mut().and_then(|b| b.poll_hover(&m.config)) {
+                if let Err(e) = m.open_panel(panel, true) {
+                    eprintln!("{e}");
+                }
+                due = Instant::now();
+            }
         }
         let now = Instant::now();
         let refresh = now >= due
             || events.changed()
-            || m.last_fg != unsafe { GetForegroundWindow() } as usize;
+            || outputs.screens[outputs.active].last_fg != unsafe { GetForegroundWindow() } as usize;
         if refresh {
             let resumed = events.resume();
             if events.sleeping {
-                m.suspend_bar();
-                m.drag = None;
+                for m in &mut outputs.screens {
+                    m.suspend_bar();
+                    m.drag = None;
+                }
                 std::thread::sleep(Duration::from_millis(250));
                 due = now;
                 continue;
             }
             if resumed {
-                m.reset_desktop(now);
+                for m in &mut outputs.screens {
+                    m.reset_desktop(now);
+                }
             }
             let Some(ids) = scope.collect() else {
                 return Ok(());
             };
-            m.refresh(&mut src, ids, &mut server)?;
+            outputs.refresh(&mut src, ids, &mut server, now)?;
             if resumed {
-                m.animate = false
+                for m in &mut outputs.screens {
+                    m.animate = false;
+                }
             }
             if let Some(h) = &mut health {
-                h.sample(m.clients.len(), if resumed { "resume" } else { "sample" });
+                h.sample(
+                    outputs.screens.iter().map(|m| m.clients.len()).sum(),
+                    if resumed { "resume" } else { "sample" },
+                );
             }
+            let m = outputs.target();
             let focus = m.active_client();
             let effects = focus.map(|id| {
                 m.life.identity[&id]
@@ -953,40 +970,46 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             );
             due = now + Duration::from_millis(250);
         }
-        if busy || refresh {
-            busy = m.render(now, refresh);
-        }
-        let bar_dirty = m.bar.as_ref().is_some_and(bar::Bar::take_update);
-        if refresh {
-            // Publish the effective row/tab presentation after native sizing.
-            server.publish_layout(m.shell_layout());
-            server.publish_feeds(
-                m.bar
-                    .as_ref()
-                    .map(bar::Bar::feed_status)
-                    .unwrap_or_default(),
-            );
-            server.publish_build(
-                m.bar
-                    .as_ref()
-                    .map(bar::Bar::build_status)
-                    .unwrap_or_default(),
-            );
-        } else if bar_dirty {
-            // A widget reply needs a shell pass, not desktop reconciliation.
-            m.shell_layout();
-        }
-        if (refresh || bar_dirty)
-            && let Some(store) = store.as_mut()
-        {
-            store.sync(&m.config, m.bar.as_ref());
+        let render = busy || refresh;
+        busy = false;
+        for (i, m) in outputs.screens.iter_mut().enumerate() {
+            if render {
+                busy |= m.render(now, refresh);
+            }
+            let dirty = m.bar.as_ref().is_some_and(bar::Bar::take_update);
+            if !refresh && !dirty {
+                continue;
+            }
+            let layout = m.shell_layout();
+            if refresh && i == outputs.active {
+                server.publish_layout(layout);
+                server.publish_feeds(
+                    m.bar
+                        .as_ref()
+                        .map(bar::Bar::feed_status)
+                        .unwrap_or_default(),
+                );
+                server.publish_build(
+                    m.bar
+                        .as_ref()
+                        .map(bar::Bar::build_status)
+                        .unwrap_or_default(),
+                );
+            }
+            if let Some(store) = m.store.as_mut() {
+                store.sync(&m.config, m.bar.as_ref());
+            }
         }
         unsafe {
             MsgWaitForMultipleObjects(
                 0,
                 null(),
                 0,
-                if busy || m.drag.is_some() { 12 } else { 50 },
+                if busy || outputs.screens.iter().any(|m| m.drag.is_some()) {
+                    12
+                } else {
+                    50
+                },
                 QS_ALLINPUT,
             );
         }
@@ -996,7 +1019,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
 /// Exercise the runtime without registering global keys or enumerating the user's windows.
 pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
     let config = Config::parse(lattide_config::DEFAULT)?;
-    let mut m = Manager::new(config, false)?;
+    let mut m = Manager::fixture(config)?;
     m.bar = Some(bar::Bar::new(false)?);
     m.animate = false;
     m.config.bar_media = false;
@@ -1053,7 +1076,7 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
         };
         a[0] == b[0]
             && a[1] + a[3] + m.config.gap == b[1]
-            && a[1] == work()[1] + bar::height() + m.config.gap
+            && a[1] == work()[1] + bar::height(m.display.dpi) + m.config.gap
     })?;
     m.key(b'J' as usize);
     m.key(b'.' as usize);
@@ -1066,10 +1089,12 @@ pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
     }
     m.shell_layout();
     m.bar.as_ref().unwrap().probe_click();
-    let Some(bar::Action::Dispatch(hit)) = bar::click() else {
+    let Some(bar::Action::Dispatch(hit)) = m.bar.as_ref().and_then(bar::Bar::click) else {
         return Err("bar hit test".into());
     };
-    if hit != Request::Workspace(0) || bar::click().is_some() || m.dispatch(hit) != Outcome::Applied
+    if hit != Request::Workspace(0)
+        || m.bar.as_ref().and_then(bar::Bar::click).is_some()
+        || m.dispatch(hit) != Outcome::Applied
     {
         return Err("bar action count".into());
     }

@@ -40,10 +40,13 @@ use windows_sys::{
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-use std::cell::RefCell;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
 };
 const CLASS: *const u16 = w!("Lattide.Bar");
 #[derive(Default, PartialEq)]
@@ -75,7 +78,7 @@ struct Model {
     radius: i32,
 }
 impl Model {
-    fn click(&self, x: i32) {
+    fn click(&self, input: &BarState, x: i32) {
         let Some(&slot) = self.slots.iter().find(|slot| slot.contains(x)) else {
             return;
         };
@@ -83,45 +86,62 @@ impl Model {
             && let Some(v) = self.compiled.get(&id)
             && let Some(n) = v.hit(slot.left, slot.right, x)
         {
-            enqueue(Action::Custom(id, Gesture::Button(n)));
+            input.enqueue(Action::Custom(id, Gesture::Button(n)));
         } else if let Some(cmd) = slot.command() {
-            enqueue(cmd);
+            input.enqueue(cmd);
         } else if slot.widget == Widget::Media
             && let Some(track) = &self.track
         {
-            MediaSlot::new(slot, self.height, self.hide_controls).click(track, x, self.height);
+            MediaSlot::new(slot, self.height, self.hide_controls).click(
+                input,
+                track,
+                x,
+                self.height,
+            );
         }
     }
 }
+// The window procedure may re-enter while a panel is being positioned.
+// Resolve a handle first and release the registry borrow before dispatch.
 thread_local! {
-    static TRACKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static MODEL:RefCell<Model>=RefCell::default();
-    static CLICK:RefCell<VecDeque<Action>>=const{RefCell::new(VecDeque::new())};
+    static BARS: RefCell<BTreeMap<usize, Rc<BarState>>> = const { RefCell::new(BTreeMap::new()) };
 }
-fn enqueue(action: Action) {
-    CLICK.with_borrow_mut(|q| {
+#[derive(Default)]
+struct BarState {
+    model: RefCell<Model>,
+    tracking: Cell<bool>,
+    wheel: Cell<Option<(lattide_config::WidgetId, i32)>>,
+    actions: RefCell<VecDeque<Action>>,
+    player: RefCell<Option<crate::media::Player>>,
+    volume: RefCell<Option<(crate::audio::Audio, crate::audio::VolumeWheel)>>,
+}
+impl BarState {
+    fn read<T>(&self, f: impl FnOnce(&Model) -> T) -> T {
+        f(&self.model.borrow())
+    }
+    fn enqueue(&self, action: Action) {
+        let mut q = self.actions.borrow_mut();
         if q.len() < 32 {
             q.push_back(action);
         }
-    });
+    }
 }
-pub fn click() -> Option<Action> {
-    CLICK.with_borrow_mut(VecDeque::pop_front)
+
+pub fn height(dpi: i32) -> i32 {
+    (dpi * 36 + 48) / 96
 }
-pub fn height() -> i32 {
-    unsafe { GetDpiForSystem() as i32 * 36 / 96 }
-}
-pub fn margin(c: &Config) -> i32 {
+fn margin(c: &Config) -> i32 {
     if c.bar_floating {
         i32::from(c.bar_margin)
     } else {
         0
     }
 }
-pub fn reserved(c: &Config) -> i32 {
-    height() + margin(c)
+pub fn reserved(c: &Config, dpi: i32) -> i32 {
+    height(dpi) + margin(c)
 }
 pub struct Bar {
+    state: Rc<BarState>,
     dirty: Arc<AtomicBool>,
     wake: crate::widget::tsx::Wake,
     hwnd: HWND,
@@ -138,16 +158,15 @@ pub struct Bar {
 impl Drop for Bar {
     fn drop(&mut self) {
         unsafe {
-            TRACKING.set(false);
             DestroyWindow(self.hwnd);
-            MODEL.with_borrow_mut(|m| *m = Model::default());
-            CLICK.with_borrow_mut(VecDeque::clear);
-            media_widget::stop();
-            volume::stop();
+            BARS.with_borrow_mut(|bars| bars.remove(&(self.hwnd as usize)));
         }
     }
 }
 impl Bar {
+    pub fn click(&self) -> Option<Action> {
+        self.state.actions.borrow_mut().pop_front()
+    }
     pub fn take_update(&self) -> bool {
         self.dirty.swap(false, Ordering::AcqRel)
     }
@@ -192,7 +211,10 @@ impl Bar {
                     PostMessageW(target as HWND, WM_NULL, 0, 0);
                 }
             });
+            let state = Rc::new(BarState::default());
+            BARS.with_borrow_mut(|bars| bars.insert(target, state.clone()));
             Ok(Self {
+                state,
                 dirty,
                 wake,
                 hwnd: h,
@@ -214,10 +236,16 @@ impl Bar {
     pub fn build_status(&self) -> (Option<BuildSource>, Diagnostics) {
         (
             self.build.as_ref().map(|b| b.source),
-            MODEL.with_borrow(|m| m.build),
+            self.state.read(|m| m.build),
         )
     }
-    pub fn update(&mut self, area: [i32; 4], config: &Config, layout: &lattide_control::Layout) {
+    pub fn update(
+        &mut self,
+        area: [i32; 4],
+        dpi: i32,
+        config: &Config,
+        layout: &lattide_control::Layout,
+    ) {
         let current = layout.current;
         let warning = layout.warning;
         let counts = layout.counts();
@@ -230,7 +258,7 @@ impl Bar {
         let [x, y, width, ..] = area;
         let inset = margin(config);
         let (x, y, width) = (x + inset, y + inset, (width - 2 * inset).max(1));
-        let height = height();
+        let height = height(dpi);
         let mut t = SYSTEMTIME::default();
         unsafe {
             windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
@@ -273,7 +301,7 @@ impl Bar {
         }
         let native_media = requested.contains(&Widget::Media);
         let track = if native_media {
-            media_widget::snapshot(true, &self.wake)
+            self.state.snapshot(true, &self.wake)
         } else {
             None
         };
@@ -361,9 +389,11 @@ impl Bar {
         let track = if native_media {
             track
         } else {
-            media_widget::snapshot(needs(&slots, WidgetPermission::Media), &self.wake)
+            self.state
+                .snapshot(needs(&slots, WidgetPermission::Media), &self.wake)
         };
-        media_widget::watch_volume(needs(&slots, WidgetPermission::MediaVolume));
+        self.state
+            .watch_volume(needs(&slots, WidgetPermission::MediaVolume));
         if needs(&slots, WidgetPermission::System) {
             requested.extend([Widget::Cpu, Widget::Memory, Widget::Volume]);
         }
@@ -379,7 +409,7 @@ impl Bar {
             custom: BTreeMap::new(),
             build,
             theme: config.appearance(),
-            volume: volume::label(requested.contains(&Widget::Volume)),
+            volume: self.state.label(requested.contains(&Widget::Volume)),
             slots,
             workspace_names: config.workspace_names.clone(),
             cpu,
@@ -421,7 +451,7 @@ impl Bar {
         self.style_custom(&mut m.slots);
         unsafe {
             let mut r = RECT::default();
-            let changed = MODEL.with_borrow(|old| *old != m);
+            let changed = self.state.read(|old| *old != m);
             let moved = GetWindowRect(self.hwnd, &mut r) == 0
                 || [r.left, r.top, r.right - r.left, r.bottom - r.top] != [x, y, width, height];
             if !changed && !moved {
@@ -447,36 +477,40 @@ impl Bar {
                 );
             }
             self.update_anchor(&m.slots);
-            MODEL.with_borrow_mut(|old| {
+            {
+                let mut old = self.state.model.borrow_mut();
                 if *old != m {
                     *old = m;
                     if !self.floating {
                         InvalidateRect(self.hwnd, null(), 0);
                     }
                 }
-            });
+            }
         }
     }
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let Some(state) = BARS.with_borrow(|bars| bars.get(&(h as usize)).cloned()) else {
+        return unsafe { DefWindowProcW(h, msg, wp, lp) };
+    };
     match msg {
         switcher::CLOSE_PANEL => {
-            enqueue(Action::ClosePanel(wp));
+            state.enqueue(Action::ClosePanel(wp));
             0
         }
         switcher::BUTTON => {
-            enqueue(Action::PanelButton(wp, lp as u16, (lp as usize) >> 16));
+            state.enqueue(Action::PanelButton(wp, lp as u16, (lp as usize) >> 16));
             0
         }
         WM_MOUSEMOVE => {
-            TRACKING.set(true);
+            state.tracking.set(true);
             0
         }
         WM_PAINT => {
             unsafe {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(h, &mut ps);
-                MODEL.with_borrow(|m| {
+                state.read(|m| {
                     if m.radius == 0 {
                         paint(dc, m)
                     }
@@ -493,7 +527,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             if wp as u32 & (MK_CONTROL | MK_SHIFT) == 0
                 && unsafe { ScreenToClient(h, &mut point) } != 0
             {
-                let target = MODEL.with_borrow(|m| {
+                let target = state.read(|m| {
                     m.slots
                         .iter()
                         .find(|s| (0..m.height).contains(&point.y) && s.contains(point.x))
@@ -502,19 +536,19 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let delta = (wp >> 16) as i16;
                 match target {
                     Some(Widget::Volume) => {
-                        volume::wheel(delta, MODEL.with_borrow(|m| m.volume_step));
+                        state.wheel(delta, state.read(|m| m.volume_step));
                         return 0;
                     }
                     Some(Widget::Custom(id)) => {
-                        thread_local! {static WHEEL:std::cell::Cell<Option<(lattide_config::WidgetId,i32)>>=const{std::cell::Cell::new(None)};}
-                        let total = WHEEL
+                        let total = state
+                            .wheel
                             .get()
                             .filter(|(last, _)| *last == id)
                             .map_or(0, |(_, v)| v)
                             + i32::from(delta);
-                        WHEEL.set(Some((id, total % 120)));
+                        state.wheel.set(Some((id, total % 120)));
                         for _ in 0..(total.abs() / 120).min(8) {
-                            enqueue(Action::Custom(
+                            state.enqueue(Action::Custom(
                                 id,
                                 if total > 0 {
                                     Gesture::ScrollUp
@@ -532,15 +566,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_LBUTTONUP => {
             let x = (lp & 65535) as i32;
-            MODEL.with_borrow(|m| m.click(x));
+            state.read(|m| m.click(&state, x));
             0
         }
         WM_RBUTTONUP | WM_MBUTTONUP => {
             let x = lp as i16 as i32;
-            let hit =
-                MODEL.with_borrow(|m| m.slots.iter().find(|s| s.contains(x)).map(|s| s.widget));
+            let hit = state.read(|m| m.slots.iter().find(|s| s.contains(x)).map(|s| s.widget));
             if let Some(Widget::Custom(id)) = hit {
-                enqueue(Action::Custom(
+                state.enqueue(Action::Custom(
                     id,
                     if msg == WM_RBUTTONUP {
                         Gesture::Right
@@ -549,7 +582,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     },
                 ));
             } else if msg == WM_RBUTTONUP {
-                enqueue(Action::Dispatch(Command::Settings));
+                state.enqueue(Action::Dispatch(Command::Settings));
             }
             0
         }
@@ -787,7 +820,7 @@ fn paint(dc: HDC, m: &Model) {
 }
 impl Bar {
     pub fn probe_click(&self) {
-        let x = MODEL.with_borrow(|m| {
+        let x = self.state.read(|m| {
             m.slots
                 .iter()
                 .find(|s| matches!(s.workspace, Some((0, _))))

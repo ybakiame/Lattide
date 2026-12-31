@@ -173,7 +173,7 @@ impl Bar {
         };
         let kind = Panel::Custom(id, to == 3);
         self.detach(to);
-        if !MODEL.with_borrow(|m| self.position(kind, &m.slots)) {
+        if !self.state.read(|m| self.position(kind, &m.slots)) {
             return;
         }
         let (center, token) = properties(kind);
@@ -243,7 +243,7 @@ impl Bar {
             {
                 if let Some(data) = instance.panel_data(stream.mode, |generation| {
                     artwork = true;
-                    media_widget::cover(generation)
+                    self.state.cover(generation)
                 }) {
                     stream.publish(&data);
                 } else {
@@ -254,7 +254,7 @@ impl Bar {
             }
         }
         if !artwork {
-            media_widget::release_cover();
+            self.state.release_cover();
         }
     }
     fn popup(&self) -> Option<(WidgetId, PanelMode)> {
@@ -282,7 +282,7 @@ impl Bar {
             GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
         };
         let preview = matches!(self.popup(), Some((_, PanelMode::Preview)));
-        if !preview && !TRACKING.get() {
+        if !preview && !self.state.tracking.get() {
             return None;
         }
         let mut point = POINT::default();
@@ -317,7 +317,7 @@ impl Bar {
             .as_ref()
             .is_some_and(|p| owner == p.child.id());
         let trigger = if hit == self.hwnd && unsafe { ScreenToClient(self.hwnd, &mut point) } != 0 {
-            MODEL.with_borrow(|m| {
+            self.state.read(|m| {
                 let slot = m.slots.iter().find(|s| s.contains(point.x))?;
                 let Widget::Custom(id) = slot.widget else {
                     return None;
@@ -333,7 +333,7 @@ impl Bar {
         } else {
             None
         };
-        TRACKING.set(trigger.is_some());
+        self.state.tracking.set(trigger.is_some());
         match self
             .hover
             .sample(now, trigger, self.popup(), over_panel, dragging, escape)
@@ -415,7 +415,7 @@ impl Bar {
         {
             return Ok(());
         }
-        if !MODEL.with_borrow(|m| self.position(kind, &m.slots)) {
+        if !self.state.read(|m| self.position(kind, &m.slots)) {
             return Ok(());
         }
         let (center, token) = properties(kind);

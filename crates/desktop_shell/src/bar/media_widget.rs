@@ -2,14 +2,9 @@
 use super::*;
 use crate::media::Player;
 
-thread_local! {
-    static PLAYER: RefCell<Option<Player>> = const { RefCell::new(None) };
-}
-pub(super) fn stop() {
-    PLAYER.take();
-}
-pub(super) fn snapshot(enabled: bool, wake: &crate::widget::tsx::Wake) -> Option<Track> {
-    PLAYER.with_borrow_mut(|player| {
+impl BarState {
+    pub(super) fn snapshot(&self, enabled: bool, wake: &crate::widget::tsx::Wake) -> Option<Track> {
+        let mut player = self.player.borrow_mut();
         if !enabled {
             *player = None;
             return None;
@@ -18,36 +13,31 @@ pub(super) fn snapshot(enabled: bool, wake: &crate::widget::tsx::Wake) -> Option
             *player = Player::start(wake.clone());
         }
         player.as_ref().and_then(Player::snapshot)
-    })
-}
-pub(super) fn watch_volume(enabled: bool) {
-    PLAYER.with_borrow(|p| {
-        if let Some(player) = p {
+    }
+    pub(super) fn watch_volume(&self, enabled: bool) {
+        if let Some(player) = self.player.borrow().as_ref() {
             player.watch_volume(enabled);
         }
-    });
-}
-pub(super) fn cover(generation: u64) -> Option<crate::widget::cover::Cover> {
-    PLAYER.with_borrow_mut(|player| player.as_mut()?.cover(generation))
-}
-pub(super) fn release_cover() {
-    PLAYER.with_borrow_mut(|player| {
-        if let Some(p) = player {
+    }
+    pub(super) fn cover(&self, generation: u64) -> Option<crate::widget::cover::Cover> {
+        self.player.borrow_mut().as_mut()?.cover(generation)
+    }
+    pub(super) fn release_cover(&self) {
+        if let Some(p) = self.player.borrow_mut().as_mut() {
             p.release_cover();
         }
-    });
-}
-pub(super) fn control(
-    generation: u64,
-    command: crate::media::Action,
-    scope: &std::sync::Arc<()>,
-) -> crate::media::Ticket {
-    PLAYER.with_borrow(|player| {
-        player.as_ref().map_or_else(
+    }
+    pub(super) fn control(
+        &self,
+        generation: u64,
+        command: crate::media::Action,
+        scope: &std::sync::Arc<()>,
+    ) -> crate::media::Ticket {
+        self.player.borrow().as_ref().map_or_else(
             || crate::media::Ticket::unavailable(command),
             |p| p.control_scoped(generation, command, Some(std::sync::Arc::downgrade(scope))),
         )
-    })
+    }
 }
 pub(super) struct MediaSlot {
     left: i32,
@@ -70,13 +60,11 @@ impl MediaSlot {
         (x >= self.controls && x < self.right).then(|| (x - self.controls) / h.max(1))
     }
 
-    pub(super) fn click(&self, track: &Track, x: i32, h: i32) {
-        if let Some(action) = self.button(x, h).and_then(|i| track.button(i)) {
-            PLAYER.with_borrow(|player| {
-                if let Some(player) = player {
-                    player.click(track, action);
-                }
-            });
+    pub(super) fn click(&self, input: &BarState, track: &Track, x: i32, h: i32) {
+        if let Some(action) = self.button(x, h).and_then(|i| track.button(i))
+            && let Some(player) = input.player.borrow().as_ref()
+        {
+            player.click(track, action);
         }
     }
     pub(super) fn draw(

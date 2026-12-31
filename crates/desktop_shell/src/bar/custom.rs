@@ -159,6 +159,7 @@ impl Instance {
         grant: Option<BuildSource>,
         enabled: bool,
         wake: &tsx::Wake,
+        state: &BarState,
     ) {
         self.compiled = w.extension.is_some();
         if !enabled
@@ -193,7 +194,7 @@ impl Instance {
             for action in self.tsx.poll(&self.input) {
                 match action {
                     tsx::Request::Desktop(WidgetAction::None) => {}
-                    tsx::Request::Desktop(a) => enqueue(Action::Requested(w.id, a)),
+                    tsx::Request::Desktop(a) => state.enqueue(Action::Requested(w.id, a)),
                     tsx::Request::Media(generation, command) => {
                         if p.permissions.contains(&Permission::Media)
                             && p.permissions.contains(&Permission::MediaControl)
@@ -201,7 +202,7 @@ impl Instance {
                                 || p.permissions.contains(&Permission::MediaVolume))
                         {
                             let scope = self.media_scope.get_or_insert_with(Default::default);
-                            self.ticket = Some(media_widget::control(generation, command, scope));
+                            self.ticket = Some(state.control(generation, command, scope));
                         }
                     }
                 }
@@ -237,7 +238,7 @@ impl Instance {
                         && let Ok(action) = WidgetAction::parse(&key)
                         && action != WidgetAction::None
                     {
-                        enqueue(Action::Requested(w.id, action));
+                        state.enqueue(Action::Requested(w.id, action));
                     }
                     self.result = out;
                 }
@@ -402,7 +403,9 @@ impl Bar {
                 None
             }
             other => {
-                let count = MODEL.with_borrow(|m| config.workspace_count(current, &m.counts));
+                let count = self
+                    .state
+                    .read(|m| config.workspace_count(current, &m.counts));
                 crate::widget::command(other, current, count).map(Action::Dispatch)
             }
         }
@@ -510,6 +513,7 @@ impl Bar {
                 w.source.filter(|s| config.source_enabled(*s)),
                 config.external_enabled,
                 &self.wake,
+                &self.state,
             );
             let label = if w.extension.is_some() {
                 if let Some(frame) = instance.tsx.frame.as_ref() {

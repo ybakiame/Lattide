@@ -68,6 +68,19 @@ impl Display {
         }
         Ok(list)
     }
+
+    pub fn contains(&self, h: HWND) -> bool {
+        !h.is_null() && unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == self.handle }
+    }
+
+    pub fn config_path(&self) -> std::path::PathBuf {
+        let path = lattide_config::path();
+        if self.primary {
+            path
+        } else {
+            path.with_added_extension(&self.id)
+        }
+    }
 }
 
 // WINDOWPLACEMENT uses workspace coordinates. The adjustment is only

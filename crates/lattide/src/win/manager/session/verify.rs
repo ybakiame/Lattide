@@ -17,7 +17,7 @@ pub(in crate::win) fn verify_restart() -> Result<(), String> {
     };
     let original: Vec<_> = ids.iter().map(|&id| rect(id as HWND)).collect();
     let start = |order: Vec<usize>| -> Result<Manager, String> {
-        let mut m = Manager::new(Config::parse(lattide_config::DEFAULT)?, false)?;
+        let mut m = Manager::fixture(Config::parse(lattide_config::DEFAULT)?)?;
         m.session = Some(Store::read(path.clone()));
         m.animate = false;
         m.reconcile(order, 0);
@@ -168,7 +168,7 @@ fn verify_desktops(ids: &[usize], path: PathBuf) -> Result<(), String> {
     // Use synthetic Explorer IDs with real windows. Do not switch the user's
     // input desktop or require Task View to expose a particular topology.
     let open = |key: u128| -> Result<Manager, String> {
-        let mut m = Manager::new(Config::parse(lattide_config::DEFAULT)?, false)?;
+        let mut m = Manager::fixture(Config::parse(lattide_config::DEFAULT)?)?;
         m.session = Some(Store::read(path.clone()));
         m.desktops.switch(
             windows::core::GUID::from_u128(key),

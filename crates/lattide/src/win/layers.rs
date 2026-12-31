@@ -755,9 +755,9 @@ impl DropHint {
         area: Rect,
         mode: lattide_workspace::DropMode,
         theme: lattide_config::Appearance,
+        dpi: i32,
     ) -> Option<Self> {
         let [x, y, w, h] = area;
-        let dpi = unsafe { GetDpiForSystem() }.max(96) as i32;
         let scale = |n| (n * dpi + 48) / 96;
         let colors = lattide_desktop_shell::bar_palette(theme);
         let accent = colors.accent.swap_bytes() >> 8;
