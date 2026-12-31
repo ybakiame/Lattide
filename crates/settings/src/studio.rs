@@ -49,7 +49,8 @@ pub(crate) fn permission(p: WidgetPermission) -> &'static str {
         Desktop => "窗口标题与工作区",
         System => "系统指标与音量",
         Media => "读取媒体信息和进度",
-        MediaControl => "播放、暂停和切歌（需读取媒体）",
+        MediaControl => "播放、切歌和调整进度（需读取媒体）",
+        MediaVolume => "读写播放器独立音量（需播放控制）",
         Feed => "已授权来源与构建",
         Actions => "手势触发桌面动作",
         Storage => "在本机保存实例状态（最多 4 KiB）",
@@ -257,6 +258,22 @@ impl Document {
             self.message.set("请先开启读取媒体信息和进度".into());
             return;
         }
+        if enabled
+            && permission == WidgetPermission::MediaVolume
+            && !r.permissions.contains(&WidgetPermission::MediaControl)
+        {
+            self.message.set("请先开启播放控制".into());
+            return;
+        }
+        if !enabled
+            && matches!(
+                permission,
+                WidgetPermission::Media | WidgetPermission::MediaControl
+            )
+        {
+            r.permissions
+                .retain(|p| *p != WidgetPermission::MediaVolume);
+        }
         if !enabled && permission == WidgetPermission::Media {
             r.permissions
                 .retain(|p| *p != WidgetPermission::MediaControl);
@@ -355,6 +372,7 @@ impl Document {
                             WidgetPermission::Storage => "studio-storage",
                             WidgetPermission::Media => "studio-media",
                             WidgetPermission::MediaControl => "studio-media-control",
+                            WidgetPermission::MediaVolume => "studio-media-volume",
                         }),
                     ),
             );

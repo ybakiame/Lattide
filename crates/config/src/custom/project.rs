@@ -11,17 +11,20 @@ pub enum WidgetPermission {
     Media,
     #[serde(rename = "media_control")]
     MediaControl,
+    #[serde(rename = "media_volume")]
+    MediaVolume,
     Feed,
     Actions,
     Storage,
 }
 
 impl WidgetPermission {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Desktop,
         Self::System,
         Self::Media,
         Self::MediaControl,
+        Self::MediaVolume,
         Self::Feed,
         Self::Actions,
         Self::Storage,
@@ -36,6 +39,9 @@ impl WidgetPermission {
         if permissions.contains(&Self::MediaControl) && !permissions.contains(&Self::Media) {
             return Err("media_control 需要同时声明 media".into());
         }
+        if permissions.contains(&Self::MediaVolume) && !permissions.contains(&Self::MediaControl) {
+            return Err("media_volume 需要同时声明 media_control".into());
+        }
         Ok(())
     }
 
@@ -45,6 +51,7 @@ impl WidgetPermission {
             Self::System => "system",
             Self::Media => "media",
             Self::MediaControl => "media_control",
+            Self::MediaVolume => "media_volume",
             Self::Feed => "feed",
             Self::Actions => "actions",
             Self::Storage => "storage",
