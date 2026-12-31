@@ -38,10 +38,9 @@ impl Outputs {
         if matches!(action, MovePrevious | MoveNext | Move(_)) {
             return self.transfer(from, to, foreground, None);
         }
-        self.screens[from].cancel_focus();
+        self.focus_output(to);
         let dest = &mut self.screens[to];
         dest.cancel_focus();
-        self.active = to;
         if let Some(id) = dest.display_focus() {
             dest.select(id);
             if dest.last_fg == id {
@@ -191,7 +190,7 @@ impl Manager {
             });
     }
 
-    fn cancel_focus(&mut self) {
+    pub(super) fn cancel_focus(&mut self) {
         self.pending_focus = None;
         self.handoff.cancel();
     }

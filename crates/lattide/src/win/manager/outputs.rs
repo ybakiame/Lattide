@@ -101,12 +101,26 @@ impl Outputs {
                 .iter()
                 .position(|m| m.clients.values().any(|c| c.original.cookie == instance))
             {
-                self.active = i;
-                return self.screens[i].execute(op);
+                let outcome = self.screens[i].execute(op);
+                if outcome != Outcome::Rejected {
+                    self.focus_output(i);
+                }
+                return outcome;
             }
             return Outcome::Rejected;
         }
         self.target().execute(op)
+    }
+
+    // A delayed restore or handoff on another output must not supersede
+    // this selection. Keep the destination's own pending restore intact.
+    fn focus_output(&mut self, to: usize) {
+        self.active = to;
+        for (i, screen) in self.screens.iter_mut().enumerate() {
+            if i != to {
+                screen.cancel_focus();
+            }
+        }
     }
 
     fn reload(&mut self, src: &mut String, server: &mut Server) -> Result<(), String> {

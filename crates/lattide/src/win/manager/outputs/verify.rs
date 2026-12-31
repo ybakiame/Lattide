@@ -91,6 +91,7 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
         return Err("lost parked clients".into());
     }
     println!("PASS independent bar queues, workspace selection and parked windows");
+    outputs.verify_overview(&ids)?;
     outputs.save();
     drop(outputs);
     probe::until("guard restored both outputs", || {
@@ -230,6 +231,60 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
 }
 
 impl Outputs {
+    fn verify_overview(&mut self, ids: &[usize]) -> Result<(), String> {
+        let first = ids[1];
+        let other = ids[3];
+        let select_first = Operation::Activate(self.screens[0].clients[&first].original.cookie);
+        let select_other = Operation::Activate(self.screens[1].clients[&other].original.cookie);
+        self.active = 0;
+        // A layout snapshot may outlive a window's current desktop membership.
+        let identity = self.screens[1].life.identity.remove(&other).unwrap();
+        let rejected = self.execute(select_other);
+        self.screens[1].life.identity.insert(other, identity);
+        if rejected != Outcome::Rejected || self.active != 0 {
+            return Err("stale overview selection changed output".into());
+        }
+        unsafe {
+            ShowWindowAsync(first as HWND, SW_SHOWMINNOACTIVE);
+        }
+        probe::until("minimize overview fixture", || unsafe {
+            IsIconic(first as HWND) != 0
+        })?;
+        self.discover(ids.to_vec())?;
+        if self.execute(select_first) == Outcome::Rejected
+            || self.screens[0].pending_focus.is_none()
+        {
+            return Err("overview lost pending restore".into());
+        }
+        if self.execute(select_other) == Outcome::Rejected
+            || self.active != 1
+            || self.screens[0].pending_focus.is_some()
+            || self.screens[1].desk.focused() != Some(other)
+        {
+            return Err("overview failed to supersede pending restore".into());
+        }
+        probe::until("overview on second screen", || {
+            self.physical(other) == Some(1) && unsafe { IsIconic(first as HWND) == 0 }
+        })?;
+        self.discover(ids.to_vec())?;
+        for index in [0, 2, 1, 3, 1, 2] {
+            let id = ids[index];
+            let output = index / 2;
+            let cookie = self.screens[output].clients[&id].original.cookie;
+            if self.execute(Operation::Activate(cookie)) == Outcome::Rejected
+                || self.active != output
+                || self.screens[output].desk.focused() != Some(id)
+            {
+                return Err("overview selected wrong window or display".into());
+            }
+            probe::until("overview workspace activation", || {
+                self.physical(id) == Some(output)
+            })?;
+        }
+        println!("PASS cross-display overview, stale selection and superseded restore");
+        Ok(())
+    }
+
     fn verify_transfer(&mut self, ids: &[usize]) -> Result<(), String> {
         use lattide_control::DisplayAction;
         let id = ids[1];
