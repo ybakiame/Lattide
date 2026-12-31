@@ -67,6 +67,8 @@ pub(super) fn suggest(
         ("slider", "当前滑块提交的 id 和 value，其他事件为空"),
         ("player", "当前播放器，可能为空 · media"),
         ("desktop", "工作区与活动窗口布局 · desktop"),
+        ("services", "已授权的音频、网络、蓝牙与电源快照"),
+        ("serviceResult", "本实例最近一次系统服务动作及结果"),
         ("mediaResult", "本实例最近一次控制回执 · media_control"),
         ("status", "来源状态 · feed"),
         ("percent", "百分比 · feed"),
@@ -87,6 +89,12 @@ pub(super) fn suggest(
         .into_iter()
         .map(|(key, label)| C::new(key, label))
         .collect();
+    }
+    if owner == Some("serviceResult") {
+        return vec![
+            C::new("command", "服务指令"),
+            C::new("outcome", "执行结果，设备状态以快照为准"),
+        ];
     }
     if owner == Some("mediaResult") {
         return vec![
@@ -160,11 +168,11 @@ pub(super) fn suggest(
         ("settings", "当前实例的只读参数"),
         (
             "event",
-            "手势、slider、init、resume、desktop、media、visibility、tick 或 render",
+            "手势、slider、init、resume、desktop、services、media、visibility、tick 或 render",
         ),
         (
             "subscribe",
-            "订阅 desktop、media、visibility 或 tick，空参数停止定时更新",
+            "订阅 desktop、services、media、visibility 或 tick，空参数停止定时更新",
         ),
         (
             "anchor",
@@ -172,6 +180,10 @@ pub(super) fn suggest(
         ),
         ("togglePanel", "切换本实例的命名面板 · actions"),
         ("request", "动作请求 · actions"),
+        (
+            "controlService",
+            "设备动作 · output、level、mute、connect、disconnect 和系统设置",
+        ),
         (
             "controlMedia",
             "previous / toggle / next · 滑块 seek / volume（音量另需 media_volume）",

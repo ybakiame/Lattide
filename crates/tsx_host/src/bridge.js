@@ -126,9 +126,9 @@ function controls(list, kind, out = []) {
 const freeze = Object.freeze;
 const setPrototypeOf = Object.setPrototypeOf;
 export function render(Widget, {data, settings, buttonId: target, expectedPanel, slider: change}, state, event, button, surface, interactive) {
-    let action, media_command, subscriptions, target_panel;
+    let action, service_command, media_command, subscriptions, target_panel;
     function claim() {
-        if (action !== undefined || media_command !== undefined || target_panel !== undefined)
+        if (action !== undefined || service_command !== undefined || media_command !== undefined || target_panel !== undefined)
             throw Error("一次手势只能请求一个动作");
     }
     function togglePanel(id) {
@@ -141,7 +141,7 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
     function subscribe(...events) {
         subscriptions ??= { tick: false, media: false, visibility: false, desktop: false };
         for (const name of events) {
-            if (name !== "tick" && name !== "media" && name !== "visibility" && name !== "desktop")
+            if (name !== "services" && name !== "tick" && name !== "media" && name !== "visibility" && name !== "desktop")
                 throw Error("未知订阅事件");
             subscriptions[name] = true;
         }
@@ -167,6 +167,38 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
         claim();
         media_command = command;
     }
+    function controlService(command, id, value) {
+        if (command === "level") {
+            if (!changing) return;
+            if (value !== change.value) throw Error("音量必须使用本次滑块手势的值");
+        } else if (!interactive) return;
+        claim();
+        switch (command) {
+            case "output": case "connect": case "disconnect":
+                service_command = {[command]: id};
+                break;
+            case "mute": case "level":
+                service_command = {[command]: [id, value]};
+                break;
+            case "bluetoothSettings": case "networkSettings": case "soundSettings":
+                service_command = command;
+                break;
+            default: throw Error("未知系统服务指令");
+        }
+    }
+    for (const service of data.services ?? []) {
+        for (const item of service.items) freeze(item);
+        freeze(service.items);
+        freeze(service);
+    }
+    if (data.services) freeze(data.services);
+    if (data.serviceResult) {
+        const cmd = data.serviceResult.command;
+        if (cmd.level) freeze(cmd.level);
+        if (cmd.mute) freeze(cmd.mute);
+        freeze(cmd);
+        freeze(data.serviceResult);
+    }
     if (data.player) freeze(data.player);
     if (data.desktop) {
         for (const space of data.desktop.workspaces) freeze(space);
@@ -183,7 +215,7 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
     const snapshot = freeze({...data, event, button, buttonId, slider});
     freeze(setPrototypeOf(settings, null));
     const ui = freeze({Panel, Row, Column, List, Label, Heading, Button, Divider, Icon, Progress, Cover, Slider});
-    const root = read(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, slider, surface, subscribe, request, togglePanel, controlMedia})));
+    const root = read(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, slider, surface, subscribe, request, togglePanel, controlMedia, controlService})));
     const declaration = panels.get(root);
     if (declaration && surface === "bar") throw Error("Panel 只能作为弹窗或侧栏的根节点");
     const panel = declaration && {id: declaration.id, anchor: declaration.anchor ?? (surface === "sidebar" ? "end" : "center")};
@@ -207,7 +239,7 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
         const handler = handlers.get(node);
         if (handler && handler()?.then) throw Error("onPress 仅支持同步函数");
     }
-    return {nodes: tree, panel, target_panel, action, media_command, subscriptions};
+    return {nodes: tree, panel, target_panel, action, service_command, media_command, subscriptions};
 }
 export const Row = props => make("row", props);
 export const Column = props => make("column", props);

@@ -94,6 +94,8 @@ struct Frame {
     action: Option<WidgetAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     media_command: Option<lattide_config::widget_data::MediaCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_command: Option<lattide_config::services::Command>,
 }
 
 fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {

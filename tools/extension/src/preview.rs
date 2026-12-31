@@ -184,6 +184,7 @@ impl Preview {
         }
         result.remove("action");
         result.remove("media_command");
+        result.remove("service_command");
         result.remove("subscriptions");
         if self.watch {
             result.insert("revision".into(), self.reference.revision.clone().into());

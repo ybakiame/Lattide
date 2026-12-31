@@ -6,7 +6,7 @@ declare namespace JSX {
 }
 
 type WidgetSurface = "bar" | "popup" | "sidebar";
-type WidgetSubscription = "desktop" | "media" | "visibility" | "tick";
+type WidgetSubscription = "services" | "desktop" | "media" | "visibility" | "tick";
 type WidgetEvent = WidgetSubscription | "init" | "resume" | "render" | "click" | "middle" | "right"
     | "scroll_up" | "scroll_down" | "button" | "slider";
 type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "center"
@@ -51,6 +51,33 @@ interface WidgetPlayer {
     readonly durationMs: number | null;
 }
 
+type ServiceDomain = "audio" | "network" | "bluetooth" | "power";
+interface ServiceDevice {
+    /** Ephemeral within a live snapshot. Never persist or infer from array position. */
+    readonly id: number;
+    readonly kind: "output" | "session" | "profile" | "wifi" | "bluetooth" | "radio" | "battery" | "mains";
+    readonly name: string;
+    readonly output: number | null;
+    readonly primary: boolean;
+    readonly active: boolean | null;
+    readonly level: number | null;
+    readonly muted: boolean | null;
+    readonly charging: boolean | null;
+    readonly remainingMinutes: number | null;
+}
+interface DesktopService {
+    readonly domain: ServiceDomain;
+    readonly status: "loading" | "ready" | "partial" | "unavailable" | "stale";
+    readonly items: readonly ServiceDevice[];
+}
+type ServiceSettings = "bluetoothSettings" | "networkSettings" | "soundSettings";
+type ServiceCommand = ServiceSettings | { readonly output: number } | { readonly level: readonly [number, number] }
+    | { readonly mute: readonly [number, boolean] } | { readonly connect: number } | { readonly disconnect: number };
+interface ServiceReceipt {
+    readonly command: ServiceCommand;
+    readonly outcome: "pending" | "applied" | "opened" | "failed" | "stale";
+}
+
 /** Snapshot supplied by the desktop. Unavailable fields can be empty. */
 interface WidgetData {
     /** Studio and CLI use sample data. */
@@ -81,6 +108,8 @@ interface WidgetData {
     player: WidgetPlayer | null;
     /** Latest private result for this instance. Clears after three seconds. */
     mediaResult: WidgetMediaResult | null;
+    readonly services: readonly DesktopService[];
+    readonly serviceResult: ServiceReceipt | null;
     event: WidgetEvent;
     button: number;
     buttonId: string | null;
@@ -127,6 +156,12 @@ interface WidgetContext<
     controlMedia(command: "previous" | "toggle" | "next"): void;
     /** Only in Slider.onChange with the original percent. Volume also requires media_volume. */
     controlMedia(command: "seek" | "volume", value: number): void;
+    /** Only with the matching read and control permissions. Use live row IDs. */
+    controlService(command: ServiceSettings): void;
+    controlService(command: "output" | "connect" | "disconnect", id: number): void;
+    controlService(command: "mute", id: number, muted: boolean): void;
+    /** Only in Slider.onChange, with the original gesture value. */
+    controlService(command: "level", id: number, percent: number): void;
 }
 
 interface WidgetStyle {

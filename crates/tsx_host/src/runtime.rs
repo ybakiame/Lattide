@@ -24,6 +24,7 @@ struct View {
     subscriptions: Option<lattide_config::widget_data::Subscriptions>,
     action: Option<WidgetAction>,
     media_command: Option<lattide_config::widget_data::MediaCommand>,
+    service_command: Option<lattide_config::services::Command>,
 }
 
 impl Engine {
@@ -69,8 +70,8 @@ impl Engine {
         let interactive = match req.event.as_str() {
             "button" if req.button > 0 => true,
             "click" | "right" | "middle" | "scroll_up" | "scroll_down" if req.button == 0 => true,
-            "init" | "tick" | "render" | "media" | "desktop" | "visibility" | "slider"
-            | "resume"
+            "init" | "tick" | "render" | "services" | "media" | "desktop" | "visibility"
+            | "slider" | "resume"
                 if req.button == 0 =>
             {
                 false
@@ -168,6 +169,10 @@ impl Engine {
         }
         let mut frame = Frame {
             action: if interactive { first.action } else { None },
+            service_command: first.service_command.filter(|cmd| match cmd.percent() {
+                Some(value) => req.slider.as_ref().is_some_and(|s| s.value == value),
+                None => interactive,
+            }),
             media_command: first.media_command.filter(|cmd| match cmd.percent() {
                 Some(value) => req.slider.as_ref().is_some_and(|s| s.value == value),
                 None => interactive,

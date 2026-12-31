@@ -1,6 +1,7 @@
 //! Shared transport for the authoring preview and the desktop. Compiling is
 //! also out of process. Only a validated first frame can replace a live view.
 use super::Data;
+use lattide_config::services::{Command as ServiceCommand, Receipt, Snapshot};
 use lattide_config::widget_data::{MediaCommand, Subscriptions};
 use lattide_config::{ExtensionRef, WidgetAction, WidgetNode, WidgetPermission as Permission};
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,10 @@ pub struct Frame {
     pub action: Option<WidgetAction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_command: Option<MediaCommand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_command: Option<ServiceCommand>,
+    #[serde(skip)]
+    service_keys: Vec<u32>,
     #[serde(skip)]
     pub generation: u64,
     #[serde(skip)]
@@ -88,7 +93,7 @@ impl Frame {
         } else {
             self.panels.popup
         };
-        (identity, pinned, panel.map(|p| p.id)).hash(&mut hash);
+        (identity, pinned, panel.map(|p| p.id), &self.service_keys).hash(&mut hash);
         for node in WidgetNode::buttons(self.panel(pinned)) {
             (node.id, node.action.key()).hash(&mut hash);
             if node.id.is_none() {
@@ -167,11 +172,15 @@ impl Drop for Process {
 pub enum Request {
     Desktop(WidgetAction),
     Media(u64, MediaCommand),
+    Service(ServiceCommand),
 }
 
 // Associate replies with the host's snapshot, never an identifier chosen by JS.
 #[derive(Default)]
 struct Permit {
+    service_keys: Vec<u32>,
+    services: Vec<Snapshot>,
+    service_permissions: Vec<Permission>,
     actions: bool,
     media: bool,
     volume: bool,
@@ -179,10 +188,23 @@ struct Permit {
     generation: u64,
     control_group: u64,
 }
+fn service_keys(data: &Data) -> Vec<u32> {
+    data.services
+        .iter()
+        .flat_map(|s| s.items.iter().map(|i| i.id))
+        .collect()
+}
 impl Permit {
     fn for_input(p: &ExtensionRef, d: &Data, allow: bool) -> Self {
         let generation = d.player.as_ref().map_or(0, |t| t.generation);
         Self {
+            service_keys: service_keys(d),
+            services: if allow && !d.preview {
+                d.services.clone()
+            } else {
+                vec![]
+            },
+            service_permissions: if allow { p.permissions.clone() } else { vec![] },
             actions: allow && p.permissions.contains(&Permission::Actions),
             volume: p.permissions.contains(&Permission::MediaVolume),
             slider: None,
@@ -197,7 +219,22 @@ impl Permit {
     fn apply(self, f: &mut Frame) {
         f.generation = self.generation;
         f.control_group = self.control_group;
-        let conflict = f.action.is_some() && f.media_command.is_some();
+        f.service_keys = self.service_keys;
+        let conflict = [
+            f.action.is_some(),
+            f.media_command.is_some(),
+            f.service_command.is_some(),
+        ]
+        .into_iter()
+        .filter(|x| *x)
+        .count()
+            > 1;
+        f.service_command = f.service_command.filter(|cmd| {
+            !conflict
+                && cmd.percent() == self.slider
+                && cmd.allowed(&self.service_permissions)
+                && self.services.iter().any(|s| s.supports(*cmd))
+        });
         if !self.actions || conflict || self.slider.is_some() {
             f.action = None;
         }
@@ -476,6 +513,8 @@ pub struct Runtime {
     last_generation: u64,
     last_desktop: Option<lattide_config::widget_data::DesktopInfo>,
     last_title: String,
+    last_services: Vec<Snapshot>,
+    last_receipt: Option<Receipt>,
     last_result: Option<lattide_config::widget_data::MediaResult>,
     last_progress: Option<(Option<u64>, Option<u8>)>,
     panel: Option<String>,
@@ -569,6 +608,8 @@ impl Runtime {
                     self.last_generation = generation(data);
                     self.last_desktop.clone_from(&data.desktop);
                     self.last_title.clone_from(&data.title);
+                    self.last_services.clone_from(&data.services);
+                    self.last_receipt = data.service_result;
                     self.last_result = data.media_result;
                     self.last_progress = progress_sample(data);
                     self.panel.clone_from(&data.panel);
@@ -587,6 +628,16 @@ impl Runtime {
     pub fn event(&self, data: &Data, event: &str, surface: &str, button: u16, allow: bool) {
         if let (Some(worker), Some(p)) = (&self.live, &self.project) {
             if allow && (self.live_project.as_ref() != Some(p) || self.pending()) {
+                return;
+            }
+            if allow
+                && !data.preview
+                && !data.services.is_empty()
+                && self
+                    .frame
+                    .as_ref()
+                    .is_none_or(|f| f.service_keys != service_keys(data))
+            {
                 return;
             }
             if allow
@@ -665,9 +716,16 @@ impl Runtime {
                     if self.live_project != self.project || self.pending() {
                         f.action = None;
                         f.media_command = None;
+                        f.service_command = None;
                     }
                     if let Some(a) = f.action.take() {
                         actions.push(Request::Desktop(a))
+                    }
+                    if let Some(command) = f.service_command.take()
+                        && f.service_keys == service_keys(data)
+                        && data.services.iter().any(|s| s.supports(command))
+                    {
+                        actions.push(Request::Service(command));
                     }
                     if let Some(command) = f.media_command.take()
                         && data
@@ -730,13 +788,18 @@ impl Runtime {
                         && self.last_progress.and_then(|(sec, _)| sec)
                             != updated.and_then(|(sec, _)| sec)));
             let visibility = self.panel != data.panel;
-            let event = if changed && subs.media {
+            let service_changed =
+                self.last_services != data.services || self.last_receipt != data.service_result;
+            let event = if service_changed && subs.services {
+                Some("services")
+            } else if changed && subs.media {
                 Some("media")
             } else if visibility && subs.visibility {
                 Some("visibility")
             } else if desktop_changed {
                 Some("desktop")
-            } else if self.toggled != data.state
+            } else if (service_changed && selection.is_none())
+                || self.toggled != data.state
                 || self.settings != data.settings
                 || progress
                 || (changed
@@ -758,16 +821,22 @@ impl Runtime {
                 if event == "tick" {
                     self.tick = Some(Instant::now());
                 }
-                if event != "media" || !subs.visibility {
+                if event == "services" || !subs.services {
+                    self.last_services.clone_from(&data.services);
+                    self.last_receipt = data.service_result;
+                }
+                if !matches!(event, "media" | "services") || !subs.visibility {
                     self.panel.clone_from(&data.panel);
                 }
                 if event == "desktop" || !subs.desktop {
                     self.last_desktop.clone_from(&data.desktop);
                     self.last_title.clone_from(&data.title);
                 }
-                self.last_result = data.media_result;
-                self.last_generation = generation(data);
-                self.last_progress = progress_sample(data);
+                if event != "services" || !subs.media {
+                    self.last_result = data.media_result;
+                    self.last_generation = generation(data);
+                    self.last_progress = progress_sample(data);
+                }
                 self.settings.clone_from(&data.settings);
                 self.toggled = data.state;
             }
@@ -778,6 +847,40 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_authority_is_scoped_to_user_input_and_live_rows() {
+        use ServiceCommand::*;
+        let mut data = Data::sample("demo");
+        let mut p = ExtensionRef {
+            permissions: vec![Permission::Audio],
+            ..Default::default()
+        };
+        assert_eq!(filtered(&p, &data).services.len(), 1);
+        assert!(Permission::validate(&[Permission::AudioControl]).is_err());
+        let permits = |p: &ExtensionRef, d: &Data, cmd, slider, allow| {
+            let mut permit = Permit::for_input(p, &filtered(p, d), allow);
+            permit.slider = slider;
+            let mut f = Frame {
+                service_command: Some(cmd),
+                ..Default::default()
+            };
+            permit.apply(&mut f);
+            f.service_command.is_some()
+        };
+        data.preview = false;
+        assert!(!permits(&p, &data, Output(2), None, true));
+        p.permissions.push(Permission::AudioControl);
+        assert!(permits(&p, &data, Output(2), None, true));
+        assert!(!permits(&p, &data, Output(2), None, false));
+        assert!(!permits(&p, &data, Output(3), None, true));
+        assert!(!permits(&p, &data, Connect(5), None, true));
+        assert!(permits(&p, &data, Level(3, 36), Some(36), true));
+        assert!(!permits(&p, &data, Level(3, 36), Some(20), true));
+        assert!(!permits(&p, &data, Level(3, 101), Some(101), true));
+        data.preview = true;
+        assert!(!permits(&p, &data, Output(2), None, true));
+    }
+
     #[test]
     fn permissions_are_independent() {
         let mut p = ExtensionRef::default();
@@ -922,6 +1025,7 @@ mod tests {
                     media: true,
                     visibility: true,
                     desktop: true,
+                    services: false,
                     tick: false,
                 }),
                 ..Default::default()
@@ -970,6 +1074,25 @@ mod tests {
         let event = next();
         assert_eq!(event["event"], "media");
         assert_eq!(event["data"]["mediaResult"]["status"], "stale");
+        let project = runtime.project.as_mut().unwrap();
+        project.permissions.push(Permission::Audio);
+        runtime.live_project = Some(project.clone());
+        runtime
+            .frame
+            .as_mut()
+            .unwrap()
+            .subscriptions
+            .as_mut()
+            .unwrap()
+            .services = true;
+        data.services
+            .retain(|s| s.domain == crate::services::Domain::Audio);
+        data.services[0].items[0].level = Some(28);
+        data.media_result = None;
+        runtime.poll(&data);
+        assert_eq!(next()["event"], "services");
+        runtime.poll(&data);
+        assert_eq!(next()["event"], "media");
         runtime.poll(&data);
         assert!(incoming.try_recv().is_err());
     }

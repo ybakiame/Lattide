@@ -20,6 +20,7 @@ pub(super) struct Instance {
     tick: Option<Instant>,
     toggled: bool,
     tsx: tsx::Runtime,
+    services: Option<crate::services::Client>,
     ticket: Option<crate::media::Ticket>,
     media_scope: Option<std::sync::Arc<()>>,
     tsx_grant: Option<BuildSource>,
@@ -167,6 +168,7 @@ impl Instance {
             || self.tsx_grant != grant
             || w.extension.as_ref().is_none_or(|p| !self.tsx.matches(p))
         {
+            self.services = None;
             self.ticket = None;
             self.media_scope = None;
         }
@@ -176,6 +178,22 @@ impl Instance {
             self.result = Output::default();
             self.input = input;
             self.input.state = self.toggled;
+            if enabled
+                && w.script_enabled
+                && crate::services::Domain::ALL
+                    .iter()
+                    .any(|d| p.permissions.contains(&d.permission()))
+            {
+                let client = self.services.get_or_insert_with(|| {
+                    crate::services::Client::new(
+                        crate::services::Domain::ALL
+                            .into_iter()
+                            .filter(|d| p.permissions.contains(&d.permission())),
+                    )
+                });
+                self.input.services = client.snapshots();
+                self.input.service_result = client.result();
+            }
             self.input.media_result = self.ticket.as_mut().and_then(crate::media::Ticket::poll);
             self.data = tsx::filtered(p, &self.input);
             if !enabled || !w.script_enabled {
@@ -195,6 +213,13 @@ impl Instance {
                 match action {
                     tsx::Request::Desktop(WidgetAction::None) => {}
                     tsx::Request::Desktop(a) => state.enqueue(Action::Requested(w.id, a)),
+                    tsx::Request::Service(command) => {
+                        if command.allowed(&p.permissions)
+                            && let Some(client) = &mut self.services
+                        {
+                            client.request(command)
+                        }
+                    }
                     tsx::Request::Media(generation, command) => {
                         if p.permissions.contains(&Permission::Media)
                             && p.permissions.contains(&Permission::MediaControl)

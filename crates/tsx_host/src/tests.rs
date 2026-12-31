@@ -259,7 +259,7 @@ fn subscriptions_restore_only_valid_state_and_never_grant_actions() {
         let frame = &results[i];
         assert_eq!(
             frame["subscriptions"],
-            json!({"media":true,"visibility":true,"tick":false,"desktop":false})
+            json!({"media":true,"visibility":true,"tick":false,"desktop":false,"services":false})
         );
         assert!(frame.get("action").is_none() && frame.get("media_command").is_none());
         for surface in ["bar", "popup", "sidebar"] {
@@ -511,5 +511,59 @@ fn named_root_changes_do_not_retarget_identically_named_controls() {
     for frame in &out[2..] {
         assert_eq!(frame["bar"][0]["text"], "0");
         assert!(frame.get("action").is_none());
+    }
+}
+
+#[test]
+fn service_events_are_read_only_and_controls_require_gestures() {
+    let code = r#"export default ({ui,data,subscribe,event,controlService,request})=>{
+        subscribe("services");
+        if(data.services && ![data.services,data.services[0],data.services[0].items,data.services[0].items[0]].every(Object.isFrozen))throw Error("mutable")
+        if(event==="services")controlService("output",3);
+        return ui.Row({children:[
+            ui.Button({children:"Output",onPress:()=>controlService("output",2)}),
+            ui.Button({children:"Both",onPress:()=>{request("center");controlService("mute",1,true)}})
+        ]})
+    }"#;
+    let mut input = request("services", "bar", 0);
+    input["data"] = json!({"services":[{"domain":"audio","items":[{"id":1}]}]});
+    let reply = run(&[
+        json!({"module":code}),
+        input,
+        request("button", "popup", 1),
+        request("button", "popup", 2),
+    ]);
+    assert_eq!(reply[1]["subscriptions"]["services"], true, "{reply:?}");
+    assert!(reply[1].get("service_command").is_none());
+    assert_eq!(reply[2]["service_command"], json!({"output":2}));
+    assert!(reply[3]["error"].as_str().unwrap().contains("一次手势"));
+}
+
+#[test]
+fn service_level_uses_the_original_gesture_only() {
+    let mut input = request("slider", "popup", 0);
+    input["slider"] = json!({"id":"level","value":45});
+    for (body, expected) in [
+        ("controlService('level',7,v)", json!({"level":[7,45]})),
+        ("controlService('output',7)", Value::Null),
+        ("controlService('level',7,99)", json!("error")),
+        (
+            "controlService('level',7,v);controlMedia('seek',v)",
+            json!("error"),
+        ),
+    ] {
+        let code = format!(
+            "export default ({{ui,surface,controlMedia,controlService}})=>surface==='bar'?ui.Label({{children:'ok'}}):ui.Slider({{id:'level',label:'level',value:0,onChange:v=>{{{body}}}}})"
+        );
+        let out = run(&[
+            json!({"module":code}),
+            request("init", "bar", 0),
+            input.clone(),
+        ]);
+        if expected == "error" {
+            assert!(out[2]["error"].is_string(), "{out:?}");
+        } else {
+            assert_eq!(out[2]["service_command"], expected, "{out:?}");
+        }
     }
 }

@@ -86,6 +86,8 @@ pub struct Subscriptions {
     pub visibility: bool,
     #[serde(default)]
     pub desktop: bool,
+    #[serde(default)]
+    pub services: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +210,9 @@ pub struct Data {
     pub player: Option<PlayerSnapshot>,
     #[serde(rename = "mediaResult")]
     pub media_result: Option<MediaResult>,
+    pub services: Vec<crate::services::Snapshot>,
+    #[serde(rename = "serviceResult")]
+    pub service_result: Option<crate::services::Receipt>,
     pub desktop: Option<DesktopInfo>,
     pub panel: Option<String>,
     pub event: String,
@@ -224,6 +229,7 @@ impl Data {
         Self {
             name: name.into(),
             preview: true,
+            services: crate::services::sample(),
             value: "运行中".into(),
             detail: "最近一次同步成功".into(),
             percent: Some(68),
@@ -353,6 +359,15 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
         state: input.state,
         ..Default::default()
     };
+    d.services = input
+        .services
+        .iter()
+        .filter(|s| project.permissions.contains(&s.domain.permission()))
+        .cloned()
+        .collect();
+    d.service_result = input
+        .service_result
+        .filter(|r| r.command.allowed(&project.permissions));
     if project.permissions.contains(&Desktop) {
         d.title.clone_from(&input.title);
         d.workspace = input.workspace;
