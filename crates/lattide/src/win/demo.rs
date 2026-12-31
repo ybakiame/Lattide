@@ -7,6 +7,14 @@ pub fn run() -> Result<(), String> {
     manager::run(scope::Scope::Demo(&fixtures))
 }
 pub unsafe extern "system" fn paint(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_SIZE {
+        unsafe {
+            let count = GetPropW(h, w!("Lattide.ProbeSizes")) as usize;
+            if count != 0 {
+                SetPropW(h, w!("Lattide.ProbeSizes"), (count + 1) as HANDLE);
+            }
+        }
+    }
     if msg != WM_PAINT {
         return unsafe { DefWindowProcW(h, msg, wp, lp) };
     }

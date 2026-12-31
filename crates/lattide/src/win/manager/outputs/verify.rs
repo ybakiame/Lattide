@@ -53,6 +53,7 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
         if bounds != Some((expected, m.display.dpi as u32)) {
             return Err(format!("bar bounds {bounds:?}, expected {expected:?}"));
         }
+        verify_anchor(m)?;
         probe::until("display work area", || {
             let h = ids[2 * i + 1] as HWND;
             m.display.contains(h) && rect(h).is_some_and(|r| r[1] == m.area()[1] + m.config.gap)
@@ -114,6 +115,7 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
     outputs.discover(ids.clone())?;
     for m in &mut outputs.screens {
         m.shell_layout();
+        verify_anchor(m)?;
         let [x, y, width, ..] = m.display.work;
         let expected = [x + 8, y + 8, width - 16, bar::height(m.display.dpi)];
         if m.bar.as_ref().and_then(bar::Bar::probe_bounds) != Some((expected, m.display.dpi as u32))
@@ -126,6 +128,7 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
         }
     }
     println!("PASS floating bars honor physical margins at each DPI");
+    outputs.verify_fullscreen()?;
     let id = ids[1];
     outputs.verify_transfer(&ids)?;
     outputs.save();
@@ -346,7 +349,120 @@ impl Outputs {
     }
 }
 
+fn verify_anchor(m: &Manager) -> Result<(), String> {
+    let bar = m.bar.as_ref().ok_or("missing bar")?;
+    let ([x, y, w, h], dpi) = bar.probe_bounds().ok_or("hidden bar")?;
+    let [left, top, ..] = m.display.bounds;
+    let points = |pixels: i32| pixels as f32 * 96. / dpi as f32;
+    for offset in [w / 4, 3 * w / 4] {
+        let anchor = bar
+            .probe_custom_anchor(offset)
+            .ok_or("missing panel anchor")?;
+        if (anchor.x - points(x - left + offset)).abs() > 0.01
+            || (anchor.top - points(y - top + h)).abs() > 0.01
+            || anchor.x < anchor.left
+            || anchor.x > anchor.right
+        {
+            return Err(format!("misplaced panel at {dpi} DPI: {anchor:?}"));
+        }
+    }
+    Ok(())
+}
+
 impl Outputs {
+    fn verify_fullscreen(&mut self) -> Result<(), String> {
+        // Supply the foreground identity to the normal bar policy without
+        // activating any window on the user's input desktop.
+        let fixture = probe::Fixture::spawn(1)?;
+        let h = fixture.id().ok_or("missing fullscreen fixture")? as HWND;
+        unsafe {
+            SetWindowLongW(h, GWL_STYLE, (WS_VISIBLE | WS_POPUP) as i32);
+        }
+        for index in [1, 0] {
+            let bounds = self.screens[index].display.bounds;
+            if !position(h, bounds) {
+                return Err(last());
+            }
+            probe::until("borderless fullscreen", || {
+                rect(h) == Some(bounds) && fullscreen(h)
+            })?;
+            for (i, m) in self.screens.iter_mut().enumerate() {
+                m.sync_bar(h)?;
+                if m.bar.is_none() != (i == index) {
+                    return Err("fullscreen affected the wrong display".into());
+                }
+                if i != index {
+                    m.shell_layout();
+                    verify_anchor(m)?;
+                }
+            }
+        }
+        drop(fixture);
+        for m in &mut self.screens {
+            m.sync_bar(null_mut())?;
+            m.shell_layout();
+            verify_anchor(m)?;
+        }
+        println!("PASS per-display fullscreen, bar restoration and custom popup anchors");
+        Ok(())
+    }
+
+    fn verify_reconnect_sizes(
+        &mut self,
+        displays: &[Display],
+        ids: &[usize],
+        h: HWND,
+    ) -> Result<(), String> {
+        // Leave the fixture on its own display while the logical display list
+        // changes. Windows can restore the native bounds before our scan.
+        let flush = || {
+            probe::until("flush fixture queue", || unsafe {
+                SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 100, null_mut()) != 0
+            })
+        };
+        flush()?;
+        let target = rect(h).ok_or("missing restored tile")?;
+        let dpi = displays[1].dpi;
+        let other = if dpi == 96 { 144 } else { 96 };
+        for (fallback_dpi, resize, events) in [(other, false, 2), (dpi, false, 0), (other, true, 1)]
+        {
+            let mut fallback = displays[0].clone();
+            fallback.dpi = fallback_dpi;
+            self.rescan(vec![fallback]);
+            self.rescan(displays.to_vec());
+            self.discover(ids.to_vec())?;
+            if resize {
+                let mut shorter = target;
+                shorter[3] -= 8;
+                if !position(h, shorter) {
+                    return Err(last());
+                }
+                probe::until("fixture needs ordinary resize", || rect(h) == Some(shorter))?;
+                flush()?;
+            }
+            let sizes = w!("Lattide.ProbeSizes");
+            if unsafe { SetPropW(h, sizes, 1usize as HANDLE) } == 0 {
+                return Err(last());
+            }
+            let m = &mut self.screens[1];
+            m.render(Instant::now(), true);
+            probe::until("reconnect scale refresh", || unsafe {
+                GetPropW(h, sizes) as usize == events + 1 && rect(h) == Some(target)
+            })?;
+            for _ in 0..3 {
+                m.render(Instant::now(), true);
+            }
+            flush()?;
+            if unsafe { RemovePropW(h, sizes) as usize } != events + 1 || rect(h) != Some(target) {
+                return Err("repeated resize or changed geometry after reconnect".into());
+            }
+            println!(
+                "PASS reconnect {fallback_dpi} -> {dpi} DPI, resize={resize}, {events} size events"
+            );
+        }
+        Ok(())
+    }
+
     fn verify_reconfiguration(
         &mut self,
         displays: &[Display],
@@ -439,6 +555,8 @@ impl Outputs {
             return Err("duplicate owner or stale output record".into());
         }
         println!("PASS repeated disconnect, manual workspace override and minimized restore");
+
+        self.verify_reconnect_sizes(displays, ids, tile as HWND)?;
 
         let before = self.screens[1].life.away[&float].floating;
         let now = Instant::now();

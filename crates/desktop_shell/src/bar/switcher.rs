@@ -98,6 +98,35 @@ fn properties(panel: Panel) -> (*const u16, *const u16) {
 }
 
 impl Bar {
+    /// Exercise the native custom panel properties on a verification bar
+    /// without starting a renderer. Return points relative to its display.
+    pub fn probe_custom_anchor(&self, offset: i32) -> Option<Anchor> {
+        if self.panels.iter().any(Option::is_some) {
+            return None;
+        }
+        let kind = Panel::Custom(WidgetId::parse("probe").ok()?, false);
+        let slot = Slot {
+            widget: kind.widget(),
+            workspace: None,
+            skin: Default::default(),
+            left: offset - 1,
+            right: offset + 1,
+        };
+        let (center, token) = properties(kind);
+        let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+        if !self.position(kind, &[slot]) {
+            return None;
+        }
+        let anchor = unsafe {
+            SetPropW(self.hwnd, token, generation as HANDLE);
+            let result = panel_anchor(kind, self.hwnd as usize, generation, |_| Some([0., 0.]));
+            RemovePropW(self.hwnd, token);
+            RemovePropW(self.hwnd, center);
+            result
+        };
+        anchor.filter(|_| panel_anchor(kind, self.hwnd as usize, generation, |_| None).is_none())
+    }
+
     pub fn owns_panel(&self, pid: u32) -> bool {
         self.panels.iter().flatten().any(|p| p.child.id() == pid)
     }

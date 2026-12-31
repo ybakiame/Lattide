@@ -386,8 +386,7 @@ impl Manager {
         self.config = config.clone();
     }
 
-    fn fullscreen_here(&self) -> bool {
-        let h = unsafe { GetForegroundWindow() };
+    fn fullscreen_here(&self, h: HWND) -> bool {
         self.display.contains(h) && fullscreen(h)
     }
 
@@ -409,7 +408,17 @@ impl Manager {
                 }
             }
         }
-        let show = self.config.bar && !self.fullscreen_here();
+        let foreground = unsafe { GetForegroundWindow() };
+        self.sync_bar(foreground)?;
+        self.animate = !switched && motion();
+        self.reconcile(ids, foreground as usize);
+        if self.life.identity.contains_key(&self.last_fg) {
+            self.life.last_client = Some(self.last_fg);
+        }
+        Ok(())
+    }
+    fn sync_bar(&mut self, foreground: HWND) -> Result<(), String> {
+        let show = self.config.bar && !self.fullscreen_here(foreground);
         if !show
             || self
                 .bar
@@ -423,11 +432,6 @@ impl Manager {
             let mut bar = bar::Bar::new(self.config.bar_floating)?;
             bar.resume(std::mem::take(&mut self.suspended));
             self.bar = Some(bar);
-        }
-        self.animate = !switched && motion();
-        self.reconcile(ids, unsafe { GetForegroundWindow() } as usize);
-        if self.life.identity.contains_key(&self.last_fg) {
-            self.life.last_client = Some(self.last_fg);
         }
         Ok(())
     }
@@ -488,7 +492,7 @@ impl Manager {
         let single = unsafe { GetSystemMetrics(SM_CMONITORS) == 1 };
         let settings = self.config.tabs;
         let dpi = self.display.dpi;
-        let show = !self.fullscreen_here();
+        let show = !self.fullscreen_here(unsafe { GetForegroundWindow() });
         let snapshot = self.desk.snapshot();
         let columns: HashMap<_, _> = snapshot
             .chunk_by(|a, b| (a.workspace, a.column) == (b.workspace, b.column))
