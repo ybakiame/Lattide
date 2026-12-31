@@ -47,6 +47,40 @@ impl Desktop {
     }
 }
 
+impl Desktop {
+    /// Merge the columns from a disconnected display into matching strips.
+    /// Only accept in-memory layouts from a disjoint set of clients. Keep
+    /// this display's focus, page selection and navigation history intact.
+    pub fn append_display(&mut self, other: &SavedLayout) -> bool {
+        let mut ids: HashSet<_> = self.snapshot().iter().map(|w| w.id).collect();
+        if other
+            .strips
+            .iter()
+            .flat_map(|s| &s.cols)
+            .flat_map(|c| &c.rows)
+            .any(|&id| id == 0 || !ids.insert(id))
+        {
+            return false;
+        }
+        for (s, incoming) in self.strips.iter_mut().zip(&other.strips) {
+            if incoming.cols.is_empty() {
+                continue;
+            }
+            s.order = Default::default();
+            s.focus = s.focus.or(incoming.focus);
+            for mut col in incoming.cols.iter().cloned() {
+                // A pixel width from another output may exceed the new page.
+                col.pixels = None;
+                col.overflow = false;
+                s.cols.push(col);
+            }
+            s.heights.extend(&incoming.heights);
+        }
+        self.record_focus();
+        true
+    }
+}
+
 impl SavedLayout {
     /// Validate before exposing the layout to navigation and pixel arithmetic.
     /// The caller must separately check native identities before using any ID.
@@ -101,6 +135,36 @@ impl SavedLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn append_display_keeps_local_focus_and_incoming_tabs_and_slots() {
+        let mut local = Desktop::default();
+        local.add(1, 50);
+        local.command(Action::Workspace(2), false);
+        local.add(2, 33);
+        let mut other = Desktop::default();
+        other.add(3, 67);
+        other.add_at(4, 67, 0, Placement::Tab, true);
+        other.add_at(5, 33, 2, Placement::Last, true);
+        let slot = other.take(5).unwrap();
+        let saved = other.save_layout([(5, slot)]);
+        assert!(local.append_display(&saved));
+        assert_eq!(local.current, 2);
+        assert_eq!(local.focused(), Some(2));
+        assert_eq!(local.counts()[..3], [3, 0, 2]);
+        let before = local.snapshot();
+        assert!(
+            before
+                .iter()
+                .any(|r| r.id == 4 && r.tabbed && r.selected && r.width == 67)
+        );
+        assert!(!local.append_display(&saved));
+        assert_eq!(local.snapshot(), before);
+        let slot = local.take(5).unwrap();
+        assert_eq!(slot.workspace, 2);
+        local.put(5, slot);
+        assert_eq!(local.snapshot(), before);
+    }
 
     fn roundtrip(d: &Desktop, slots: Vec<(Id, Slot)>) -> Desktop {
         let bytes = serde_json::to_vec(&d.save_layout(slots)).unwrap();

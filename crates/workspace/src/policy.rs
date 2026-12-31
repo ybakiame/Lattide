@@ -97,6 +97,12 @@ impl Desktop {
         self.record_focus();
     }
 
+    pub fn workspace_of(&self, id: Id) -> Option<usize> {
+        self.strips
+            .iter()
+            .position(|strip| strip.find(id).is_some())
+    }
+
     pub fn snapshot(&self) -> Vec<WindowInfo> {
         let mut out = Vec::new();
         for (workspace, s) in self.strips.iter().enumerate() {
