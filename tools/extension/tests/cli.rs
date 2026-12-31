@@ -185,7 +185,7 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         .unwrap();
     let mut input = cli.stdin.take().unwrap();
     for event in [
-        serde_json::json!({"event":"visibility","surface":"bar","panel":"popup"}),
+        serde_json::json!({"event":"visibility","surface":"bar","panel":"panel:player"}),
         serde_json::json!({"event":"media","surface":"bar"}),
     ] {
         writeln!(input, "{event}").unwrap();
@@ -198,7 +198,10 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
         )
         .unwrap();
     }
-    for (surface, id, value) in [("popup", "position", 50), ("sidebar", "volume", 72)] {
+    for (surface, id, value) in [
+        ("panel:player", "position", 50),
+        ("panel:player-side", "volume", 72),
+    ] {
         writeln!(
             input,
             "{}",
@@ -217,6 +220,13 @@ fn now_playing_package_uses_sample_data_and_discards_transport_requests() {
     for (i, frame) in frames.into_iter().enumerate() {
         assert!(frame.get("subscriptions").is_none() && frame.get("checkpoint").is_none());
         assert_eq!(frame["bar"][0]["children"][1]["text"], "午后电台");
+        assert_eq!(
+            frame["panels"],
+            serde_json::json!({
+                "popup":{"id":"player","anchor":"center"},
+                "sidebar":{"id":"player-side","anchor":"end"}
+            })
+        );
         assert_eq!(frame["sidebar"], frame["popup"]);
         let details = &frame["popup"][0]["children"];
         let header = &details[0]["children"];

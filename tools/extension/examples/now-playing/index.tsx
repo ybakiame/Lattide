@@ -3,12 +3,15 @@ import { compact, elapsed } from "./format.ts"
 type PreviewState = { position?: number; volume?: number }
 
 export default function NowPlaying({ data, state, surface, ui, subscribe, controlMedia }: WidgetContext<PreviewState>) {
-    const { Row, Column, Icon, Heading, Label, Progress, Button, Cover, Slider } = ui
+    const { Panel, Row, Column, Icon, Heading, Label, Progress, Button, Cover, Slider } = ui
     subscribe("media", "visibility")
+    const details = (content: JSX.Element) => surface === "sidebar"
+        ? <Panel id="player-side" anchor="end">{content}</Panel>
+        : <Panel id="player" anchor="center">{content}</Panel>
     const player = data.player
     if (!player) {
         return surface === "bar" ? <Icon name="music" />
-            : <Row gap={6}><Icon name="music" /><Label>暂无媒体</Label></Row>
+            : details(<Row gap={6}><Icon name="music" /><Label>暂无媒体</Label></Row>)
     }
 
     const { title, artist, playing, positionMs, durationMs } = player
@@ -54,7 +57,7 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
         <Label>{volume}%</Label>
     </Row>
 
-    return <Column gap={10}>
+    return details(<Column gap={10}>
         <Row gap={12}>
             <Cover radius={12} />
             {metadata}
@@ -62,5 +65,5 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
         {timing}
         {transport}
         {mixer}
-    </Column>
+    </Column>)
 }

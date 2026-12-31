@@ -18,15 +18,19 @@ media 允许读取系统当前媒体会话，media_control 允许通过手势控
 
 示例通过 `subscribe("media", "visibility")` 订阅播放器变化和面板开关。即使启动时没有播放器，也要先订阅才能收到首个会话。播放、暂停和切歌图标跟随系统确认的状态。仅在面板展开并且播放进度跨秒时刷新计时。顶栏因全屏临时隐藏时，宿主释放订阅，恢复时重新读取当前会话。
 
+## 面板声明
+
+弹窗 `player` 对齐入口中线，侧栏 `player-side` 停靠在右侧。可把弹窗的 `anchor` 改为 `start` 或 `end` 试用贴边对齐。两个视图共用同一个扩展实例。示例使用宿主入口和图钉，无需申请桌面动作权限。
+
 ## 外部编辑器预览
 
 在仓库根目录运行 `lattide-ext watch tools/extension/examples/now-playing --events`。保存 `format.ts` 后，预览会重新编译并输出新画面。逐行输入下列事件，展开弹窗，点击播放控制，再将进度设为 50%、模拟音量设为 72%。两处应同时显示 1:53 / 3:46 和 72%。播放器隐藏上一曲按钮时仍可用 `toggle` 定位。预览不会向系统发送指令。
 
 ```jsonl
-{"event":"visibility","surface":"bar","panel":"popup"}
-{"event":"button","surface":"popup","buttonId":"toggle"}
-{"event":"slider","surface":"popup","slider":{"id":"position","value":50}}
-{"event":"slider","surface":"sidebar","slider":{"id":"volume","value":72}}
+{"event":"visibility","surface":"bar","panel":"panel:player"}
+{"event":"button","surface":"panel:player","buttonId":"toggle"}
+{"event":"slider","surface":"panel:player","slider":{"id":"position","value":50}}
+{"event":"slider","surface":"panel:player-side","slider":{"id":"volume","value":72}}
 ```
 
 示例不申请 `storage`。恢复后从当前媒体快照重绘，不把曲目和播放状态保存到磁盘。
