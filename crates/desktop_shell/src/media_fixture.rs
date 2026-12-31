@@ -24,6 +24,15 @@ fn private_transport() {
     result.unwrap();
 }
 
+fn wait_receipt(ticket: &mut Ticket) -> MediaStatus {
+    loop {
+        if let Some(result) = ticket.poll() {
+            return result.status;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn roundtrip() -> windows::core::Result<()> {
     let player = MediaPlayer::new()?;
     player.CommandManager()?.SetIsEnabled(false)?;
@@ -323,7 +332,8 @@ fn roundtrip() -> windows::core::Result<()> {
             let actions = rt.poll(&fresh);
             if !actions.is_empty() {
                 assert_eq!(actions, [Request::Media(playing.generation, expected)]);
-                broker.control(playing.generation, expected);
+                let mut ticket = broker.control(playing.generation, expected);
+                assert_eq!(wait_receipt(&mut ticket), MediaStatus::Accepted);
                 break;
             }
             assert!(
@@ -350,7 +360,13 @@ fn roundtrip() -> windows::core::Result<()> {
     }
     println!("seek readback confirmed at 120 seconds");
     assert!(
-        broker.snapshot().unwrap().audio_key.as_ref() == Some(&audio.key),
+        broker
+            .snapshot()
+            .unwrap()
+            .audio_key
+            .as_ref()
+            .map(|k| &k.session)
+            == Some(&audio.key),
         "only the test-created audio session may be modified"
     );
     assert_eq!(playing.volume, Some(35));
@@ -401,8 +417,44 @@ fn roundtrip() -> windows::core::Result<()> {
     confirm(&mut runtime, 61);
     assert_eq!(audio.level()?, 61);
     println!("external mixer change and final burst value reached popup and sidebar");
+    // A paused player may retain exactly one controllable session.
+    unsafe { audio.client.Stop()? };
+    controls.SetPlaybackStatus(MediaPlaybackStatus::Paused)?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let paused = loop {
+        let current = wait(false);
+        if broker
+            .snapshot()
+            .unwrap()
+            .audio_key
+            .is_some_and(|k| !k.active && k.session == audio.key)
+        {
+            break current;
+        }
+        assert!(Instant::now() < deadline, "missing paused session");
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    assert_eq!(paused.volume, Some(61));
+    let mut ticket = broker.control(paused.generation, Action::Volume(48));
+    assert_eq!(wait_receipt(&mut ticket), MediaStatus::Accepted);
+    assert_eq!(audio.level()?, 48);
+    assert_eq!(audio.master()?, master);
+    unsafe {
+        audio.volume.SetMasterVolume(0.61, std::ptr::null())?;
+        audio.client.Start()?;
+    }
+    controls.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
+    let playing = wait(true);
+    assert_ne!(playing.generation, paused.generation);
+    assert_eq!(playing.volume, Some(61));
+    println!("paused single session 61 -> 48, endpoint unchanged, resumed");
+    let t_generation = playing.generation;
     let other = SilentSession::new()?;
-    broker.control(playing.generation, Action::Volume(10));
+    let mut ambiguous = broker.control(playing.generation, Action::Volume(10));
+    assert!(matches!(
+        wait_receipt(&mut ambiguous),
+        MediaStatus::Unavailable | MediaStatus::Stale
+    ));
     let deadline = Instant::now() + Duration::from_secs(3);
     while wait(true).volume.is_some() {
         assert!(
@@ -413,6 +465,7 @@ fn roundtrip() -> windows::core::Result<()> {
     }
     assert_eq!(audio.level()?, 61);
     assert_eq!(other.level()?, 35);
+    assert_eq!(wait(true).volume_status, Some(VolumeStatus::Ambiguous));
     assert_eq!(audio.master()?, master);
     println!("ambiguous write rejected; other session and endpoint unchanged");
     drop(other);
@@ -425,10 +478,64 @@ fn roundtrip() -> windows::core::Result<()> {
         assert!(Instant::now() < deadline, "single session did not recover");
         std::thread::sleep(Duration::from_millis(30));
     };
+    assert_eq!(playing.default_output, Some(true));
+    assert_eq!(playing.volume_status, Some(VolumeStatus::Ready));
+    let mut stale = broker.control(t_generation, Action::Volume(0));
+    assert_eq!(wait_receipt(&mut stale), MediaStatus::Stale);
+    assert_eq!(audio.level()?, 61);
+    unsafe { audio.client.Stop()? };
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while wait(true).volume_status != Some(VolumeStatus::Inactive) {
+        assert!(Instant::now() < deadline, "dormant session not reported");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    if let Some(alternate) = SilentSession::alternate()? {
+        let before = alternate.master()?;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let routed = loop {
+            let current = wait(true);
+            if current.default_output == Some(false) {
+                break current;
+            }
+            assert!(Instant::now() < deadline, "missing alternate device");
+            std::thread::sleep(Duration::from_millis(30));
+        };
+        assert!(
+            broker
+                .snapshot()
+                .unwrap()
+                .audio_key
+                .as_ref()
+                .is_some_and(|k| k.session == alternate.key)
+        );
+        let mut old = broker.control(playing.generation, Action::Volume(11));
+        assert_eq!(wait_receipt(&mut old), MediaStatus::Stale);
+        assert_eq!(alternate.level()?, 35);
+        let mut request = broker.control(routed.generation, Action::Volume(23));
+        assert_eq!(wait_receipt(&mut request), MediaStatus::Accepted);
+        assert_eq!(alternate.level()?, 23);
+        assert_eq!(audio.level()?, 61);
+        assert_eq!(alternate.master()?, before);
+        assert_eq!(audio.master()?, master);
+        println!("alternate render device 35 -> 23, stale write rejected, both masters unchanged");
+    } else {
+        println!("no second usable render device");
+    }
+    unsafe { audio.client.Start()? };
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let playing = loop {
+        let t = wait(true);
+        if t.volume == Some(61) {
+            break t;
+        }
+        assert!(Instant::now() < deadline, "resumed session not recovered");
+        std::thread::sleep(Duration::from_millis(30));
+    };
     let fresh = Data {
         player: Some(playing.clone()),
         ..Default::default()
     };
+    println!("accepted and stale receipts checked, inactive and resumed session recovered");
     let (reference, checkpoint) = runtime.take_checkpoint().unwrap();
     drop(runtime);
     let mut resumed = Runtime::default();
@@ -495,18 +602,43 @@ use windows::Win32::Media::Audio::{
 };
 // Allocate a private GUID and start an empty stream. Never submit audio samples.
 struct SilentSession {
-    _client: IAudioClient,
+    client: IAudioClient,
     key: String,
     volume: ISimpleAudioVolume,
     endpoint: IAudioEndpointVolume,
 }
 impl SilentSession {
     fn new() -> windows::core::Result<Self> {
-        use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+        let device = unsafe {
+            Self::devices()?.GetDefaultAudioEndpoint(Audio::eRender, Audio::eMultimedia)?
+        };
+        Self::open(&device)
+    }
+    fn devices() -> windows::core::Result<Audio::IMMDeviceEnumerator> {
+        use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+        unsafe { CoCreateInstance(&Audio::MMDeviceEnumerator, None, CLSCTX_ALL) }
+    }
+    fn alternate() -> windows::core::Result<Option<Self>> {
+        use crate::audio::device_id;
         unsafe {
-            let devices: Audio::IMMDeviceEnumerator =
-                CoCreateInstance(&Audio::MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let device = devices.GetDefaultAudioEndpoint(Audio::eRender, Audio::eMultimedia)?;
+            let devices = Self::devices()?;
+            let default =
+                device_id(&devices.GetDefaultAudioEndpoint(Audio::eRender, Audio::eMultimedia)?)?;
+            let outputs = devices.EnumAudioEndpoints(Audio::eRender, Audio::DEVICE_STATE_ACTIVE)?;
+            for i in 0..outputs.GetCount()? {
+                let device = outputs.Item(i)?;
+                if device_id(&device)? != default
+                    && let Ok(session) = Self::open(&device)
+                {
+                    return Ok(Some(session));
+                }
+            }
+        }
+        Ok(None)
+    }
+    fn open(device: &Audio::IMMDevice) -> windows::core::Result<Self> {
+        use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
+        unsafe {
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
             let id = windows::core::GUID::new()?;
             let format = client.GetMixFormat()?;
@@ -531,7 +663,7 @@ impl SilentSession {
             volume.SetMasterVolume(0.35, std::ptr::null())?;
             client.Start()?;
             Ok(Self {
-                _client: client,
+                client,
                 key: key?,
                 volume,
                 endpoint: device.Activate(CLSCTX_ALL, None)?,

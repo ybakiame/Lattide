@@ -1,9 +1,12 @@
 //! One event subscription per active media service, shared by the bar and panels.
 use crate::widget::cover::Cover;
 pub use lattide_config::widget_data::MediaCommand as Action;
-use lattide_config::widget_data::PlayerSnapshot;
+use lattide_config::widget_data::{MediaStatus, PlayerSnapshot, VolumeStatus};
 mod artwork;
 mod mixer;
+mod receipt;
+use receipt::Command;
+pub(super) use receipt::Ticket;
 use std::{
     sync::{
         Arc, Mutex, Weak,
@@ -57,7 +60,7 @@ impl SeekRange {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     seek: Option<SeekRange>,
-    audio_key: Option<String>,
+    audio_key: Option<mixer::Route>,
     pub label: String,
     pub player: PlayerSnapshot,
     source: windows::core::HSTRING,
@@ -182,6 +185,8 @@ impl Track {
                 can_toggle: toggle,
                 can_seek: seek.is_some() && times.is_some(),
                 volume: None,
+                volume_status: None,
+                default_output: None,
                 can_previous: controls.IsPreviousEnabled().unwrap_or(false),
                 can_next: controls.IsNextEnabled().unwrap_or(false),
                 position_ms: times.map(|t| t.0),
@@ -190,27 +195,34 @@ impl Track {
             },
         })
     }
-    fn send(&self, manager: &Manager, s: &Session, action: Action) -> bool {
-        if !self.player.supports(action) || !Self::read(s).is_some_and(|t| self.same_target(&t)) {
-            return false;
+    fn send(&self, manager: &Manager, s: &Session, action: Action) -> MediaStatus {
+        if !self.player.supports(action) {
+            return MediaStatus::Unavailable;
+        }
+        if !Self::read(s).is_some_and(|t| self.same_target(&t)) {
+            return MediaStatus::Stale;
         }
         let op = match action {
             Action::Seek(percent) => {
                 let Some(target) = self.seek.and_then(|range| range.target(percent)) else {
-                    return false;
+                    return MediaStatus::Unavailable;
                 };
                 s.TryChangePlaybackPositionAsync(target)
             }
             Action::Volume(percent) => {
                 // Re-resolve on every write, even if this was the same track.
-                return mixer::resolve(manager, s, &self.source)
-                    .is_some_and(|b| self.audio_key.as_ref() == Some(&b.key) && b.set(percent));
+                return match mixer::resolve(manager, &self.source, !self.player.playing) {
+                    Err(_) => MediaStatus::Unavailable,
+                    Ok(b) if self.audio_key.as_ref() != Some(&b.key) => MediaStatus::Stale,
+                    Ok(b) if b.set(percent) => MediaStatus::Accepted,
+                    Ok(_) => MediaStatus::Failed,
+                };
             }
             Action::Previous => s.TrySkipPreviousAsync(),
             Action::Next => s.TrySkipNextAsync(),
             Action::Toggle => {
                 let Ok(info) = s.GetPlaybackInfo() else {
-                    return false;
+                    return MediaStatus::Unavailable;
                 };
                 if info
                     .Controls()
@@ -224,13 +236,17 @@ impl Track {
                 }
             }
         };
-        op.and_then(|op| op.join()).unwrap_or(false)
+        match op.and_then(|op| op.join()) {
+            Ok(true) => MediaStatus::Accepted,
+            Ok(false) => MediaStatus::Rejected,
+            Err(_) => MediaStatus::Failed,
+        }
     }
 }
 
 enum Message {
     Changed,
-    Control(u64, Action),
+    Control(Command),
 }
 
 struct Inbox {
@@ -238,7 +254,7 @@ struct Inbox {
     dirty: AtomicBool,
     artwork_changed: AtomicBool,
     volume: AtomicBool,
-    adjustments: Mutex<[Option<(u64, Action)>; 2]>,
+    adjustments: Mutex<[Option<Command>; 2]>,
 }
 impl Inbox {
     fn invalidate(&self) {
@@ -347,14 +363,28 @@ impl Player {
             self.inbox.invalidate();
         }
     }
-    pub fn control(&self, generation: u64, action: Action) {
+    pub fn control(&self, generation: u64, action: Action) -> Ticket {
+        let (command, ticket) = Command::new(generation, action);
         if action.percent().is_some() {
             let index = usize::from(matches!(action, Action::Volume(_)));
-            self.inbox.adjustments.lock().unwrap()[index] = Some((generation, action));
+            let replaced = self.inbox.adjustments.lock().unwrap()[index].replace(command);
+            if let Some(old) = replaced {
+                old.finish(MediaStatus::Superseded);
+            }
             self.inbox.invalidate();
-            return;
+        } else {
+            use mpsc::TrySendError::*;
+            match self.inbox.tx.try_send(Message::Control(command)) {
+                Err(Full(Message::Control(c))) => {
+                    c.finish(MediaStatus::Busy);
+                }
+                Err(Disconnected(Message::Control(c))) => {
+                    c.finish(MediaStatus::Unavailable);
+                }
+                _ => {}
+            }
         }
-        let _ = self.inbox.tx.try_send(Message::Control(generation, action));
+        ticket
     }
 }
 
@@ -374,7 +404,7 @@ fn monitor(
     let mut cover_key = 0;
     let mut next_write = Instant::now();
     let mut next_probe = Instant::now();
-    let mut audio = None::<(String, u8)>;
+    let mut audio = Err(VolumeStatus::Unavailable);
     loop {
         let (art_dirty, volume) = if let Some(m) = inbox.upgrade() {
             m.dirty.store(false, Ordering::Release);
@@ -440,21 +470,32 @@ fn monitor(
         }
         let mut track = previous.as_ref().and_then(Track::read);
         let now = Instant::now();
-        if volume
-            && let (Some(manager), Some(session), Some(t)) = (&manager, &previous, track.as_mut())
-        {
-            if switched || now >= next_probe {
-                audio = mixer::resolve(manager, session, &t.source)
-                    .and_then(|b| b.read().map(|value| (b.key, value)));
+        if volume && let (Some(manager), Some(t)) = (&manager, track.as_mut()) {
+            if switched
+                || now >= next_probe
+                || state.lock().unwrap().as_ref().is_none_or(|old| {
+                    old.player.playing != t.player.playing || old.source != t.source
+                })
+            {
+                audio = mixer::resolve(manager, &t.source, !t.player.playing).and_then(|b| {
+                    b.read()
+                        .map(|value| (b.key, value))
+                        .ok_or(VolumeStatus::Unavailable)
+                });
                 next_probe = now + Duration::from_secs(1);
             }
-            if let Some((key, value)) = &audio {
-                t.audio_key = Some(key.clone());
-                t.player.volume = Some(*value);
+            match &audio {
+                Ok((key, value)) => {
+                    t.audio_key = Some(key.clone());
+                    t.player.volume = Some(*value);
+                    t.player.volume_status = Some(VolumeStatus::Ready);
+                    t.player.default_output = key.is_default;
+                }
+                Err(status) => t.player.volume_status = Some(*status),
             }
         } else {
             next_probe = now;
-            audio = None;
+            audio = Err(VolumeStatus::Unavailable);
         }
         let (changed, progress) = {
             let mut last = state.lock().unwrap();
@@ -475,6 +516,7 @@ fn monitor(
                     Some(old)
                         if !switched
                             && current.audio_key == old.audio_key
+                            && current.player.volume_status == old.player.volume_status
                             && current.same_target(old) =>
                     {
                         old.player.generation
@@ -515,18 +557,26 @@ fn monitor(
         if volume && track.is_some() {
             delay = delay.min(next_probe.saturating_duration_since(Instant::now()));
         }
-        let send = |generation, action| {
-            if let (Some(shown), Some(m)) = (&track, &manager)
-                && shown.player.generation == generation
+        let send = |command: Command| {
+            let status = if command.expired() {
+                MediaStatus::Timeout
+            } else if let (Some(shown), Some(m)) = (&track, &manager)
+                && shown.player.generation == command.generation
                 && let Some(current) = select(m)
                 && previous.as_ref() == Some(&current)
                 && inbox.upgrade().is_some_and(|mail| {
-                    !matches!(action, Action::Volume(_)) || mail.volume.load(Ordering::Acquire)
+                    !matches!(command.action, Action::Volume(_))
+                        || mail.volume.load(Ordering::Acquire)
                 })
             {
-                return shown.send(m, &current, action);
+                shown.send(m, &current, command.action)
+            } else {
+                MediaStatus::Stale
+            };
+            if command.finish(status) {
+                notify();
             }
-            false
+            status == MediaStatus::Accepted
         };
         // Keep the most recent commit for each slider. Transport commands
         // have a separate queue and never wait for the rate limit.
@@ -546,8 +596,8 @@ fn monitor(
         };
         drop(mail);
         if let Some(batch) = due {
-            for (generation, action) in batch.into_iter().flatten() {
-                if send(generation, action) {
+            for command in batch.into_iter().flatten() {
+                if send(command) {
                     settle = Some(Instant::now() + Duration::from_millis(500));
                 }
             }
@@ -556,8 +606,8 @@ fn monitor(
             continue;
         }
         match rx.recv_timeout(delay) {
-            Ok(Message::Control(generation, action)) => {
-                if send(generation, action) {
+            Ok(Message::Control(command)) => {
+                if send(command) {
                     settle = Some(Instant::now() + Duration::from_millis(500));
                 }
             }

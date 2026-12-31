@@ -125,6 +125,18 @@ impl State {
 }
 
 #[cfg(windows)]
+pub(crate) fn device_id(
+    device: &windows::Win32::Media::Audio::IMMDevice,
+) -> windows::core::Result<String> {
+    unsafe {
+        let id = device.GetId()?;
+        let name = id.to_string();
+        windows::Win32::System::Com::CoTaskMemFree(Some(id.0.cast()));
+        Ok(name?)
+    }
+}
+
+#[cfg(windows)]
 mod native {
     use super::*;
     use std::{ptr::null, time::Duration};
@@ -144,10 +156,7 @@ mod native {
             let devices: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let device = devices.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
-            let id = device.GetId()?;
-            let name = id.to_string();
-            CoTaskMemFree(Some(id.0.cast()));
-            Ok((name?, device.Activate(CLSCTX_ALL, None)?))
+            Ok((device_id(&device)?, device.Activate(CLSCTX_ALL, None)?))
         }
     }
     fn update(device: &IAudioEndpointVolume, p: Pending, failed: &mut bool) -> Result<Output> {

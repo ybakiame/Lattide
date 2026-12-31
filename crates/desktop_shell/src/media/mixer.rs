@@ -1,12 +1,16 @@
 //! Resolve a single render session on the media worker's COM apartment.
 //! No endpoint volume object or native identifier reaches the extension.
-use super::{Manager, Session};
+use super::Manager;
+use crate::audio::device_id;
+use lattide_config::widget_data::VolumeStatus::{self, Ambiguous, Inactive, Unavailable};
 use windows::{
     Win32::{
         Media::Audio::*,
+        Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath},
         System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
+        UI::Shell::{IShellItem2, SHCreateItemFromParsingName},
     },
-    core::{HSTRING, Interface},
+    core::{HSTRING, Interface, PWSTR},
 };
 use windows_sys::Win32::{
     Foundation::CloseHandle,
@@ -16,8 +20,16 @@ use windows_sys::Win32::{
     },
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Route {
+    pub session: String,
+    pub output: String,
+    pub active: bool,
+    pub is_default: Option<bool>,
+}
+
 pub(super) struct Binding {
-    pub key: String,
+    pub key: Route,
     volume: ISimpleAudioVolume,
 }
 
@@ -38,7 +50,44 @@ impl Binding {
     }
 }
 
-fn matches_process(source: &str, pid: u32) -> bool {
+// Strings returned by the Shell and Core Audio belong to the COM allocator.
+unsafe fn take_string(raw: PWSTR) -> Option<String> {
+    if raw.is_null() {
+        return None;
+    }
+    unsafe {
+        let value = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast()));
+        value.filter(|s| !s.is_empty())
+    }
+}
+
+// Desktop apps can publish an explicit AppUserModelID (e.g. Chrome) that
+// GetApplicationUserModelId on the audio process doesn't know about.
+fn shell_target(source: &str) -> Option<String> {
+    if source.is_empty()
+        || source.len() > 512
+        || source.contains(['\0', ':', '/'])
+        || source
+            .split('\\')
+            .any(|part| matches!(part, "" | "." | ".."))
+        || (!source.contains('\\') && source.to_ascii_lowercase().ends_with(".exe"))
+    {
+        return None;
+    }
+    let name = HSTRING::from(format!(r"shell:AppsFolder\{source}"));
+    unsafe {
+        let app: IShellItem2 = SHCreateItemFromParsingName(&name, None).ok()?;
+        let id = take_string(app.GetString(&PKEY_AppUserModel_ID).ok()?)?;
+        if !id.eq_ignore_ascii_case(source) {
+            return None;
+        }
+        take_string(app.GetString(&PKEY_Link_TargetParsingPath).ok()?)
+            .filter(|path| std::path::Path::new(path).is_absolute())
+    }
+}
+
+fn matches_process(source: &str, target: Option<&str>, pid: u32) -> bool {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
@@ -60,99 +109,165 @@ fn matches_process(source: &str, pid: u32) -> bool {
         }
         has_path
             && String::from_utf16(&path[..len as usize])
-                .is_ok_and(|path| matches_image(source, &path))
+                .is_ok_and(|path| matches_image(source, target, &path))
     }
 }
 
-fn matches_image(source: &str, path: &str) -> bool {
+fn matches_image(source: &str, target: Option<&str>, path: &str) -> bool {
+    if let Some(target) = target {
+        return path.eq_ignore_ascii_case(target);
+    }
     path.eq_ignore_ascii_case(source)
         || path
             .rsplit_once('\\')
             .is_some_and(|(_, exe)| exe.eq_ignore_ascii_case(source))
 }
 
-fn unique_source(manager: &Manager, session: &Session, source: &HSTRING) -> Option<()> {
-    let sessions = manager.GetSessions().ok()?;
-    let source = source.to_string();
+// GetCurrentSession and GetSessions can return different COM wrappers for
+// the same player. Count the source IDs instead of comparing wrapper pointers.
+fn unique_source(
+    source: &str,
+    sessions: impl IntoIterator<Item = windows::core::Result<HSTRING>>,
+) -> Result<(), VolumeStatus> {
     let mut found = false;
-    for i in 0..sessions.Size().ok()? {
-        let s = sessions.GetAt(i).ok()?;
-        if s.SourceAppUserModelId()
-            .ok()?
+    for id in sessions {
+        if id
+            .map_err(|_| Unavailable)?
             .to_string()
-            .eq_ignore_ascii_case(&source)
+            .eq_ignore_ascii_case(source)
         {
-            if found || s != *session {
-                return None;
+            if found {
+                return Err(Ambiguous);
             }
             found = true;
         }
     }
-    found.then_some(())
+    found.then_some(()).ok_or(Unavailable)
 }
 
-pub(super) fn resolve(manager: &Manager, session: &Session, source: &HSTRING) -> Option<Binding> {
+pub(super) fn resolve(
+    manager: &Manager,
+    source: &HSTRING,
+    paused: bool,
+) -> Result<Binding, VolumeStatus> {
     if source.is_empty() {
-        return None;
+        return Err(Unavailable);
     }
-    unique_source(manager, session, source)?;
-    lookup(&source.to_string())
+    let sessions = manager.GetSessions().map_err(|_| Unavailable)?;
+    let count = sessions.Size().map_err(|_| Unavailable)?;
+    let source = source.to_string();
+    unique_source(
+        &source,
+        (0..count).map(|i| sessions.GetAt(i)?.SourceAppUserModelId()),
+    )?;
+    lookup(&source, paused)
 }
 
-fn lookup(source: &str) -> Option<Binding> {
+fn lookup(source: &str, paused: bool) -> Result<Binding, VolumeStatus> {
+    let target = shell_target(source);
     let mut found = None;
+    let mut dormant = None;
+    let mut inactive_count = 0;
     unsafe {
         let devices: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|_| Unavailable)?;
+        let default = devices
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .and_then(|d| device_id(&d))
+            .ok();
         let outputs = devices
             .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
-            .ok()?;
-        for i in 0..outputs.GetCount().ok()? {
-            let device = outputs.Item(i).ok()?;
-            let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
-            let sessions = mgr.GetSessionEnumerator().ok()?;
-            for j in 0..sessions.GetCount().ok()? {
-                let session: IAudioSessionControl2 = sessions.GetSession(j).ok()?.cast().ok()?;
-                // Some players also publish dormant cross-process sessions.
-                // Never guess which inactive session will resume.
-                if session.GetState().ok()? != AudioSessionStateActive
-                    || session.IsSystemSoundsSession().0 == 0
-                {
+            .map_err(|_| Unavailable)?;
+        for i in 0..outputs.GetCount().map_err(|_| Unavailable)? {
+            let device = outputs.Item(i).map_err(|_| Unavailable)?;
+            let mgr: IAudioSessionManager2 =
+                device.Activate(CLSCTX_ALL, None).map_err(|_| Unavailable)?;
+            let sessions = mgr.GetSessionEnumerator().map_err(|_| Unavailable)?;
+            for j in 0..sessions.GetCount().map_err(|_| Unavailable)? {
+                let session: IAudioSessionControl2 = sessions
+                    .GetSession(j)
+                    .map_err(|_| Unavailable)?
+                    .cast()
+                    .map_err(|_| Unavailable)?;
+                let state = session.GetState().map_err(|_| Unavailable)?;
+                if state == AudioSessionStateExpired || session.IsSystemSoundsSession().0 == 0 {
                     continue;
                 }
                 // GetProcessId may succeed with AUDCLNT_S_NO_SINGLE_PROCESS.
                 // The generated wrapper discards that distinction.
                 let mut pid = 0;
                 let status = (session.vtable().GetProcessId)(session.as_raw(), &mut pid);
-                if pid == 0 || !matches_process(source, pid) {
+                if status.is_err() || pid == 0 || !matches_process(source, target.as_deref(), pid) {
                     continue;
                 }
-                if status.0 != 0 || found.is_some() {
-                    return None;
+                let active = state == AudioSessionStateActive;
+                if !active {
+                    // MediaPlayer may keep a dormant cross-process session
+                    // alongside the app's own stream. Never bind to that stub.
+                    if status.0 != 0 {
+                        continue;
+                    }
+                    inactive_count += 1;
+                    if !paused || inactive_count > 1 {
+                        continue;
+                    }
+                } else if status.0 != 0 || found.is_some() {
+                    return Err(Ambiguous);
                 }
-                let raw = session.GetSessionInstanceIdentifier().ok()?;
-                let key = raw.to_string();
-                CoTaskMemFree(Some(raw.0.cast()));
-                let key = key.ok()?;
-                if key.is_empty() {
-                    return None;
+                let raw = session
+                    .GetSessionInstanceIdentifier()
+                    .map_err(|_| Unavailable)?;
+                let key = take_string(raw).ok_or(Unavailable)?;
+                let output = device_id(&device).map_err(|_| Unavailable)?;
+                let binding = Binding {
+                    key: Route {
+                        session: key,
+                        active,
+                        is_default: default.as_ref().map(|id| id == &output),
+                        output,
+                    },
+                    volume: session.cast().map_err(|_| Unavailable)?,
+                };
+                if active {
+                    found = Some(binding);
+                } else {
+                    dormant = Some(binding);
                 }
-                found = Some(Binding {
-                    key,
-                    volume: session.cast().ok()?,
-                });
             }
         }
     }
-    found
+    match (found, inactive_count, dormant) {
+        (Some(binding), _, _) | (None, 1, Some(binding)) => Ok(binding),
+        (_, 0, _) => Err(Unavailable),
+        _ if paused => Err(Ambiguous),
+        _ => Err(Inactive),
+    }
 }
 
 #[test]
 fn exact_application_names_only() {
     let image = r"C:\Player\Music.exe";
-    assert!(matches_image("music.exe", image));
-    assert!(matches_image(image, image));
-    assert!(!matches_image("Music", image));
-    assert!(!matches_image("usic.exe", image));
-    assert!(!matches_image(r"D:\Player\Music.exe", image));
+    assert!(matches_image("music.exe", None, image));
+    assert!(matches_image(image, None, image));
+    assert!(!matches_image("Music", None, image));
+    assert!(!matches_image("usic.exe", None, image));
+    assert!(!matches_image(r"D:\Player\Music.exe", None, image));
+}
+
+#[test]
+fn registered_paths_and_unique_sources() {
+    let image = r"C:\Browser\chrome.exe";
+    assert!(matches_image("Chrome", Some(image), image));
+    assert!(!matches_image(
+        "Chrome",
+        Some(image),
+        r"D:\Other\chrome.exe"
+    ));
+    let id = || Ok(HSTRING::from("CLOUDMUSIC.exe"));
+    assert_eq!(unique_source("cloudmusic.exe", [id()]), Ok(()));
+    assert_eq!(unique_source("Chrome", [id()]), Err(Unavailable));
+    assert_eq!(
+        unique_source("cloudmusic.exe", [id(), id()]),
+        Err(Ambiguous)
+    );
 }
