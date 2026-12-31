@@ -355,6 +355,38 @@ fn slider_commits_once_and_cannot_trigger_actions_or_retarget() {
 }
 
 #[test]
+fn only_a_slider_handler_can_commit_its_own_media_value() {
+    let mut input = request("slider", "popup", 0);
+    input["slider"] = json!({"id":"level","value":45});
+    for (body, expected) in [
+        ("controlMedia('seek',v)", json!({"seek":45})),
+        ("controlMedia('volume',v)", json!({"volume":45})),
+        ("controlMedia('next')", Value::Null),
+        ("controlMedia('volume',99)", json!("error")),
+        (
+            "controlMedia('volume',v); controlMedia('seek',v)",
+            json!("error"),
+        ),
+    ] {
+        let code = format!(
+            "export default ({{ui,surface,controlMedia}})=>{{controlMedia('seek',45);return surface==='bar'?ui.Label({{children:'ok'}}):ui.Slider({{id:'level',label:'level',value:0,onChange:v=>{{{body}}}}})}}"
+        );
+        let out = run(&[
+            json!({"module":code}),
+            request("init", "bar", 0),
+            request("click", "bar", 0),
+            input.clone(),
+        ]);
+        assert_eq!(out[2]["media_command"], Value::Null);
+        if expected == "error" {
+            assert!(out[3]["error"].is_string(), "{out:?}");
+        } else {
+            assert_eq!(out[3]["media_command"], expected, "{out:?}");
+        }
+    }
+}
+
+#[test]
 fn panel_controls_require_bounded_accessible_inputs_and_host_artwork() {
     for node in [
         "ui.Cover({src:'file:///image.jpg'})",

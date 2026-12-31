@@ -485,15 +485,28 @@ fn render(
                     .unwrap_or_default()
             });
             let current = nsh_core::element::linked_signal(move || f64::from(committed.get()));
+            // A rejected commit may leave the published value unchanged.
+            // Expire that local override without disturbing a subsequent drag.
+            let serial = signal(0u64);
             let slider = ::ui::slider(
                 (0., 100., 1.),
                 move || current.get(),
                 move || disabled,
                 move || name.clone().into(),
-                move |v| current.set(v),
+                move |v| {
+                    serial.set(serial.get_untracked().wrapping_add(1));
+                    current.set(v)
+                },
                 move |v| {
                     if !disabled && let Some(f) = &press {
                         f(slider_input(index, v.round() as u8));
+                        let stamp = serial.get_untracked();
+                        spawn(async move {
+                            nsh_core::element::timer(std::time::Duration::from_millis(800)).await;
+                            if serial.get_untracked() == stamp {
+                                current.set(f64::from(committed.get_untracked()));
+                            }
+                        });
                     }
                 },
                 ::ui::SliderStyle {
@@ -637,6 +650,26 @@ mod tests {
                 frame.set(nodes);
             },
         )
+    }
+    #[test]
+    fn dragging_commits_only_on_release_to_the_right_slider() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<PanelControls>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.viewport = Size::new(px(260.), px(320.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let wait = std::time::Duration::from_secs(2);
+        let mut last = 0;
+        for (name, index, dx, end) in [("position", 2, 145., 100), ("volume", 3, -145., 0)] {
+            let id = format!("id:widget-slider-{name} >> role:adjustable");
+            app.wait_for_within(&id, wait).unwrap();
+            app.drag_and_hold(&id, Point::new(px(dx), px(0.)), Default::default())
+                .unwrap();
+            assert_eq!(app.screen().count(&format!("commit {last}")).unwrap(), 1);
+            app.drop_held().unwrap();
+            last = slider_input(index, end);
+            app.wait_for_within(&format!("commit {last}"), wait)
+                .unwrap();
+        }
     }
     #[test]
     fn keyboard_skips_disabled_sliders_and_commits_to_the_focused_control() {

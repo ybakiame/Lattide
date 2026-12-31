@@ -86,6 +86,8 @@ pub(super) fn suggest(
             ("canPrevious", "可切上一曲"),
             ("canToggle", "可播放或暂停"),
             ("canNext", "可切下一曲"),
+            ("canSeek", "可拖动进度"),
+            ("volume", "播放器独立音量 0–100，可为空 · media_volume"),
         ]
         .into_iter()
         .map(|(key, label)| C::new(key, label))
@@ -146,7 +148,7 @@ pub(super) fn suggest(
         ("request", "动作请求 · actions"),
         (
             "controlMedia",
-            "previous / toggle / next · media + media_control",
+            "previous / toggle / next · 滑块 seek / volume（音量另需 media_volume）",
         ),
         ("background", "背景色 #RRGGBB"),
         ("foreground", "前景色 #RRGGBB"),

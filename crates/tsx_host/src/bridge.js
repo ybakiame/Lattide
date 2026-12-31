@@ -152,7 +152,15 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
         claim();
         action = key;
     }
-    function controlMedia(command) {
+    let changing = false;
+    function controlMedia(command, value) {
+        if (command === "seek" || command === "volume") {
+            if (!changing) return;
+            if (value !== change.value) throw Error("媒体滑块必须提交本次手势的原值");
+            claim();
+            media_command = {[command]: value};
+            return;
+        }
         if (!interactive) return;
         if (command !== "previous" && command !== "toggle" && command !== "next")
             throw Error("未知媒体指令");
@@ -176,7 +184,9 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
     if (slider) {
         const node = controls(tree, "slider").find(n => n.id === slider.id);
         if (!node || node.disabled) return {nodes:tree, skipped:true};
+        changing = true;
         if (handlers.get(node)(slider.value)?.then) throw Error("onChange 仅支持同步函数");
+        changing = false;
     }
     if (interactive && event === "button") {
         const list = controls(tree, "button");

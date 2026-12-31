@@ -24,6 +24,9 @@ interface WidgetPlayer {
     readonly canPrevious: boolean;
     readonly canToggle: boolean;
     readonly canNext: boolean;
+    readonly canSeek: boolean;
+    /** Current application session percent, null without media_volume or a unique match. */
+    readonly volume: number | null;
     readonly positionMs: number | null;
     readonly durationMs: number | null;
 }
@@ -98,6 +101,8 @@ interface WidgetContext<
     togglePanel(id: string): void;
     /** One gesture may request one action. Requires media and media_control. */
     controlMedia(command: "previous" | "toggle" | "next"): void;
+    /** Only in Slider.onChange with the original percent. Volume also requires media_volume. */
+    controlMedia(command: "seek" | "volume", value: number): void;
 }
 
 interface WidgetStyle {

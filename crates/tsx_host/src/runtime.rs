@@ -167,11 +167,10 @@ impl Engine {
         }
         let mut frame = Frame {
             action: if interactive { first.action } else { None },
-            media_command: if interactive {
-                first.media_command
-            } else {
-                None
-            },
+            media_command: first.media_command.filter(|cmd| match cmd.percent() {
+                Some(value) => req.slider.as_ref().is_some_and(|s| s.value == value),
+                None => interactive,
+            }),
             ..Default::default()
         };
         let target_panel = first.target_panel.filter(|_| interactive);
