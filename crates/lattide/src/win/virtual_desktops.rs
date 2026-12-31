@@ -46,6 +46,16 @@ impl Desktops {
         }
     }
 
+    pub fn current_id(&self) -> u128 {
+        self.current.map_or(0, |id| id.to_u128())
+    }
+
+    pub fn inactive(&self) -> impl Iterator<Item = (u128, &Desktop, &Lifecycle)> {
+        self.saved
+            .iter()
+            .map(|(id, (desk, life))| (id.to_u128(), desk, life))
+    }
+
     pub fn on_current(&self, id: usize) -> Option<bool> {
         unsafe {
             self.api

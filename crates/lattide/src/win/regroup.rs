@@ -23,6 +23,28 @@ impl Groups {
         changed: bool,
         client: impl Fn(usize) -> Option<(&'a str, usize)>,
     ) {
+        self.update(desk, rules, changed, client, false);
+    }
+
+    // Existing members did not just arrive. Remember their new cookies
+    // without undoing a manual split or tab reorder across restart.
+    pub fn remember<'a>(
+        &mut self,
+        desk: &mut Desktop,
+        rules: &[WindowGroup],
+        client: impl Fn(usize) -> Option<(&'a str, usize)>,
+    ) {
+        self.update(desk, rules, true, client, true);
+    }
+
+    fn update<'a>(
+        &mut self,
+        desk: &mut Desktop,
+        rules: &[WindowGroup],
+        changed: bool,
+        client: impl Fn(usize) -> Option<(&'a str, usize)>,
+        remember_only: bool,
+    ) {
         if !changed && rules == self.rules {
             return;
         }
@@ -74,7 +96,7 @@ impl Groups {
                 {
                     desk.clear_solo_tab(workspace, anchor);
                 }
-                if members.len() >= 2 && !retained {
+                if !remember_only && members.len() >= 2 && !retained {
                     let ids: Vec<_> = members.iter().map(|m| m.0).collect();
                     desk.restore_group(workspace, anchor, &ids, rule.tabbed);
                 }
@@ -137,4 +159,34 @@ fn only_unique_programs_join_on_arrival_or_restart() {
     d.add(1, 45);
     update(&mut groups, &mut d);
     assert_eq!(d.snapshot()[0].rows, 2);
+}
+
+#[test]
+fn restored_members_keep_manual_split_until_a_new_member_arrives() {
+    let rules = [WindowGroup {
+        name: "editors".into(),
+        apps: vec!["a.exe".into(), "b.exe".into(), "c.exe".into()],
+        tabbed: true,
+    }];
+    let client = |id| {
+        Some((
+            match id {
+                1 => "a.exe",
+                2 => "b.exe",
+                _ => "c.exe",
+            },
+            id,
+        ))
+    };
+    let mut groups = Groups::default();
+    let mut d = Desktop::default();
+    d.add(1, 33);
+    d.add(2, 67);
+    let manual = d.snapshot();
+    groups.remember(&mut d, &rules, client);
+    groups.reconcile(&mut d, &rules, true, client);
+    assert_eq!(d.snapshot(), manual);
+    d.add(3, 50);
+    groups.reconcile(&mut d, &rules, true, client);
+    assert!(d.snapshot().iter().all(|r| r.tabbed && r.rows == 3));
 }

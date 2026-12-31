@@ -123,10 +123,14 @@ pub fn primary(h: HWND) -> bool {
     }
 }
 pub fn eligible(h: HWND) -> bool {
+    manageable(h, false)
+}
+
+pub fn manageable(h: HWND, include_iconic: bool) -> bool {
     unsafe {
         if pid(h) == std::process::id()
             || IsWindowVisible(h) == 0
-            || IsIconic(h) != 0
+            || (!include_iconic && IsIconic(h) != 0)
             || IsZoomed(h) != 0
             || !GetWindow(h, GW_OWNER).is_null()
             || IsHungAppWindow(h) != 0

@@ -1,6 +1,7 @@
 use super::*;
 mod drag;
 mod navigation;
+mod session;
 use Action::*;
 use guard::Guard;
 use layers::Client;
@@ -52,6 +53,7 @@ struct Manager {
     config: Config,
     desk: Desktop,
     desktops: virtual_desktops::Desktops,
+    session: Option<session::Store>,
     restoring: Option<Instant>,
     clients: HashMap<usize, Client>,
     life: lifecycle::Lifecycle,
@@ -66,6 +68,32 @@ struct Manager {
     drag: Option<drag::Drag>,
 }
 impl Manager {
+    fn new(config: Config, desktop: bool) -> Result<Self, String> {
+        Ok(Self {
+            config,
+            desk: Desktop::default(),
+            session: desktop.then(session::Store::open).flatten(),
+            desktops: if desktop {
+                virtual_desktops::Desktops::connect()
+            } else {
+                Default::default()
+            },
+            restoring: None,
+            clients: HashMap::new(),
+            life: Default::default(),
+            bar: None,
+            suspended: Default::default(),
+            tabs: Default::default(),
+            guard: Guard::start()?,
+            handoff: Default::default(),
+            last_fg: 0,
+            warning: false,
+            paused: false,
+            drag: None,
+            animate: true,
+        })
+    }
+
     fn suspend_bar(&mut self) {
         if let Some(mut bar) = self.bar.take() {
             self.suspended = bar.suspend();
@@ -83,6 +111,9 @@ impl Manager {
         }
     }
     fn reconcile(&mut self, ids: Vec<usize>, fg: usize) {
+        if self.life.identity.is_empty() && self.restore_session(&ids, fg) {
+            self.animate = false;
+        }
         let center = match self.config.center {
             lattide_config::Center::Always => lattide_workspace::Center::Always,
             lattide_config::Center::OnOverflow => lattide_workspace::Center::OnOverflow,
@@ -757,28 +788,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
     {
         eprintln!("{e}");
     }
-    let mut m = Manager {
-        config,
-        desk: Desktop::default(),
-        desktops: if matches!(scope, scope::Scope::Desktop) {
-            virtual_desktops::Desktops::connect()
-        } else {
-            Default::default()
-        },
-        restoring: None,
-        clients: HashMap::new(),
-        life: Default::default(),
-        bar: None,
-        suspended: Default::default(),
-        tabs: Default::default(),
-        guard: Guard::start()?,
-        handoff: Default::default(),
-        last_fg: 0,
-        warning: false,
-        paused: false,
-        drag: None,
-        animate: true,
-    };
+    let mut m = Manager::new(config, matches!(scope, scope::Scope::Desktop))?;
     let mut store = matches!(scope, scope::Scope::Desktop).then(|| {
         let store = bar::Store::open(&lattide_config::path(), &m.config);
         m.suspended = store.initial();
@@ -798,6 +808,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
+                    m.save_session();
                     return Ok(());
                 }
                 if server.subscribe(&msg) {
@@ -814,6 +825,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                             bar.notify(label.to_owned());
                         }
                         if !m.key(action) {
+                            m.save_session();
                             return Ok(());
                         }
                     }
@@ -947,24 +959,9 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
 /// Exercise the runtime without registering global keys or enumerating the user's windows.
 pub(super) fn exercise(ids: &[usize]) -> Result<(), String> {
     let config = Config::parse(lattide_config::DEFAULT)?;
-    let mut m = Manager {
-        config,
-        desk: Desktop::default(),
-        desktops: Default::default(),
-        restoring: None,
-        clients: HashMap::new(),
-        life: Default::default(),
-        bar: Some(bar::Bar::new(false)?),
-        suspended: Default::default(),
-        tabs: Default::default(),
-        guard: Guard::start()?,
-        handoff: Default::default(),
-        last_fg: 0,
-        warning: false,
-        paused: false,
-        drag: None,
-        animate: false,
-    };
+    let mut m = Manager::new(config, false)?;
+    m.bar = Some(bar::Bar::new(false)?);
+    m.animate = false;
     m.config.bar_media = false;
     m.reconcile(ids.to_vec(), ids[2]);
     if m.clients.len() != 3 {

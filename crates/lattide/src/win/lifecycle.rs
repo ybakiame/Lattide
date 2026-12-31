@@ -7,7 +7,7 @@ pub struct Away {
     pub floating: Option<Rect>,
     pub suspended: bool,
     pub(super) parked: bool,
-    expanded: bool,
+    pub(super) expanded: bool,
 }
 #[derive(Default)]
 pub struct Lifecycle {

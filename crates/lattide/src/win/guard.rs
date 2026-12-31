@@ -193,7 +193,22 @@ impl Guard {
         let o = Original {
             id,
             pid: pid(h),
-            rect: rect(h).ok_or_else(last)?,
+            // A minimized window's screen rect is the icon parking position.
+            // Capture its normal bounds so a subsequent quit never strands it there.
+            rect: if unsafe { IsIconic(h) != 0 } {
+                let mut wp = WINDOWPLACEMENT {
+                    length: size_of::<WINDOWPLACEMENT>() as _,
+                    ..Default::default()
+                };
+                if unsafe { GetWindowPlacement(h, &mut wp) } == 0 {
+                    return Err(last());
+                }
+                let [ox, oy, ..] = work();
+                let r = wp.rcNormalPosition;
+                [r.left + ox, r.top + oy, r.right - r.left, r.bottom - r.top]
+            } else {
+                rect(h).ok_or_else(last)?
+            },
             border: original_border(h, corner),
             corner,
             backdrop: attr(h, DWMWA_SYSTEMBACKDROP_TYPE),
