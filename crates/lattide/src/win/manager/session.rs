@@ -228,6 +228,28 @@ impl Manager {
         Some(identity)
     }
 
+    // Explorer can publish the incoming desktop ID before it uncloaks its
+    // windows. Keep the one-shot checkpoint intact during the switch grace
+    // period, including when only a subset is visible on the first pass.
+    pub(super) fn waiting_for_desktop(&self, ids: &[usize]) -> bool {
+        let Some(store) = &self.session else {
+            return false;
+        };
+        let Some(saved) = store
+            .file
+            .desktops
+            .get(&self.desktops.current_id().to_string())
+        else {
+            return false;
+        };
+        saved.windows.iter().any(|(&id, w)| {
+            w.matches(id)
+                && (!ids.contains(&id)
+                    || attr(id as HWND, DWMWA_CLOAKED).is_some_and(|v| v & DWM_CLOAKED_SHELL != 0)
+                    || self.desktops.on_current(id) == Some(false))
+        })
+    }
+
     pub(super) fn restore_session(&mut self, ids: &[usize], fg: usize) -> bool {
         let key = self.desktops.current_id().to_string();
         let Some(saved) = self

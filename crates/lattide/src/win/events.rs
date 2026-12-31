@@ -61,11 +61,13 @@ impl Events {
         DIRTY.swap(false, Ordering::Relaxed)
     }
     pub fn resume(&mut self) -> bool {
-        let now = unsafe { GetTickCount64() };
+        self.observe(unsafe { GetTickCount64() }, input_desktop())
+    }
+    fn observe(&mut self, now: u64, available: bool) -> bool {
         let gap = now.saturating_sub(self.last_tick);
         self.last_tick = now;
         let prior = self.sleeping;
-        self.sleeping = !input_desktop();
+        self.sleeping = !available;
         !self.sleeping && (prior || gap > 3000)
     }
 }
@@ -109,4 +111,22 @@ pub fn moving() -> Option<usize> {
         && info.flags & GUI_INMOVESIZE != 0
         && !info.hwndMoveSize.is_null())
     .then_some(info.hwndMoveSize as usize)
+}
+
+#[test]
+fn desktop_return_and_long_stalls_each_reset_once() {
+    let mut events = Events {
+        hooks: vec![],
+        last_tick: 0,
+        sleeping: false,
+    };
+    assert!(!events.observe(3000, true));
+    assert!(!events.observe(3100, false));
+    assert!(!events.observe(9800, false));
+    assert!(events.sleeping);
+    assert!(events.observe(9900, true));
+    assert!(!events.sleeping);
+    assert!(!events.observe(10000, true));
+    assert!(events.observe(14000, true));
+    assert!(!events.observe(14050, true));
 }

@@ -49,7 +49,26 @@ fn last_input() -> Option<u32> {
     (unsafe { GetLastInputInfo(&mut info) } != 0).then_some(info.dwTime)
 }
 
+struct PendingFocus {
+    id: usize,
+    cookie: usize,
+    since: Instant,
+    foreground: usize,
+    input: Option<u32>,
+}
+
+impl PendingFocus {
+    fn current(&self, now: Instant, cookie: Option<usize>, fg: usize, input: Option<u32>) -> bool {
+        cookie == Some(self.cookie)
+            && now.saturating_duration_since(self.since) < Duration::from_secs(2)
+            // Panel dismissal alone may change foreground. Only yield to a
+            // different foreground accompanied by fresh user input.
+            && (fg == 0 || fg == self.id || fg == self.foreground || input == self.input)
+    }
+}
+
 struct Manager {
+    pending_focus: Option<PendingFocus>,
     handoff: lattide_workspace::FocusHandoff,
     config: Config,
     desk: Desktop,
@@ -87,6 +106,7 @@ impl Manager {
             tabs: Default::default(),
             guard: Guard::start()?,
             handoff: Default::default(),
+            pending_focus: None,
             last_fg: 0,
             warning: false,
             paused: false,
@@ -101,7 +121,23 @@ impl Manager {
         }
     }
 
+    fn reset_desktop(&mut self, now: Instant) {
+        self.pending_focus = None;
+        self.handoff.cancel();
+        self.drag = None;
+        self.suspend_bar();
+        self.tabs = Default::default();
+        for client in self.clients.values_mut() {
+            if client.original.valid() {
+                client.desktop_resumed(now);
+            }
+        }
+    }
+
     fn detach(&mut self, id: usize) {
+        if self.pending_focus.as_ref().is_some_and(|p| p.id == id) {
+            self.pending_focus = None;
+        }
         if self.drag.as_ref().is_some_and(|d| d.id == id) {
             self.drag = None;
         }
@@ -112,6 +148,12 @@ impl Manager {
         }
     }
     fn reconcile(&mut self, ids: Vec<usize>, fg: usize) {
+        let restoring = self
+            .restoring
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+        if restoring && self.life.identity.is_empty() && self.waiting_for_desktop(&ids) {
+            return;
+        }
         if self.life.identity.is_empty() && self.restore_session(&ids, fg) {
             self.animate = false;
         }
@@ -125,9 +167,6 @@ impl Manager {
             self.config.center_single,
             &self.config.width_presets,
         );
-        let restoring = self
-            .restoring
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
         // Windows can foreground the taskbar target before it stops being
         // iconic. Re-evaluate that activation once the saved slot is usable.
         let mut resumed_focus = false;
@@ -254,14 +293,21 @@ impl Manager {
             self.last_fg = fg;
             return;
         }
-        if let Some((id, when)) = self.life.pending_focus.take()
-            && when.elapsed() < Duration::from_secs(2)
-            && self.life.identity.contains_key(&id)
+        if let Some(pending) = self.pending_focus.take()
+            && !suppress
+            && follow.is_none()
+            && self.life.identity.contains_key(&pending.id)
+            && pending.current(
+                Instant::now(),
+                self.clients.get(&pending.id).map(|c| c.original.cookie),
+                fg,
+                last_input(),
+            )
         {
-            if self.life.away.get(&id).is_some_and(|a| a.suspended) {
-                self.life.pending_focus = Some((id, when));
+            if self.life.away.get(&pending.id).is_some_and(|a| a.suspended) {
+                self.pending_focus = Some(pending);
             } else {
-                follow = Some(id);
+                follow = Some(pending.id);
             }
         }
         if suppress || follow.is_some() {
@@ -356,16 +402,10 @@ impl Manager {
             .detect(foreground, &ids)
             .is_some_and(|next| self.desktops.switch(next, &mut self.desk, &mut self.life));
         if switched {
-            self.drag = None;
-            self.suspend_bar();
-            self.tabs = Default::default();
+            let now = Instant::now();
+            self.reset_desktop(now);
             self.last_fg = 0;
-            self.restoring = Some(Instant::now());
-            for client in self.clients.values_mut() {
-                if client.original.valid() {
-                    client.desktop_resumed(Instant::now());
-                }
-            }
+            self.restoring = Some(now);
             for away in self.life.away.values_mut() {
                 if away.floating.is_some() {
                     away.parked = true;
@@ -518,6 +558,7 @@ impl Manager {
         {
             return;
         }
+        self.pending_focus = None;
         match action {
             Close(_) => unsafe {
                 PostMessageW(id as HWND, WM_CLOSE, 0, 0);
@@ -685,6 +726,7 @@ impl Manager {
                 if self.life.identity.contains_key(&id)
                     && let Some(c) = self.clients.get_mut(&id)
                 {
+                    self.pending_focus = None;
                     self.life.toggle(id, &mut self.desk, c);
                 }
                 return true;
@@ -697,6 +739,7 @@ impl Manager {
                 return true;
             }
             33 | 34 => {
+                self.pending_focus = None;
                 self.sync_layout();
                 self.desk.turn_page(self.area(), self.config.gap, key == 34);
                 self.finish_navigation(false);
@@ -727,6 +770,7 @@ impl Manager {
     }
 
     fn apply_layout(&mut self, action: Action, move_window: bool) {
+        self.pending_focus = None;
         if let Workspace(n) = action
             && move_window
             && let Some(a) = self.life.away.get_mut(&self.last_fg)
@@ -739,7 +783,6 @@ impl Manager {
         let previous = self.desk.current;
         self.desk.command(action, move_window);
         if self.desk.current != previous {
-            self.life.pending_focus = None;
             self.handoff
                 .begin(self.desk.current, last_input(), Instant::now());
         }
@@ -883,14 +926,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                 continue;
             }
             if resumed {
-                m.drag = None;
-                for c in m.clients.values_mut() {
-                    if c.original.valid() {
-                        c.desktop_resumed(now);
-                    }
-                }
-                m.suspend_bar();
-                m.tabs = Default::default();
+                m.reset_desktop(now);
             }
             let Some(ids) = scope.collect() else {
                 return Ok(());
@@ -1148,4 +1184,23 @@ fn desktop_return_with_late_window_keeps_expanded_tile_until_next_toggle() {
     desk.command(Maximize, false);
     assert!(!desk.expanded(22));
     assert_eq!(desk.counts()[0], 3);
+}
+
+#[test]
+fn pending_focus_expires_on_reuse_timeout_or_user_switch() {
+    let now = Instant::now();
+    let p = PendingFocus {
+        id: 7,
+        cookie: 55,
+        since: now,
+        foreground: 2,
+        input: Some(10),
+    };
+    assert!(p.current(now, Some(55), 2, Some(11)));
+    assert!(p.current(now, Some(55), 4, Some(10)));
+    assert!(p.current(now, Some(55), 7, Some(11)));
+    assert!(!p.current(now, Some(55), 4, Some(11)));
+    assert!(!p.current(now, None, 7, Some(10)));
+    assert!(!p.current(now, Some(56), 7, Some(10)));
+    assert!(!p.current(now + Duration::from_secs(2), Some(55), 7, Some(10)));
 }

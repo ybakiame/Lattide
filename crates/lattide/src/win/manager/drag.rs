@@ -114,6 +114,7 @@ impl Manager {
         }
         if begin {
             if self.drag.is_none() {
+                self.pending_focus = None;
                 self.drag = Some(Drag {
                     id,
                     start: c.bounds(),

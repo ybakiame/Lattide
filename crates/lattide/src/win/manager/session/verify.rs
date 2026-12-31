@@ -98,11 +98,32 @@ pub(in crate::win) fn verify_restart() -> Result<(), String> {
             workspace + 1
         );
     }
-    unsafe {
-        ShowWindowAsync(iconic as HWND, SW_SHOWNOACTIVATE);
+    // The restore is asynchronous. A second selection before reconciliation
+    // must win even if it stays on the current workspace.
+    m.select(iconic);
+    if m.pending_focus.is_none() {
+        return Err("restore not queued".into());
     }
+    m.select(first);
     probe::until("unminimize after restart", || eligible(iconic as HWND))?;
+    m.reconcile(ids.clone(), first);
+    if m.desk.current != 0 || m.desk.focused() != Some(first) {
+        return Err("stale restore displaced newer selection".into());
+    }
+    unsafe {
+        ShowWindowAsync(iconic as HWND, SW_SHOWMINNOACTIVE);
+    }
+    probe::until("minimize again", || unsafe {
+        IsIconic(iconic as HWND) != 0
+    })?;
+    m.reconcile(ids.clone(), first);
+    m.select(iconic);
+    probe::until("unminimize from switcher", || eligible(iconic as HWND))?;
     m.reconcile(ids.clone(), 0);
+    if m.desk.current != 1 || m.desk.focused() != Some(iconic) {
+        return Err("missed switcher restore".into());
+    }
+    println!("PASS latest selection wins during minimized restore");
     if !m
         .desk
         .snapshot()
@@ -111,6 +132,9 @@ pub(in crate::win) fn verify_restart() -> Result<(), String> {
     {
         return Err("minimized slot lost".into());
     }
+    // An unmatched window should be newly placed on workspace 1, distinct
+    // from the old slot on workspace 2.
+    m.desk.command(Workspace(0), false);
     m.save_session();
     drop(m);
     probe::until("release before stale token", || {
@@ -136,5 +160,51 @@ pub(in crate::win) fn verify_restart() -> Result<(), String> {
         return Err("stale window identity reused".into());
     }
     println!("PASS restored minimized slot and rejected missing HWND token");
+    drop(m);
+    verify_desktops(&ids, path)
+}
+
+fn verify_desktops(ids: &[usize], path: PathBuf) -> Result<(), String> {
+    // Use synthetic Explorer IDs with real windows. Do not switch the user's
+    // input desktop or require Task View to expose a particular topology.
+    let open = |key: u128| -> Result<Manager, String> {
+        let mut m = Manager::new(Config::parse(lattide_config::DEFAULT)?, false)?;
+        m.session = Some(Store::read(path.clone()));
+        m.desktops.switch(
+            windows::core::GUID::from_u128(key),
+            &mut m.desk,
+            &mut m.life,
+        );
+        Ok(m)
+    };
+    let (left, right) = ids.split_at(3);
+    for (key, group) in [(1, left), (2, right)] {
+        let mut m = open(key)?;
+        m.reconcile(group.to_vec(), 0);
+        m.desk.command(Workspace(key as usize), true);
+        m.save_session();
+    }
+    let mut m = open(2)?;
+    m.restoring = Some(Instant::now());
+    m.reconcile(right[..1].to_vec(), 0);
+    if !m.clients.is_empty() || Store::read(path.clone()).file.desktops.len() != 2 {
+        return Err("partial enumeration consumed desktop".into());
+    }
+    m.reconcile(right.to_vec(), 0);
+    if m.desk.current != 2 || m.clients.len() != right.len() {
+        return Err("late desktop window lost".into());
+    }
+    m.desktops
+        .switch(windows::core::GUID::from_u128(1), &mut m.desk, &mut m.life);
+    m.reset_desktop(Instant::now());
+    if !m.restore_session(left, 0)
+        || m.desk.current != 1
+        || m.clients.len() != ids.len()
+        || right.iter().any(|id| m.life.identity.contains_key(id))
+        || path.exists()
+    {
+        return Err("desktop snapshots not isolated".into());
+    }
+    println!("PASS independent desktop snapshots and deferred discovery (synthetic desktop IDs)");
     Ok(())
 }

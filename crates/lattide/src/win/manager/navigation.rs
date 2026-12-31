@@ -109,13 +109,22 @@ impl Manager {
             return;
         }
         self.handoff.cancel();
+        self.pending_focus = None;
         if let Some(a) = self.life.away.get(&id) {
             if a.suspended {
                 if unsafe { IsIconic(id as HWND) != 0 } {
-                    unsafe {
-                        ShowWindowAsync(id as HWND, SW_RESTORE);
+                    // Restore without activation. A later selection can supersede
+                    // this one before the owner pumps the show request.
+                    let pending = PendingFocus {
+                        id,
+                        cookie: self.clients[&id].original.cookie,
+                        since: Instant::now(),
+                        foreground: unsafe { GetForegroundWindow() } as usize,
+                        input: last_input(),
+                    };
+                    if unsafe { ShowWindowAsync(id as HWND, SW_SHOWNOACTIVATE) != 0 } {
+                        self.pending_focus = Some(pending);
                     }
-                    self.life.pending_focus = Some((id, Instant::now()));
                 }
                 return;
             }

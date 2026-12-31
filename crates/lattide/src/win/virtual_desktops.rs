@@ -238,12 +238,13 @@ mod tests {
     #[test]
     #[ignore = "read-only check of the current Windows desktop"]
     fn shell_membership() {
-        let pool = Desktops::connect();
+        let mut pool = Desktops::connect();
         assert!(pool.api.is_some());
         let ids = windows();
         let active = pool
             .detect(unsafe { GetForegroundWindow() } as usize, &ids)
             .unwrap();
+        pool.current = Some(active);
         let mut visible = 0;
         let mut other = 0;
         for id in ids {
@@ -253,11 +254,14 @@ mod tests {
                 && let Some(owner) = pool.window_id(id)
             {
                 assert_eq!(active, owner);
+                assert!(pool.belongs_here(id));
                 visible += 1;
             } else if attr(h, DWMWA_CLOAKED).is_some_and(|v| v & DWM_CLOAKED_SHELL != 0)
                 && pool.on_current(id) == Some(false)
-                && pool.window_id(id).is_some_and(|v| v != active)
+                && let Some(owner) = pool.window_id(id)
             {
+                assert_ne!(active, owner);
+                assert!(!pool.belongs_here(id));
                 other += 1;
             }
         }
@@ -265,6 +269,11 @@ mod tests {
             "current={visible}, other={other}, explorer matches={}",
             explorer_hint() == Some(active)
         );
-        assert!(visible > 0);
+        if visible == 0 {
+            // On an empty desktop only Explorer can identify the current
+            // desktop. Cloaked windows must not become discovery candidates.
+            assert_eq!(explorer_hint(), Some(active));
+            assert_eq!(pool.detect(0, &[]), Some(active));
+        }
     }
 }
