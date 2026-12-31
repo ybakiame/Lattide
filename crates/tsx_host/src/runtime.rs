@@ -19,6 +19,8 @@ struct View {
     #[serde(default)]
     skipped: bool,
     nodes: Vec<WidgetNode>,
+    panel: Option<lattide_config::widget_data::PanelSpec>,
+    target_panel: Option<lattide_config::WidgetId>,
     subscriptions: Option<lattide_config::widget_data::Subscriptions>,
     action: Option<WidgetAction>,
     media_command: Option<lattide_config::widget_data::MediaCommand>,
@@ -172,6 +174,7 @@ impl Engine {
             },
             ..Default::default()
         };
+        let target_panel = first.target_panel.filter(|_| interactive);
         let mut original = first;
         for file in Surface::ALL {
             let view = if file == source && !matches!(req.event.as_str(), "button" | "slider") {
@@ -184,9 +187,29 @@ impl Engine {
                     frame.subscriptions = view.subscriptions;
                     frame.bar = view.nodes;
                 }
-                Surface::Popup => frame.popup = view.nodes,
-                Surface::Sidebar => frame.sidebar = view.nodes,
+                Surface::Popup => {
+                    frame.panels.popup = view.panel;
+                    frame.popup = view.nodes;
+                }
+                Surface::Sidebar => {
+                    frame.panels.sidebar = view.panel;
+                    frame.sidebar = view.nodes;
+                }
             }
+        }
+        frame
+            .panels
+            .validate(!frame.popup.is_empty(), !frame.sidebar.is_empty())
+            .map_err(|message| source.error(message))?;
+        if let Some(id) = target_panel {
+            // Resolve only within this validated frame. The broker still checks
+            // the gesture and actions grant before dispatching either action.
+            frame.action = Some(
+                frame
+                    .panels
+                    .action(id)
+                    .ok_or_else(|| source.error("未声明该面板"))?,
+            );
         }
         let json = serde_json::to_string(&frame).map_err(|_| source.error("无效的组件输出"))?;
         if json.len() + 1 > MAX_FRAME {

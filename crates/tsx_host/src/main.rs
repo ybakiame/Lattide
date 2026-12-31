@@ -71,6 +71,8 @@ struct Request {
     button: u16,
     #[serde(default, rename = "buttonId")]
     button_id: Option<lattide_config::WidgetId>,
+    #[serde(rename = "expectedPanel")]
+    expected_panel: Option<lattide_config::WidgetId>,
     #[serde(default)]
     capture: bool,
     #[serde(default, skip_serializing)]
@@ -79,6 +81,8 @@ struct Request {
 
 #[derive(Default, Serialize)]
 struct Frame {
+    #[serde(skip_serializing_if = "lattide_config::widget_data::PanelNames::is_empty")]
+    panels: lattide_config::widget_data::PanelNames,
     bar: Vec<WidgetNode>,
     popup: Vec<WidgetNode>,
     sidebar: Vec<WidgetNode>,

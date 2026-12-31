@@ -12,6 +12,60 @@ pub enum MediaCommand {
     Next,
 }
 
+/// A project may name the root of each of its two panel views.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelAnchor {
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelSpec {
+    pub id: crate::WidgetId,
+    pub anchor: PanelAnchor,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelNames {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub popup: Option<PanelSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<PanelSpec>,
+}
+
+impl PanelNames {
+    pub fn is_empty(&self) -> bool {
+        self.popup.is_none() && self.sidebar.is_none()
+    }
+    pub fn validate(&self, popup: bool, sidebar: bool) -> Result<(), &'static str> {
+        if self.popup.is_some() && !popup || self.sidebar.is_some() && !sidebar {
+            return Err("命名面板不能为空");
+        }
+        if let Some(side) = self.sidebar {
+            if self.popup.is_some_and(|p| p.id == side.id) {
+                return Err("弹窗和侧栏不能使用同一面板标识");
+            }
+            if side.anchor == PanelAnchor::Center {
+                return Err("侧栏只能对齐到 start 或 end");
+            }
+        }
+        Ok(())
+    }
+    pub fn action(&self, id: crate::WidgetId) -> Option<crate::WidgetAction> {
+        if self.popup.is_some_and(|p| p.id == id) {
+            Some(crate::WidgetAction::Popup)
+        } else if self.sidebar.is_some_and(|p| p.id == id) {
+            Some(crate::WidgetAction::Sidebar)
+        } else {
+            None
+        }
+    }
+}
+
 /// Explicit event selection by the bar view. Other surfaces use the same instance.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

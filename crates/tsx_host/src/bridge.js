@@ -18,6 +18,17 @@ function flatten(value, out = []) {
     }
     return out;
 }
+// Panel is a root declaration, never a nested widget or a native handle.
+const panels = new WeakMap();
+function Panel({id, anchor, children: content, ...extra}) {
+    if (typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,23}$/.test(id))
+        throw Error("Panel 需要有效的 id");
+    if (Object.keys(extra).length || (anchor !== undefined && !["start", "center", "end"].includes(anchor)))
+        throw Error("Panel 仅支持 id、anchor 和子节点");
+    const root = {};
+    panels.set(root, {id, anchor, content});
+    return root;
+}
 const handlers = new WeakMap();
 const nodes = new WeakSet();
 
@@ -114,8 +125,19 @@ function controls(list, kind, out = []) {
 // primitive values, so a frozen, prototype-free object is a read-only snapshot.
 const freeze = Object.freeze;
 const setPrototypeOf = Object.setPrototypeOf;
-export function render(Widget, {data, settings, buttonId: target, slider: change}, state, event, button, surface, interactive) {
-    let action, media_command, subscriptions;
+export function render(Widget, {data, settings, buttonId: target, expectedPanel, slider: change}, state, event, button, surface, interactive) {
+    let action, media_command, subscriptions, target_panel;
+    function claim() {
+        if (action !== undefined || media_command !== undefined || target_panel !== undefined)
+            throw Error("一次手势只能请求一个动作");
+    }
+    function togglePanel(id) {
+        if (!interactive) return;
+        if (typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,23}$/.test(id))
+            throw Error("面板标识无效");
+        claim();
+        target_panel = id;
+    }
     function subscribe(...events) {
         subscriptions ??= { tick: false, media: false, visibility: false };
         for (const name of events) {
@@ -127,14 +149,14 @@ export function render(Widget, {data, settings, buttonId: target, slider: change
     function request(key) {
         if (!interactive) return;
         if (typeof key !== "string") throw Error("动作名称必须是字符串");
-        if (action !== undefined || media_command !== undefined) throw Error("一次手势只能请求一个动作");
+        claim();
         action = key;
     }
     function controlMedia(command) {
         if (!interactive) return;
         if (command !== "previous" && command !== "toggle" && command !== "next")
             throw Error("未知媒体指令");
-        if (action !== undefined || media_command !== undefined) throw Error("一次手势只能请求一个动作");
+        claim();
         media_command = command;
     }
     if (data.player) freeze(data.player);
@@ -142,8 +164,15 @@ export function render(Widget, {data, settings, buttonId: target, slider: change
     const slider = event === "slider" ? freeze(change) : null;
     const snapshot = freeze({...data, event, button, buttonId, slider});
     freeze(setPrototypeOf(settings, null));
-    const ui = freeze({Row, Column, List, Label, Heading, Button, Divider, Icon, Progress, Cover, Slider});
-    const tree = children(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, slider, surface, subscribe, request, controlMedia})));
+    const ui = freeze({Panel, Row, Column, List, Label, Heading, Button, Divider, Icon, Progress, Cover, Slider});
+    const root = read(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, slider, surface, subscribe, request, togglePanel, controlMedia})));
+    const declaration = panels.get(root);
+    if (declaration && surface === "bar") throw Error("Panel 只能作为弹窗或侧栏的根节点");
+    const panel = declaration && {id: declaration.id, anchor: declaration.anchor ?? (surface === "sidebar" ? "end" : "center")};
+    const tree = children(declaration ? declaration.content : root);
+    // A queued gesture may arrive after state has switched the named root.
+    if ((slider || event === "button") && expectedPanel && panel?.id !== expectedPanel)
+        return {nodes:tree, skipped:true};
     if (slider) {
         const node = controls(tree, "slider").find(n => n.id === slider.id);
         if (!node || node.disabled) return {nodes:tree, skipped:true};
@@ -158,7 +187,7 @@ export function render(Widget, {data, settings, buttonId: target, slider: change
         const handler = handlers.get(node);
         if (handler && handler()?.then) throw Error("onPress 仅支持同步函数");
     }
-    return {nodes: tree, action, media_command, subscriptions};
+    return {nodes: tree, panel, target_panel, action, media_command, subscriptions};
 }
 export const Row = props => make("row", props);
 export const Column = props => make("column", props);

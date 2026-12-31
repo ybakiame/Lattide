@@ -376,3 +376,91 @@ fn panel_controls_require_bounded_accessible_inputs_and_host_artwork() {
     ]);
     assert_eq!(frames[1]["file"], "bar");
 }
+
+#[test]
+fn named_panels_resolve_in_the_current_instance_and_share_the_action_budget() {
+    let code = r#"export default function Widget({ui, surface, togglePanel, controlMedia, event}) {
+        if (surface === "bar") {
+            if (event === "tick") togglePanel("side")
+            return ui.Button({children:"Open", onPress:()=>togglePanel("player")})
+        }
+        const popup = surface === "popup"
+        return ui.Panel({id:popup?"player":"side", anchor:popup?"start":undefined,
+            children:ui.Button({children:"Switch",onPress:()=>{
+                togglePanel("side")
+                if(!popup)controlMedia("next")
+            }})})
+    }"#;
+    let out = run(&[
+        json!({"module":code}),
+        request("init", "bar", 0),
+        request("tick", "bar", 0),
+        request("button", "bar", 1),
+        request("button", "popup", 1),
+        request("button", "sidebar", 1),
+    ]);
+    assert_eq!(out.len(), 6, "{out:?}");
+    assert_eq!(
+        out[1]["panels"]["popup"],
+        json!({"id":"player","anchor":"start"})
+    );
+    assert_eq!(out[1]["panels"]["sidebar"]["anchor"], "end");
+    assert!(out[2].get("action").is_none());
+    assert_eq!(out[3]["action"], "popup");
+    assert_eq!(out[4]["action"], "sidebar");
+    assert!(out[5]["error"].as_str().unwrap().contains("一个动作"));
+}
+
+#[test]
+fn rejects_ambiguous_nested_empty_and_unknown_panels() {
+    for node in [
+        "ui.Panel({id:'repeat',children:label})",
+        "ui.Panel({id:'wrong name',children:label})",
+        "ui.Panel({id:surface})",
+        "ui.Panel({id:surface,anchor:'center',children:label})",
+        "ui.Panel({id:surface,anchor:'screen',children:label})",
+        "ui.Column({children:ui.Panel({id:surface,children:label})})",
+        "ui.Panel({id:surface,children:label,owner:42})",
+    ] {
+        let module = format!(
+            "export default ({{surface,ui}})=>{{const label=ui.Label({{children:'test'}});return surface==='bar'?label:{node}}}"
+        );
+        let out = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        assert!(out[1].get("error").is_some(), "{node} {out:?}");
+    }
+    let module = "export default ({ui,togglePanel})=>ui.Button({children:'open',onPress:()=>togglePanel('missing')})";
+    let out = run(&[
+        json!({"module":module}),
+        request("init", "bar", 0),
+        request("button", "bar", 1),
+    ]);
+    assert!(out[2]["error"].as_str().unwrap().contains("未声明"));
+}
+
+#[test]
+fn named_root_changes_do_not_retarget_identically_named_controls() {
+    let code = r#"export default ({surface,ui,request,state})=>{
+        if(surface==="bar") return ui.Label({children:state.n??0});
+        if(surface==="sidebar") return null;
+        return ui.Panel({id:"new",children:[
+            ui.Slider({id:"volume",value:10,label:"value",onChange:v=>state.n=v}),
+            ui.Button({id:"play",onPress:()=>{state.n=1;request("center")},children:"Play"})
+        ]});
+    }"#;
+    let mut click = request("button", "popup", 1);
+    click["expectedPanel"] = json!("old");
+    let mut change = request("slider", "popup", 0);
+    change["expectedPanel"] = json!("old");
+    change["slider"] = json!({"id":"volume","value":55});
+    let out = run(&[
+        json!({"module":code}),
+        request("init", "bar", 0),
+        click,
+        change,
+    ]);
+    assert_eq!(out.len(), 4, "{out:?}");
+    for frame in &out[2..] {
+        assert_eq!(frame["bar"][0]["text"], "0");
+        assert!(frame.get("action").is_none());
+    }
+}

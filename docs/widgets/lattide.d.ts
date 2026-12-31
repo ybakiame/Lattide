@@ -94,6 +94,8 @@ interface WidgetContext<
     subscribe(...events: WidgetSubscription[]): void;
     /** Request one allowed action during a gesture. Requires local authorization. */
     request(action: WidgetAction): void;
+    /** Toggle a named panel of this instance. Requires a gesture and actions. */
+    togglePanel(id: string): void;
     /** One gesture may request one action. Requires media and media_control. */
     controlMedia(command: "previous" | "toggle" | "next"): void;
 }
@@ -122,6 +124,8 @@ type WidgetButtonProps = WidgetStyle & { id?: string } & (
 );
 
 interface WidgetUI {
+    /** Only at the root of popup or sidebar. Sidebar supports start and end. */
+    Panel(props: { id: string; anchor?: "start" | "center" | "end"; children?: WidgetChild }): JSX.Element;
     Row(props: WidgetGroupProps): JSX.Element;
     Column(props: WidgetGroupProps): JSX.Element;
     List(props: WidgetGroupProps): JSX.Element;
