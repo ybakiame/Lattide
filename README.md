@@ -63,7 +63,7 @@ Lattice（格栅）代表窗口排列的秩序，Tide（潮汐）代表视口随
 | `lattide.exe check` | 创建缺失的配置并校验，显示路径和规则数量 |
 | `lattide.exe defaults` | 输出内置 TOML |
 | `lattide.exe displays` | 只读列出每屏 ID、主屏标记、物理范围、可用区域和 DPI，输出 JSON |
-| `lattide.exe verify --displays` | 在至少两块扩展显示器上创建临时窗口和顶栏，验证独立切区、跨屏移动、重启恢复和模拟拔插、切主屏与唤醒 |
+| `lattide.exe verify --displays` | 在至少两块扩展显示器上创建临时窗口和顶栏，验证独立切区、跨屏移动、全屏时的顶栏显隐、弹窗定位、重启恢复和模拟拔插、缩放重排、切主屏与唤醒 |
 | `lattide.exe verify --layout` | 使用三个临时窗口检查最小化还原、翻页、堆叠、工作区和退出恢复，无需读取屏幕像素 |
 | `lattide.exe verify --restart` | 使用五个临时窗口和独立快照检查管理器重建、工作区、标签组、浮动和最小化恢复，以及连续选择时的焦点 |
 | `lattide.exe verify --recovery` | 使用临时窗口模拟管理进程单独中断、与守护进程同时中断，检查位置和样式恢复 |
