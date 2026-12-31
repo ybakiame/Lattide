@@ -6,7 +6,7 @@ declare namespace JSX {
 }
 
 type WidgetSurface = "bar" | "popup" | "sidebar";
-type WidgetSubscription = "media" | "visibility" | "tick";
+type WidgetSubscription = "desktop" | "media" | "visibility" | "tick";
 type WidgetEvent = WidgetSubscription | "init" | "resume" | "render" | "click" | "middle" | "right"
     | "scroll_up" | "scroll_down" | "button" | "slider";
 type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "center"
@@ -16,6 +16,23 @@ type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "cent
 type WidgetIcon = "clock" | "calendar" | "cpu" | "memory" | "volume" | "music"
     | "layers" | "window" | "activity" | "battery" | "cloud" | "star" | "terminal"
     | "settings" | "check" | "pin" | "skip-back" | "play" | "pause" | "skip-forward";
+
+interface WidgetDesktop {
+    readonly workspaces: readonly Readonly<{
+        index: number; name: string; windows: number; current: boolean;
+    }>[];
+    readonly active: Readonly<{
+        column: number | null; row: number | null; rows: number; tabbed: boolean;
+        expanded: boolean; floating: boolean; minimized: boolean;
+    }> | null;
+    readonly paused: boolean;
+}
+
+interface WidgetMediaResult {
+    readonly command: "previous" | "toggle" | "next" | Readonly<{ seek: number }> | Readonly<{ volume: number }>;
+    /** Accepted means the OS accepted the request. Read player for the effective value. */
+    readonly status: "accepted" | "rejected" | "stale" | "unavailable" | "failed" | "busy" | "superseded" | "timeout";
+}
 
 interface WidgetPlayer {
     readonly title: string;
@@ -27,6 +44,9 @@ interface WidgetPlayer {
     readonly canSeek: boolean;
     /** Current application session percent, null without media_volume or a unique match. */
     readonly volume: number | null;
+    readonly volumeStatus: "ready" | "inactive" | "ambiguous" | "unavailable" | null;
+    /** Whether this session is on the default multimedia output. */
+    readonly defaultOutput: boolean | null;
     readonly positionMs: number | null;
     readonly durationMs: number | null;
 }
@@ -44,6 +64,8 @@ interface WidgetData {
     script: string;
     panel: "popup" | "sidebar" | null;
     state: boolean;
+    /** Requires desktop. Position and workspace indices start at one. */
+    desktop: WidgetDesktop | null;
     workspace: number;
     windows: number;
     clock: string;
@@ -57,6 +79,8 @@ interface WidgetData {
     media: string;
     /** Requires media. Null when no playing or paused session is available. */
     player: WidgetPlayer | null;
+    /** Latest private result for this instance. Clears after three seconds. */
+    mediaResult: WidgetMediaResult | null;
     event: WidgetEvent;
     button: number;
     buttonId: string | null;
