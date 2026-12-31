@@ -127,7 +127,7 @@ impl Original {
                 };
                 if GetWindowPlacement(h, &mut wp) != 0 {
                     let [x, y, w, height] = self.rect;
-                    let [ox, oy, ..] = work();
+                    let [ox, oy] = display::inset(h);
                     wp.rcNormalPosition = RECT {
                         left: x - ox,
                         top: y - oy,
@@ -206,7 +206,7 @@ impl Guard {
                 if unsafe { GetWindowPlacement(h, &mut wp) } == 0 {
                     return Err(last());
                 }
-                let [ox, oy, ..] = work();
+                let [ox, oy] = display::inset(h);
                 let r = wp.rcNormalPosition;
                 [r.left + ox, r.top + oy, r.right - r.left, r.bottom - r.top]
             } else {

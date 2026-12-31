@@ -13,7 +13,7 @@ pub use switcher::{close_panel, panel_button};
 mod media_widget;
 mod slots;
 mod switcher;
-pub use switcher::panel_anchor;
+pub use switcher::{display_id, panel_anchor};
 mod usage;
 mod volume;
 use crate::media::Track;

@@ -514,24 +514,7 @@ pub fn panel_anchor(
             [0., 0.]
         } else {
             // Match NSH's DisplayId by device interface, including its fallback.
-            let mut device = DISPLAY_DEVICEW {
-                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
-                ..Default::default()
-            };
-            let key: &[u16] = if EnumDisplayDevicesW(
-                monitor.szDevice.as_ptr(),
-                0,
-                &mut device,
-                EDD_GET_DEVICE_INTERFACE_NAME,
-            ) != 0
-                && device.DeviceID[0] != 0
-            {
-                &device.DeviceID
-            } else {
-                &monitor.szDevice
-            };
-            let end = key.iter().position(|&c| c == 0).unwrap_or(key.len());
-            origin(&String::from_utf16_lossy(&key[..end])).unwrap_or_else(|| {
+            origin(&display_id(&monitor)).unwrap_or_else(|| {
                 // Before NSH has published displays, seed initial placement
                 // with the primary scale. Dock::follow refines it at mount.
                 let scale = GetDpiForSystem().max(1) as f32 / 96.;
@@ -546,5 +529,28 @@ pub fn panel_anchor(
             dpi,
         )
         .map(|a| a.on_display([rect.left, rect.top], logical, dpi))
+    }
+}
+
+pub fn display_id(monitor: &MONITORINFOEXW) -> String {
+    unsafe {
+        let mut device = DISPLAY_DEVICEW {
+            cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        let key: &[u16] = if EnumDisplayDevicesW(
+            monitor.szDevice.as_ptr(),
+            0,
+            &mut device,
+            EDD_GET_DEVICE_INTERFACE_NAME,
+        ) != 0
+            && device.DeviceID[0] != 0
+        {
+            &device.DeviceID
+        } else {
+            &monitor.szDevice
+        };
+        let end = key.iter().position(|&c| c == 0).unwrap_or(key.len());
+        String::from_utf16_lossy(&key[..end])
     }
 }

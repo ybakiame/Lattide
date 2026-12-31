@@ -18,6 +18,7 @@ use windows_sys::{
 };
 mod corners;
 mod demo;
+mod display;
 mod native;
 mod scope;
 mod virtual_desktops;
@@ -48,6 +49,13 @@ pub fn run(cmd: Option<&str>) -> Result<(), String> {
                 return Err("请先退出 Lattide".into());
             }
             recovery::recover()
+        }
+        Some("displays") => {
+            println!(
+                "{}",
+                serde_json::to_string(&display::Display::all()?).map_err(|e| e.to_string())?
+            );
+            Ok(())
         }
         Some("verify") => probe::verify(),
         Some("--fixture") => probe::fixture(),
