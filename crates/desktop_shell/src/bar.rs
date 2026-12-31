@@ -363,6 +363,7 @@ impl Bar {
         } else {
             media_widget::snapshot(needs(&slots, WidgetPermission::Media), &self.wake)
         };
+        media_widget::watch_volume(needs(&slots, WidgetPermission::MediaVolume));
         if needs(&slots, WidgetPermission::System) {
             requested.extend([Widget::Cpu, Widget::Memory, Widget::Volume]);
         }

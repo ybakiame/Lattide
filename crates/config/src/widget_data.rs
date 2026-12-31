@@ -10,6 +10,17 @@ pub enum MediaCommand {
     Previous,
     Toggle,
     Next,
+    Seek(u8),
+    Volume(u8),
+}
+
+impl MediaCommand {
+    pub fn percent(self) -> Option<u8> {
+        match self {
+            Self::Seek(n) | Self::Volume(n) => Some(n),
+            _ => None,
+        }
+    }
 }
 
 /// A project may name the root of each of its two panel views.
@@ -85,6 +96,8 @@ pub struct PlayerSnapshot {
     pub can_previous: bool,
     pub can_toggle: bool,
     pub can_next: bool,
+    pub can_seek: bool,
+    pub volume: Option<u8>,
     pub position_ms: Option<u64>,
     pub duration_ms: Option<u64>,
     #[serde(skip)]
@@ -97,6 +110,10 @@ impl PlayerSnapshot {
             MediaCommand::Previous => self.can_previous,
             MediaCommand::Toggle => self.can_toggle,
             MediaCommand::Next => self.can_next,
+            MediaCommand::Seek(n) => {
+                self.can_seek && n <= 100 && self.duration_ms.is_some_and(|d| d > 0)
+            }
+            MediaCommand::Volume(n) => self.volume.is_some() && n <= 100,
         }
     }
 }
@@ -164,6 +181,8 @@ impl Data {
                 can_previous: true,
                 can_toggle: true,
                 can_next: true,
+                can_seek: true,
+                volume: Some(35),
                 position_ms: Some(72_000),
                 duration_ms: Some(226_000),
                 generation: 0,
@@ -252,6 +271,11 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
     if project.permissions.contains(&Media) {
         d.media.clone_from(&input.media);
         d.player.clone_from(&input.player);
+        if !project.permissions.contains(&MediaVolume)
+            && let Some(t) = &mut d.player
+        {
+            t.volume = None;
+        }
     }
     if project.permissions.contains(&Feed) {
         d.value.clone_from(&input.value);

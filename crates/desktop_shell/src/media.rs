@@ -3,6 +3,7 @@ use crate::widget::cover::Cover;
 pub use lattide_config::widget_data::MediaCommand as Action;
 use lattide_config::widget_data::PlayerSnapshot;
 mod artwork;
+mod mixer;
 use std::{
     sync::{
         Arc, Mutex, Weak,
@@ -32,8 +33,31 @@ fn timeline(start: i64, end: i64, position: i64, age_ms: u64, rate: f64) -> Opti
     Some((offset.saturating_add(elapsed).min(duration), duration))
 }
 
+// Windows expects absolute 100 ns ticks, while Slider commits whole percentages.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SeekRange {
+    start: i64,
+    end: i64,
+    min: i64,
+    max: i64,
+}
+impl SeekRange {
+    fn target(self, percent: u8) -> Option<i64> {
+        let span = self.end.checked_sub(self.start)?;
+        let min = self.min.max(self.start);
+        let max = self.max.min(self.end);
+        if percent > 100 || min >= max || span < 10_000 {
+            return None;
+        }
+        let offset = (i128::from(span) * i128::from(percent) / 100) as i64;
+        Some(self.start.checked_add(offset)?.clamp(min, max))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
+    seek: Option<SeekRange>,
+    audio_key: Option<String>,
     pub label: String,
     pub player: PlayerSnapshot,
     source: windows::core::HSTRING,
@@ -69,6 +93,7 @@ impl Track {
             && a.can_toggle == b.can_toggle
             && a.can_previous == b.can_previous
             && a.can_next == b.can_next
+            && self.seek == other.seek
     }
 
     fn read(s: &Session) -> Option<Self> {
@@ -106,6 +131,7 @@ impl Track {
         } else {
             0.
         };
+        let mut seek = None;
         let times = s.GetTimelineProperties().ok().and_then(|t| {
             let updated = t
                 .LastUpdatedTime()
@@ -122,16 +148,27 @@ impl Track {
             } else {
                 0
             };
-            timeline(
-                t.StartTime().ok()?.Duration,
-                t.EndTime().ok()?.Duration,
-                t.Position().ok()?.Duration,
-                age,
-                rate,
-            )
+            let start = t.StartTime().ok()?.Duration;
+            let end = t.EndTime().ok()?.Duration;
+            if controls.IsPlaybackPositionEnabled().unwrap_or(false)
+                && let (Ok(min), Ok(max)) = (t.MinSeekTime(), t.MaxSeekTime())
+            {
+                let range = SeekRange {
+                    start,
+                    end,
+                    min: min.Duration,
+                    max: max.Duration,
+                };
+                if range.target(0).is_some() {
+                    seek = Some(range);
+                }
+            }
+            timeline(start, end, t.Position().ok()?.Duration, age, rate)
         });
         let clean = |s: &str| s.chars().filter(|c| !c.is_control()).take(200).collect();
         Some(Self {
+            seek,
+            audio_key: None,
             source: s.SourceAppUserModelId().ok()?,
             properties: Some(props),
             cover_key: 0,
@@ -143,6 +180,8 @@ impl Track {
                 artist: clean(&artist),
                 playing,
                 can_toggle: toggle,
+                can_seek: seek.is_some() && times.is_some(),
+                volume: None,
                 can_previous: controls.IsPreviousEnabled().unwrap_or(false),
                 can_next: controls.IsNextEnabled().unwrap_or(false),
                 position_ms: times.map(|t| t.0),
@@ -151,16 +190,27 @@ impl Track {
             },
         })
     }
-    fn send(&self, s: &Session, action: Action) {
+    fn send(&self, manager: &Manager, s: &Session, action: Action) -> bool {
         if !self.player.supports(action) || !Self::read(s).is_some_and(|t| self.same_target(&t)) {
-            return;
+            return false;
         }
         let op = match action {
+            Action::Seek(percent) => {
+                let Some(target) = self.seek.and_then(|range| range.target(percent)) else {
+                    return false;
+                };
+                s.TryChangePlaybackPositionAsync(target)
+            }
+            Action::Volume(percent) => {
+                // Re-resolve on every write, even if this was the same track.
+                return mixer::resolve(manager, s, &self.source)
+                    .is_some_and(|b| self.audio_key.as_ref() == Some(&b.key) && b.set(percent));
+            }
             Action::Previous => s.TrySkipPreviousAsync(),
             Action::Next => s.TrySkipNextAsync(),
             Action::Toggle => {
                 let Ok(info) = s.GetPlaybackInfo() else {
-                    return;
+                    return false;
                 };
                 if info
                     .Controls()
@@ -174,7 +224,7 @@ impl Track {
                 }
             }
         };
-        let _ = op.and_then(|op| op.join());
+        op.and_then(|op| op.join()).unwrap_or(false)
     }
 }
 
@@ -187,6 +237,8 @@ struct Inbox {
     tx: SyncSender<Message>,
     dirty: AtomicBool,
     artwork_changed: AtomicBool,
+    volume: AtomicBool,
+    adjustments: Mutex<[Option<(u64, Action)>; 2]>,
 }
 impl Inbox {
     fn invalidate(&self) {
@@ -250,6 +302,8 @@ impl Player {
             tx,
             dirty: AtomicBool::new(false),
             artwork_changed: AtomicBool::new(false),
+            volume: AtomicBool::new(false),
+            adjustments: Mutex::default(),
         });
         let weak = Arc::downgrade(&inbox);
         let signal = notify.clone();
@@ -288,7 +342,18 @@ impl Player {
     pub fn click(&self, track: &Track, action: Action) {
         self.control(track.player.generation, action);
     }
+    pub fn watch_volume(&self, enabled: bool) {
+        if self.inbox.volume.swap(enabled, Ordering::AcqRel) != enabled {
+            self.inbox.invalidate();
+        }
+    }
     pub fn control(&self, generation: u64, action: Action) {
+        if action.percent().is_some() {
+            let index = usize::from(matches!(action, Action::Volume(_)));
+            self.inbox.adjustments.lock().unwrap()[index] = Some((generation, action));
+            self.inbox.invalidate();
+            return;
+        }
         let _ = self.inbox.tx.try_send(Message::Control(generation, action));
     }
 }
@@ -307,10 +372,16 @@ fn monitor(
     let mut local = Subscriptions::default();
     let mut settle = None;
     let mut cover_key = 0;
+    let mut next_write = Instant::now();
+    let mut next_probe = Instant::now();
+    let mut audio = None::<(String, u8)>;
     loop {
-        let art_dirty = if let Some(m) = inbox.upgrade() {
+        let (art_dirty, volume) = if let Some(m) = inbox.upgrade() {
             m.dirty.store(false, Ordering::Release);
-            m.artwork_changed.swap(false, Ordering::AcqRel)
+            (
+                m.artwork_changed.swap(false, Ordering::AcqRel),
+                m.volume.load(Ordering::Acquire),
+            )
         } else {
             break;
         };
@@ -368,7 +439,24 @@ fn monitor(
             previous = session;
         }
         let mut track = previous.as_ref().and_then(Track::read);
-        let changed = {
+        let now = Instant::now();
+        if volume
+            && let (Some(manager), Some(session), Some(t)) = (&manager, &previous, track.as_mut())
+        {
+            if switched || now >= next_probe {
+                audio = mixer::resolve(manager, session, &t.source)
+                    .and_then(|b| b.read().map(|value| (b.key, value)));
+                next_probe = now + Duration::from_secs(1);
+            }
+            if let Some((key, value)) = &audio {
+                t.audio_key = Some(key.clone());
+                t.player.volume = Some(*value);
+            }
+        } else {
+            next_probe = now;
+            audio = None;
+        }
+        let (changed, progress) = {
             let mut last = state.lock().unwrap();
             if let Some(current) = track.as_mut() {
                 if switched
@@ -384,24 +472,38 @@ fn monitor(
                 }
                 current.cover_key = cover_key;
                 current.player.generation = match last.as_ref() {
-                    Some(old) if !switched && current.same_target(old) => old.player.generation,
+                    Some(old)
+                        if !switched
+                            && current.audio_key == old.audio_key
+                            && current.same_target(old) =>
+                    {
+                        old.player.generation
+                    }
                     _ => NEXT.fetch_add(1, Ordering::Relaxed),
                 };
             }
             let generation = |t: &Option<Track>| t.as_ref().map(|t| t.player.generation);
             let changed = generation(&last) != generation(&track);
+            let progress = last.as_ref().zip(track.as_ref()).is_some_and(|(old, new)| {
+                old.player.volume != new.player.volume
+                    || old
+                        .snapshot()
+                        .position_ms
+                        .zip(new.player.position_ms)
+                        .is_some_and(|(a, b)| a.abs_diff(b) > 250)
+            });
             *last = track.clone();
-            changed
+            (changed, progress)
         };
         if changed {
             settle = None;
         }
-        if changed || art_dirty {
+        if changed || art_dirty || progress {
             notify();
         }
         // Some providers report acceptance before publishing playback info.
         // Retry briefly in that window, then fall back to the recovery poll.
-        let delay = if let Some(at) = settle
+        let mut delay = if let Some(at) = settle
             && Instant::now() < at
         {
             Duration::from_millis(70)
@@ -410,15 +512,52 @@ fn monitor(
         } else {
             Duration::from_secs(5)
         };
+        if volume && track.is_some() {
+            delay = delay.min(next_probe.saturating_duration_since(Instant::now()));
+        }
+        let send = |generation, action| {
+            if let (Some(shown), Some(m)) = (&track, &manager)
+                && shown.player.generation == generation
+                && let Some(current) = select(m)
+                && previous.as_ref() == Some(&current)
+                && inbox.upgrade().is_some_and(|mail| {
+                    !matches!(action, Action::Volume(_)) || mail.volume.load(Ordering::Acquire)
+                })
+            {
+                return shown.send(m, &current, action);
+            }
+            false
+        };
+        // Keep the most recent commit for each slider. Transport commands
+        // have a separate queue and never wait for the rate limit.
+        let Some(mail) = inbox.upgrade() else {
+            break;
+        };
+        let due = {
+            let mut pending = mail.adjustments.lock().unwrap();
+            if pending.iter().all(Option::is_none) {
+                None
+            } else if Instant::now() < next_write {
+                delay = delay.min(next_write.saturating_duration_since(Instant::now()));
+                None
+            } else {
+                Some(std::mem::take(&mut *pending))
+            }
+        };
+        drop(mail);
+        if let Some(batch) = due {
+            for (generation, action) in batch.into_iter().flatten() {
+                if send(generation, action) {
+                    settle = Some(Instant::now() + Duration::from_millis(500));
+                }
+            }
+            next_probe = Instant::now();
+            next_write = next_probe + Duration::from_millis(60);
+            continue;
+        }
         match rx.recv_timeout(delay) {
             Ok(Message::Control(generation, action)) => {
-                if let Some(shown) = track
-                    && shown.player.generation == generation
-                    && let Some(current) = manager.as_ref().and_then(&select)
-                    && previous.as_ref() == Some(&current)
-                    && inbox.strong_count() > 0
-                {
-                    shown.send(&current, action);
+                if send(generation, action) {
                     settle = Some(Instant::now() + Duration::from_millis(500));
                 }
             }
@@ -441,8 +580,33 @@ mod tests {
     }
 
     #[test]
+    fn seek_uses_absolute_ticks_and_provider_bounds() {
+        let r = SeekRange {
+            start: 20_000,
+            end: 120_000,
+            min: 30_000,
+            max: 105_000,
+        };
+        assert_eq!(r.target(0), Some(30_000));
+        assert_eq!(r.target(50), Some(70_000));
+        assert_eq!(r.target(100), Some(105_000));
+        assert_eq!(r.target(101), None);
+        assert_eq!(SeekRange { min: 105_000, ..r }.target(30), None);
+        assert_eq!(
+            SeekRange {
+                start: i64::MIN,
+                ..r
+            }
+            .target(50),
+            None
+        );
+    }
+
+    #[test]
     fn supported_controls_only() {
         let t = Track {
+            seek: None,
+            audio_key: None,
             label: "Demo".into(),
             source: Default::default(),
             properties: None,

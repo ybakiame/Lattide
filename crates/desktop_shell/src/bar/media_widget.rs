@@ -20,6 +20,13 @@ pub(super) fn snapshot(enabled: bool, wake: &crate::widget::tsx::Wake) -> Option
         player.as_ref().and_then(Player::snapshot)
     })
 }
+pub(super) fn watch_volume(enabled: bool) {
+    PLAYER.with_borrow(|p| {
+        if let Some(player) = p {
+            player.watch_volume(enabled);
+        }
+    });
+}
 pub(super) fn cover(generation: u64) -> Option<crate::widget::cover::Cover> {
     PLAYER.with_borrow_mut(|player| player.as_mut()?.cover(generation))
 }

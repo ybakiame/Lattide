@@ -165,6 +165,8 @@ pub enum Request {
 struct Permit {
     actions: bool,
     media: bool,
+    volume: bool,
+    slider: Option<u8>,
     generation: u64,
 }
 impl Permit {
@@ -172,6 +174,8 @@ impl Permit {
         let generation = d.player.as_ref().map_or(0, |t| t.generation);
         Self {
             actions: allow && p.permissions.contains(&Permission::Actions),
+            volume: p.permissions.contains(&Permission::MediaVolume),
+            slider: None,
             media: allow
                 && generation != 0
                 && p.permissions.contains(&Permission::Media)
@@ -182,10 +186,16 @@ impl Permit {
     fn apply(self, f: &mut Frame) {
         f.generation = self.generation;
         let conflict = f.action.is_some() && f.media_command.is_some();
-        if !self.actions || conflict {
+        if !self.actions || conflict || self.slider.is_some() {
             f.action = None;
         }
-        if !self.media || conflict {
+        if !self.media
+            || conflict
+            || f.media_command.is_some_and(|cmd| {
+                cmd.percent() != self.slider
+                    || matches!(cmd, MediaCommand::Volume(_)) && !self.volume
+            })
+        {
             f.media_command = None;
         }
     }
@@ -418,15 +428,22 @@ impl Worker {
             restore,
         } = input;
         let filtered = filtered(p, d);
-        let permit = Permit::for_input(
+        let mut permit = Permit::for_input(
             p,
             &filtered,
             allow
                 && matches!(
                     event,
-                    "button" | "click" | "middle" | "right" | "scroll_up" | "scroll_down"
+                    "slider"
+                        | "button"
+                        | "click"
+                        | "middle"
+                        | "right"
+                        | "scroll_up"
+                        | "scroll_down"
                 ),
         );
+        permit.slider = slider.as_ref().map(|s| s.value);
         let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"buttonId":button_id,"expectedPanel":expected_panel,"slider":slider,"capture":self.capture,"restore":restore});
         self.send.try_send((msg.to_string(), permit)).is_ok()
     }
@@ -445,7 +462,7 @@ pub struct Runtime {
     toggled: bool,
     last_restart: Option<Instant>,
     last_generation: u64,
-    last_second: Option<u64>,
+    last_progress: Option<(Option<u64>, Option<u8>)>,
     panel: Option<String>,
     restore: Option<Checkpoint>,
     settings: lattide_config::WidgetValues,
@@ -453,8 +470,9 @@ pub struct Runtime {
 fn generation(data: &Data) -> u64 {
     data.player.as_ref().map_or(0, |p| p.generation)
 }
-fn second(data: &Data) -> Option<u64> {
-    data.player.as_ref()?.position_ms.map(|ms| ms / 1000)
+fn progress_sample(data: &Data) -> Option<(Option<u64>, Option<u8>)> {
+    let t = data.player.as_ref()?;
+    Some((t.position_ms.map(|ms| ms / 1000), t.volume))
 }
 impl Runtime {
     pub fn checkpoint(&self) -> Option<(&ExtensionRef, &Checkpoint)> {
@@ -534,7 +552,7 @@ impl Runtime {
                     self.settings.clone_from(&data.settings);
                     self.toggled = data.state;
                     self.last_generation = generation(data);
-                    self.last_second = second(data);
+                    self.last_progress = progress_sample(data);
                     self.panel.clone_from(&data.panel);
                     let mut first = Input::refresh("init");
                     if let Some(state) = self.restore.clone() {
@@ -577,6 +595,7 @@ impl Runtime {
                     let Some(id) = node.id else { return };
                     input = Input {
                         surface,
+                        allow,
                         slider: Some(SliderChange { id, value }),
                         ..Input::refresh("slider")
                     };
@@ -678,8 +697,15 @@ impl Runtime {
             });
             let media = p.permissions.contains(&Permission::Media);
             let changed = media && self.last_generation != generation(data);
-            let progress =
-                media && subs.media && data.panel.is_some() && self.last_second != second(data);
+            let updated = progress_sample(data);
+            let volume_changed = p.permissions.contains(&Permission::MediaVolume)
+                && self.last_progress.and_then(|(_, v)| v) != updated.and_then(|(_, v)| v);
+            let progress = media
+                && subs.media
+                && (volume_changed
+                    || (data.panel.is_some()
+                        && self.last_progress.and_then(|(sec, _)| sec)
+                            != updated.and_then(|(sec, _)| sec)));
             let visibility = self.panel != data.panel;
             let event = if changed && subs.media {
                 Some("media")
@@ -711,7 +737,7 @@ impl Runtime {
                     self.panel.clone_from(&data.panel);
                 }
                 self.last_generation = generation(data);
-                self.last_second = second(data);
+                self.last_progress = progress_sample(data);
                 self.settings.clone_from(&data.settings);
                 self.toggled = data.state;
             }
@@ -734,7 +760,11 @@ mod tests {
         );
         p.permissions = vec![Permission::Desktop, Permission::Media];
         let d = filtered(&p, &sample);
-        assert_eq!(d.player, sample.player);
+        assert!(d.player.as_ref().unwrap().can_seek);
+        assert_eq!(d.player.as_ref().unwrap().volume, None);
+        p.permissions
+            .extend([Permission::MediaControl, Permission::MediaVolume]);
+        assert_eq!(filtered(&p, &sample).player, sample.player);
         assert_eq!((d.title, d.media), (sample.title, sample.media));
         assert_eq!((d.windows, d.workspace, d.percent), (3, 1, None));
     }
@@ -765,6 +795,38 @@ mod tests {
         frame.generation = 7;
         project.permissions.clear();
         assert_eq!(read(&frame, &project, false), None);
+    }
+
+    #[test]
+    fn slider_permits_match_the_input_and_volume_grant() {
+        let mut p = ExtensionRef {
+            permissions: vec![
+                Permission::Media,
+                Permission::MediaControl,
+                Permission::Actions,
+            ],
+            ..Default::default()
+        };
+        let mut d = Data::sample("test");
+        d.player.as_mut().unwrap().generation = 8;
+        let accepted = |p: &ExtensionRef, slider, cmd| {
+            let mut permit = Permit::for_input(p, &d, true);
+            permit.slider = slider;
+            let mut f = Frame {
+                media_command: Some(cmd),
+                ..Default::default()
+            };
+            permit.apply(&mut f);
+            f.media_command.is_some()
+        };
+        assert!(accepted(&p, Some(0), MediaCommand::Seek(0)));
+        assert!(!accepted(&p, None, MediaCommand::Seek(10)));
+        assert!(!accepted(&p, Some(10), MediaCommand::Toggle));
+        assert!(!accepted(&p, Some(10), MediaCommand::Seek(20)));
+        assert!(!accepted(&p, Some(10), MediaCommand::Volume(10)));
+        p.permissions.push(Permission::MediaVolume);
+        assert!(accepted(&p, Some(10), MediaCommand::Volume(10)));
+        assert!(!d.player.unwrap().supports(MediaCommand::Volume(101)));
     }
 
     #[test]

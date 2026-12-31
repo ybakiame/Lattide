@@ -184,6 +184,8 @@ impl Instance {
                     tsx::Request::Media(generation, command) => {
                         if p.permissions.contains(&Permission::Media)
                             && p.permissions.contains(&Permission::MediaControl)
+                            && (!matches!(command, crate::media::Action::Volume(_))
+                                || p.permissions.contains(&Permission::MediaVolume))
                         {
                             media_widget::control(generation, command);
                         }
