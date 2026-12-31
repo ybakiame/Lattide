@@ -432,8 +432,11 @@ impl Manager {
         Ok(())
     }
     fn area(&self) -> Rect {
+        self.work_area(self.bar.is_some())
+    }
+    fn work_area(&self, reserve_bar: bool) -> Rect {
         let mut area = self.display.work;
-        if self.bar.is_some() {
+        if reserve_bar {
             let reserve = bar::reserved(&self.config, self.display.dpi);
             area[1] += reserve;
             area[3] -= reserve;
@@ -938,9 +941,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                 continue;
             }
             if resumed {
-                for m in &mut outputs.screens {
-                    m.reset_desktop(now);
-                }
+                outputs.resume(now);
             }
             let Some(ids) = scope.collect() else {
                 return Ok(());

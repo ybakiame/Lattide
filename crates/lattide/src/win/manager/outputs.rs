@@ -1,6 +1,7 @@
 //! One event loop, control endpoint and recovery guard. Each output owns
 //! its own workspace history, clients, virtual desktops and shell surfaces.
 use super::*;
+mod topology;
 mod transfer;
 mod verify;
 pub(in crate::win) use verify::verify_displays;
@@ -8,6 +9,7 @@ pub(in crate::win) use verify::verify_displays;
 pub(super) struct Outputs {
     pub screens: Vec<Manager>,
     pub active: usize,
+    removed: HashMap<String, topology::Removed>,
     desktop: bool,
     scan_at: Instant,
 }
@@ -30,6 +32,7 @@ impl Outputs {
         Ok(Self {
             screens,
             active: 0,
+            removed: HashMap::new(),
             desktop,
             scan_at: Instant::now() + Duration::from_secs(1),
         })
@@ -38,44 +41,6 @@ impl Outputs {
     pub fn save(&mut self) {
         for m in &mut self.screens {
             m.save_session();
-        }
-    }
-
-    fn rescan(&mut self, displays: Vec<Display>) {
-        let active = self.screens[self.active].display.id.clone();
-        let mut old = std::mem::take(&mut self.screens);
-        let config = old[0].config.clone();
-        let guard = old[0].guard.clone();
-        for display in displays {
-            let m = if let Some(i) = old.iter().position(|m| m.display.id == display.id) {
-                let mut m = old.swap_remove(i);
-                if m.display != display {
-                    if m.display.primary != display.primary {
-                        let path = display.config_path();
-                        m.session = session::Store::open(&path);
-                        m.store = Some(bar::Store::open(&path, &config));
-                    }
-                    m.display = display;
-                    m.reset_desktop(Instant::now());
-                }
-                m
-            } else {
-                Manager::on_display(config.clone(), self.desktop, display, guard.clone())
-            };
-            self.screens.push(m);
-        }
-        self.active = self
-            .screens
-            .iter()
-            .position(|m| m.display.id == active)
-            .unwrap_or(0);
-        // Do not release the original guard token and move parked windows
-        // back to a disconnected monitor. Reconcile on a surviving output.
-        for mut retired in old {
-            for (id, client) in retired.clients.drain() {
-                let i = self.locate(id).unwrap_or(0);
-                self.screens[i].clients.insert(id, client);
-            }
         }
     }
 
@@ -164,12 +129,14 @@ impl Outputs {
         if !self.screens[0].guard.borrow_mut().alive() {
             return Err("恢复进程已退出".into());
         }
+        let mut changed = false;
         if self.desktop && now >= self.scan_at {
             self.scan_at = now + Duration::from_secs(1);
             if let Ok(displays) = Display::all()
                 && !self.screens.iter().map(|m| &m.display).eq(&displays)
             {
                 self.rescan(displays);
+                changed = true;
             }
         }
         if let Err(e) = self.reload(src, server) {
@@ -180,7 +147,13 @@ impl Outputs {
                 m.warning = true;
             }
         }
-        self.discover(ids)
+        self.discover(ids)?;
+        if changed {
+            for m in &mut self.screens {
+                m.animate = false;
+            }
+        }
+        Ok(())
     }
 
     fn discover(&mut self, ids: Vec<usize>) -> Result<(), String> {
@@ -214,6 +187,16 @@ impl Outputs {
         for (m, ids) in self.screens.iter_mut().zip(groups) {
             m.refresh(ids, desktop)?;
         }
+        self.removed.retain(|_, removed| {
+            removed.cookies.retain(|id, cookie| {
+                self.screens.iter().any(|m| {
+                    m.clients
+                        .get(id)
+                        .is_some_and(|c| c.original.cookie == *cookie)
+                })
+            });
+            !removed.cookies.is_empty()
+        });
         Ok(())
     }
 }

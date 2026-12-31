@@ -74,12 +74,8 @@ impl Display {
     }
 
     pub fn config_path(&self) -> std::path::PathBuf {
-        let path = lattide_config::path();
-        if self.primary {
-            path
-        } else {
-            path.with_added_extension(&self.id)
-        }
+        // The primary flag can change while the manager is running.
+        lattide_config::path().with_added_extension(&self.id)
     }
 }
 

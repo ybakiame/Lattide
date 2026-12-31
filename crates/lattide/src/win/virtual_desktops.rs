@@ -56,6 +56,21 @@ impl Desktops {
             .map(|(id, (desk, life))| (id.to_u128(), desk, life))
     }
 
+    pub fn align(&mut self, other: &Self) {
+        self.current = other.current;
+    }
+
+    pub fn inactive_mut(&mut self) -> impl Iterator<Item = (u128, &mut Desktop, &mut Lifecycle)> {
+        self.saved
+            .iter_mut()
+            .map(|(id, (d, l))| (id.to_u128(), d, l))
+    }
+
+    pub fn inactive_layout(&mut self, key: u128) -> (&mut Desktop, &mut Lifecycle) {
+        let (desk, life) = self.saved.entry(GUID::from_u128(key)).or_default();
+        (desk, life)
+    }
+
     pub fn on_current(&self, id: usize) -> Option<bool> {
         unsafe {
             self.api

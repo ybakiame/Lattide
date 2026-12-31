@@ -124,6 +124,10 @@ impl Outputs {
             (Some(_), Some(r)) => session::fit_float(r, area),
             _ => remap(bounds, src.area(), area, src.display.dpi, dst.display.dpi),
         };
+        // An explicit cross-display move supersedes any temporary placement.
+        for removed in self.removed.values_mut() {
+            removed.cookies.remove(&id);
+        }
         src.drag = None;
         src.desktops.forget(id);
         src.life.forget(id, &mut src.desk, false);
@@ -154,12 +158,7 @@ impl Outputs {
         }
         for m in [&mut *src, &mut *dst] {
             m.cancel_focus();
-            m.life
-                .groups
-                .remember(&mut m.desk, &m.config.window_groups, |id| {
-                    let c = m.clients.get(&id)?;
-                    Some((&c.name, c.original.cookie))
-                });
+            m.remember_groups();
         }
         src.render(now, true);
         // Never animate a window through unrelated monitors or reactivate
@@ -177,6 +176,15 @@ impl Outputs {
 }
 
 impl Manager {
+    pub(super) fn remember_groups(&mut self) {
+        self.life
+            .groups
+            .remember(&mut self.desk, &self.config.window_groups, |id| {
+                let c = self.clients.get(&id)?;
+                Some((&c.name, c.original.cookie))
+            });
+    }
+
     fn cancel_focus(&mut self) {
         self.pending_focus = None;
         self.handoff.cancel();
@@ -208,7 +216,7 @@ impl Manager {
 }
 
 // Keep logical size and relative position in the free space on each axis.
-fn remap(mut r: Rect, src: Rect, dst: Rect, before: i32, after: i32) -> Rect {
+pub(super) fn remap(mut r: Rect, src: Rect, dst: Rect, before: i32, after: i32) -> Rect {
     for i in 0..2 {
         let length = r[i + 2];
         let fraction = f64::from(r[i] - src[i]) / f64::from((src[i + 2] - length).max(1));
