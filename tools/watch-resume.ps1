@@ -1,4 +1,4 @@
-# Run in a dedicated Windows PowerShell process alongside the desktop manager.
+# Run in a dedicated PowerShell 7 process alongside the desktop manager.
 # Never trigger lock, sleep, input, activation or a workspace change.
 param([ValidateRange(1,604800)][int]$Seconds=28800)
 $ErrorActionPreference='Stop'

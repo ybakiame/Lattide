@@ -14,7 +14,7 @@ public class Shot {
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out System.Drawing.Rectangle r);
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
-'@ -ReferencedAssemblies System.Drawing
+'@ -ReferencedAssemblies System.Drawing.Primitives
 [Shot]::SetProcessDPIAware()|Out-Null
 function Save-Window([string]$name){
  if(!$Screenshots){return}

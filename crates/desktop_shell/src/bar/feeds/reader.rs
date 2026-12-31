@@ -262,9 +262,7 @@ mod tests {
                     return Err(io::ErrorKind::NotFound.into());
                 }
                 first = false;
-                let path = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-                    .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-                let child = Command::new(path)
+                let child = Command::new("pwsh.exe")
                     .args([
                         "-NoProfile",
                         "-NonInteractive",

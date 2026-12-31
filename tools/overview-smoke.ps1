@@ -61,7 +61,7 @@ try {
         # UIA InvokePattern does not bring the overview to the foreground.
         if([Demo]::GetForegroundWindow() -ne $h){
             $command='(New-Object -ComObject WScript.Shell).AppActivate('+$ui.Id+')'
-            Start-Process powershell.exe -ArgumentList "-NoProfile -Command $command" -Wait
+            Start-Process (Join-Path $PSHOME pwsh.exe) -ArgumentList "-NoProfile -Command $command" -Wait
             Wait-Condition { [Demo]::GetForegroundWindow() -eq $h } 'overview foreground'
         }
     }
@@ -185,7 +185,7 @@ try {
     $otherPid=[uint32]0
     [void][Demo]::GetWindowThreadProcessId([IntPtr]$other,[ref]$otherPid)
     $command='(New-Object -ComObject WScript.Shell).AppActivate('+$otherPid+')'
-    Start-Process powershell.exe -ArgumentList "-NoProfile -Command $command" -Wait
+    Start-Process (Join-Path $PSHOME pwsh.exe) -ArgumentList "-NoProfile -Command $command" -Wait
     if(!$ui.WaitForExit(3500) -or [Demo]::GetForegroundWindow().ToInt64() -ne $other){throw 'Blur did not dismiss or stole focus'}
     Send-Command 32
     Wait-Condition { $original -eq (Get-Columns) } 'restore float after blur'

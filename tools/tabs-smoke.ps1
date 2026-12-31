@@ -1,4 +1,4 @@
-# Run from a foreground Windows PowerShell. No physical mouse or keyboard input.
+# Run from a foreground PowerShell 7. No physical mouse or keyboard input.
 param([Parameter(Mandatory=$true)][string]$Bin)
 $ErrorActionPreference="Stop"
 $Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath

@@ -153,11 +153,11 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 
 Git 将源码和嵌入程序的 TOML 检出为 LF，将 Windows 脚本检出为 CRLF。已有工作目录可用 `git ls-files --eol -- lattide.toml tools/settings-smoke.ps1` 检查，预期分别为 `w/lf` 和 `w/crlf`。若旧副本仍沿用本机换行设置，可在拉取更新后用 `git worktree add --detach ../lattide-check HEAD` 建立干净副本，原目录的改动会保留。
 
-[CI](.github/workflows/ci.yml) 在推送到 `main`、提交 PR 或手动触发时检查换行和 Rust 格式，在 Linux 和 Windows 上运行 Clippy、工作区测试、构建及独立 TSX 宿主预览测试。Windows 还检查 PowerShell 语法、离线诊断脚本、默认配置和构建状态协议。需要交互桌面的测试请在本机运行。
+[CI](.github/workflows/ci.yml) 在推送到 `main`、提交 PR 或手动触发时检查换行和 Rust 格式，在 Linux 和 Windows 上运行 Clippy、工作区测试、构建及独立 TSX 宿主预览测试。Windows 使用 PowerShell 7 检查脚本语法、UI 自动化辅助程序、离线诊断脚本、默认配置和构建状态协议。需要交互桌面的测试请在本机运行。
 
 `settings-visual.ps1` 仅启动临时目录中的设置程序副本，使用独立配置和 Windows UI 自动化，截取 1024pt 与 390pt 窗口下的明暗页面、125% 文字、校验和确认状态。无需启动或停止管理器。
 
-需要启动测试管理器的桌面检查请先正常退出正在运行的管理器，逐项运行。
+Windows 开发和测试请使用 PowerShell 7（`pwsh.exe`），可用 `pwsh -NoProfile -File .\tools\health-smoke.ps1` 运行离线检查。需要启动测试管理器的桌面检查请先正常退出正在运行的管理器，逐项运行。
 
 `settings-smoke.ps1` 使用临时配置，默认在 `.tmp/artifacts/screenshots/settings/` 保存明暗两套设置截图。可用 `-Screenshots` 指定输出目录。长页面按可见高度分段保存，文件名包含子页标识、续图序号和明暗模式。
 
@@ -169,7 +169,7 @@ cargo build --locked --workspace --release
 .\tools\build-status-smoke.ps1 -Bin .\target\release
 .\tools\theme-smoke.ps1 -Bin .\target\release
 .\tools\forms-smoke.ps1 -Bin .\target\release
-# 从前台 Windows PowerShell 运行，测试窗口需依次获得焦点
+# 从前台 PowerShell 7 运行，测试窗口需依次获得焦点
 .\tools\pages-smoke.ps1 -Bin .\target\release
 .\tools\layout-smoke.ps1 -Bin .\target\release
 .\tools\tabs-smoke.ps1 -Bin .\target\release

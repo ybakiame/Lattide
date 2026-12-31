@@ -1,4 +1,4 @@
-# Run from a foreground Windows PowerShell. Only windows owned by this test are managed.
+# Run from a foreground PowerShell 7. Only windows owned by this test are managed.
 param([Parameter(Mandatory=$true)][string]$Bin)
 $ErrorActionPreference="Stop"
 $Bin=(Resolve-Path -LiteralPath $Bin).ProviderPath

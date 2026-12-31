@@ -75,7 +75,7 @@ try{
     Wait-State 'invalid'
     [IO.File]::WriteAllText($feed,('x'*32768))
     Wait-State 'oversize'
-    $writer=Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -Command "$f=$env:LATTIDE_CONFIG+''.build.json'';for($i=0;$i -lt 800;$i++){try{[IO.File]::WriteAllText($f,''bad'')}catch{};Start-Sleep -Milliseconds 1}"' -PassThru
+    $writer=Start-Process (Join-Path $PSHOME pwsh.exe) -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -Command "$f=$env:LATTIDE_CONFIG+''.build.json'';for($i=0;$i -lt 800;$i++){try{[IO.File]::WriteAllText($f,''bad'')}catch{};Start-Sleep -Milliseconds 1}"' -PassThru
     foreach($n in 2,1){
         $reply=& $ctl workspace $n --result | ConvertFrom-Json
         if($reply.result -ne 'applied'){throw 'navigation blocked during flood'}

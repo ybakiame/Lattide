@@ -42,9 +42,9 @@ jobs:
             END { exit failed }
           '
 
-      - name: Check Windows PowerShell scripts
+      - name: Check Windows scripts with PowerShell 7
         if: runner.os == 'Windows'
-        shell: powershell
+        shell: pwsh
         run: |
           foreach ($script in Get-ChildItem tools -Recurse -Filter *.ps1) {
             $errors = $null
@@ -52,6 +52,8 @@ jobs:
               $script.FullName, [ref]$null, [ref]$errors)
             if ($errors) { throw ($errors -join [Environment]::NewLine) }
           }
+          . ./tools/test-ui.ps1
+          . ./tools/test-windows.ps1
           ./tools/health-smoke.ps1
           ./tools/lock-history-smoke.ps1
           ./tools/resource-report-smoke.ps1
@@ -99,7 +101,7 @@ jobs:
 
       - name: Check default configuration and build protocol
         if: runner.os == 'Windows'
-        shell: powershell
+        shell: pwsh
         run: |
           $env:LATTIDE_CONFIG = (Resolve-Path lattide.toml).Path
           $p = Start-Process ./target/debug/lattide.exe -ArgumentList check -Wait -PassThru
