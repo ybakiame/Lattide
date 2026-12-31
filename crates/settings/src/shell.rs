@@ -302,6 +302,7 @@ pub fn center() -> impl IntoElement {
                                     )),
                             ),
                     )
+                    .child(crate::services::center())
                     .child(when(
                         move || !error.get().is_empty(),
                         move || {

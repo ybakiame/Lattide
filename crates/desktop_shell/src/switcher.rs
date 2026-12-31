@@ -111,7 +111,7 @@ impl Anchor {
         let h = match panel {
             Panel::Switcher | Panel::Custom(..) => 484.,
             Panel::Calendar => 336.,
-            Panel::Volume => 96.,
+            Panel::Volume => 464.,
         };
         let gap = f32::from(settings.gap);
         // Keep 300 points for content when possible on narrow work areas.
@@ -198,7 +198,7 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
     );
     assert_eq!(
         a.place(Panel::Volume, DockPosition::Anchor, style),
-        [1252., 68., 360., 96.]
+        [1252., 68., 360., 464.]
     );
     let mut custom = PanelSettings {
         gap: 24,
@@ -212,7 +212,7 @@ fn tracks_title_clamps_to_work_area_and_pins_on_the_right() {
     );
     assert_eq!(
         a.place(Panel::Volume, DockPosition::Anchor, custom),
-        [1180., 84., 416., 96.]
+        [1180., 84., 416., 464.]
     );
     custom.width = PanelWidth::Compact;
     assert_eq!(

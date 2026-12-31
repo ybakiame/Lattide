@@ -140,7 +140,11 @@ try {
     if(!$previous.WaitForExit(3000) -or $pinned.HasExited){throw 'wrong panel replaced'}
     if((Get-Rect $h).x2 -lt ($bounds.x2-50)){throw 'volume anchor'}
     Check-Output
-    Assert-Compact 96
+    Assert-Compact 464
+    Invoke-Action 'mixer-outputs'
+    Find-StaticControl Button 'mixer-settings' | Out-Null
+    Invoke-Action 'mixer-apps'
+    Write-Output 'PASS mixer tab navigation without changing any audio setting'
     Assert-Placement $h 416 16
     Save-Window "volume-wide-$Theme"
     [IO.File]::WriteAllText($env:LATTIDE_CONFIG,$config)

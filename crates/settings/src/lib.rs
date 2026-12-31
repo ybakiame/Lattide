@@ -3,6 +3,7 @@ mod pages;
 pub mod popup;
 mod preview;
 mod rules;
+mod services;
 pub mod shell;
 mod shortcuts;
 pub mod studio;
