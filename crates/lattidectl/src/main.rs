@@ -1,4 +1,4 @@
-use lattide_control::{self as control, Command, Layout, Outcome};
+use lattide_control::{self as control, Command, DisplayAction, Layout, Outcome};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
@@ -9,6 +9,7 @@ const USAGE: &str = "lattidectl <command>
   widget publish local.ID <value> [--detail TEXT] [--percent 0..100]
       [--status running|success|failed|warning] [--ttl 1..3600]
   widget clear local.ID
+  focus-display <prev|next> | move-display <prev|next>
   workspace <1..9> | width | toggle-effects
   launcher | overview | center | settings | shortcuts
   quit
@@ -96,6 +97,10 @@ fn command(args: &[&str]) -> Option<Command> {
             [v @ b'1'..=b'9'] => Command::Workspace(v - b'1'),
             _ => return None,
         },
+        ["focus-display", "prev"] => Command::Display(DisplayAction::FocusPrevious),
+        ["focus-display", "next"] => Command::Display(DisplayAction::FocusNext),
+        ["move-display", "prev"] => Command::Display(DisplayAction::MovePrevious),
+        ["move-display", "next"] => Command::Display(DisplayAction::MoveNext),
         ["launcher"] => Command::Launcher,
         ["center"] => Command::Center,
         ["settings"] => Command::Settings,
@@ -128,6 +133,16 @@ mod tests {
     use super::*;
     #[test]
     fn strict_arguments() {
+        assert_eq!(
+            command(&["focus-display", "prev"]),
+            Some(Command::Display(DisplayAction::FocusPrevious))
+        );
+        assert_eq!(
+            command(&["move-display", "next"]),
+            Some(Command::Display(DisplayAction::MoveNext))
+        );
+        assert_eq!(command(&["focus-display", "0"]), None);
+        assert_eq!(command(&["move-display"]), None);
         for n in 1..=9 {
             assert_eq!(
                 command(&["workspace", &n.to_string()]),

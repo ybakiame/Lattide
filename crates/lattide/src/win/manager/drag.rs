@@ -47,6 +47,24 @@ pub(super) struct Drag {
     preview: Option<(Candidate, layers::DropHint)>,
 }
 
+// A resize keeps at least one edge fixed on each axis. A move across a
+// DPI boundary may change both dimensions, so comparing sizes is insufficient.
+fn moved(start: Rect, end: Rect) -> bool {
+    (0..2).any(|i| {
+        let delta = end[i] - start[i];
+        let far = delta + end[i + 2] - start[i + 2];
+        delta.abs() >= 5 && far.abs() >= 5 && delta.signum() == far.signum()
+    })
+}
+
+#[test]
+fn distinguish_move_from_resize() {
+    let start = [100, 100, 600, 500];
+    assert!(!moved(start, [-1900, -100, 2600, 700]));
+    assert!(!moved(start, [100, 100, 3000, 2000]));
+    assert!(moved(start, [-2400, 100, 1800, 1500]));
+}
+
 impl Manager {
     fn candidate(&mut self, drag: &Drag, end: Rect, p: Pointer) -> Option<Candidate> {
         let mode = p.mode?;
@@ -139,6 +157,21 @@ impl Manager {
                 self.finish_move(drag, end, Pointer::read());
             }
         }
+    }
+
+    pub(super) fn can_transfer_drag(&self, id: usize, end: Rect) -> bool {
+        let Some(drag) = self.drag.as_ref().filter(|d| d.id == id) else {
+            return false;
+        };
+        // Only the native window rect is used for output selection. Keyboard
+        // moves need not provide a cursor position on the destination.
+        let held = |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 };
+        !drag.cancelled
+            && !held(VK_ESCAPE)
+            && !drag.grouping
+            && !held(VK_CONTROL)
+            && drag.workspace == self.desk.current
+            && moved(drag.start, end)
     }
 
     fn finish_move(&mut self, drag: Drag, end: Rect, p: Pointer) {

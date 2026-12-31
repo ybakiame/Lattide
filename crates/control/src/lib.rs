@@ -35,6 +35,15 @@ pub enum Command {
     Width,
     SetWidth(u8),
     Overview,
+    Display(DisplayAction),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayAction {
+    FocusPrevious,
+    FocusNext,
+    MovePrevious,
+    MoveNext,
 }
 impl Command {
     pub fn code(self) -> usize {
@@ -48,6 +57,10 @@ impl Command {
             Self::Width => 306,
             Self::SetWidth(percent) => 400 + usize::from(percent),
             Self::Overview => 307,
+            Self::Display(DisplayAction::FocusPrevious) => 308,
+            Self::Display(DisplayAction::FocusNext) => 309,
+            Self::Display(DisplayAction::MovePrevious) => 310,
+            Self::Display(DisplayAction::MoveNext) => 311,
         }
     }
     pub fn decode(code: usize) -> Option<Self> {
@@ -59,8 +72,12 @@ impl Command {
             304 => Self::Shortcuts,
             305 => Self::ToggleEffects,
             306 => Self::Width,
-            420..=500 => Self::SetWidth((code - 400) as u8),
             307 => Self::Overview,
+            420..=500 => Self::SetWidth((code - 400) as u8),
+            308 => Self::Display(DisplayAction::FocusPrevious),
+            309 => Self::Display(DisplayAction::FocusNext),
+            310 => Self::Display(DisplayAction::MovePrevious),
+            311 => Self::Display(DisplayAction::MoveNext),
             _ => return None,
         })
     }
@@ -124,7 +141,7 @@ fn protocol() {
     for code in 0..=512 {
         assert_eq!(
             Command::decode(code).map(Command::code),
-            matches!(code,1..=9|301..=307|420..=500).then_some(code)
+            matches!(code,1..=9|301..=311|420..=500).then_some(code)
         );
     }
 }

@@ -24,6 +24,7 @@ struct Window {
     started: u64,
     cookie: usize,
     floating: Option<Rect>,
+    bounds: Option<Rect>,
     expanded: bool,
     rule_workspace: Option<usize>,
 }
@@ -106,6 +107,15 @@ impl Store {
         Self { path, file }
     }
 
+    pub(super) fn marked(&self, key: &str) -> impl Iterator<Item = usize> {
+        self.file
+            .desktops
+            .get(key)
+            .into_iter()
+            .flat_map(|s| &s.windows)
+            .filter_map(|(&id, w)| w.matches(id).then_some(id))
+    }
+
     fn write(&self) -> Result<(), String> {
         if self.file.desktops.is_empty() {
             return match fs::remove_file(&self.path) {
@@ -127,7 +137,7 @@ impl Store {
     }
 }
 
-fn fit_float([x, y, w, h]: Rect, [left, top, width, height]: Rect) -> Rect {
+pub(super) fn fit_float([x, y, w, h]: Rect, [left, top, width, height]: Rect) -> Rect {
     let w = w.clamp(1, width.max(1));
     let h = h.clamp(1, height.max(1));
     [
@@ -159,6 +169,7 @@ impl Manager {
                         started,
                         cookie: o.cookie,
                         floating: away.and_then(|a| a.floating),
+                        bounds: life.bounds.get(&id).copied(),
                         expanded: away.is_some_and(|a| a.expanded),
                         rule_workspace: identity.resolve(&self.config, &client.name).workspace,
                     },
@@ -203,7 +214,6 @@ impl Manager {
         if !saved.matches(id)
             || !manageable(h, true)
             || fullscreen(h)
-            || !self.display.contains(h)
             || !self.desktops.belongs_here(id)
             || self.clients.contains_key(&id)
         {
@@ -270,6 +280,9 @@ impl Manager {
                 && let Some(identity) = self.resume_client(id, w)
             {
                 life.identity.insert(id, identity);
+                if let Some(bounds) = w.bounds {
+                    life.bounds.insert(id, fit_float(bounds, self.area()));
+                }
             } else {
                 desk.remove(id);
             }

@@ -39,7 +39,7 @@ pub fn send(cmd: Command) -> Result<Receipt, String> {
         return Err("桌面命令无效".into());
     }
     let server = manager();
-    if matches!(cmd, Command::Workspace(_)) {
+    if matches!(cmd, Command::Workspace(_) | Command::Display(_)) {
         let pid = layout::owner(server);
         if pid != 0 {
             // Let the foreground panel hand activation to the layout manager.

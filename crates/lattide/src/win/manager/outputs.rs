@@ -1,6 +1,7 @@
 //! One event loop, control endpoint and recovery guard. Each output owns
 //! its own workspace history, clients, virtual desktops and shell surfaces.
 use super::*;
+mod transfer;
 mod verify;
 pub(in crate::win) use verify::verify_displays;
 
@@ -84,12 +85,14 @@ impl Outputs {
         self.screens
             .iter()
             .position(|m| m.clients.contains_key(&id))
-            .or_else(|| {
-                let monitor = unsafe { MonitorFromWindow(id as HWND, MONITOR_DEFAULTTONULL) };
-                self.screens
-                    .iter()
-                    .position(|m| m.display.handle == monitor)
-            })
+            .or_else(|| self.physical(id))
+    }
+
+    fn physical(&self, id: usize) -> Option<usize> {
+        let monitor = unsafe { MonitorFromWindow(id as HWND, MONITOR_DEFAULTTONULL) };
+        self.screens
+            .iter()
+            .position(|m| m.display.handle == monitor)
     }
 
     pub fn owner(&mut self, id: usize) -> Option<&mut Manager> {
@@ -113,6 +116,10 @@ impl Outputs {
     }
 
     pub fn execute(&mut self, op: Operation) -> Outcome {
+        if let Operation::Command(Request::Display(action)) = op {
+            self.target();
+            return self.navigate_display(action, unsafe { GetForegroundWindow() } as usize);
+        }
         if let Operation::Activate(instance) = op {
             if let Some(i) = self
                 .screens
@@ -179,9 +186,28 @@ impl Outputs {
     fn discover(&mut self, ids: Vec<usize>) -> Result<(), String> {
         let fg = unsafe { GetForegroundWindow() } as usize;
         let desktop = self.screens[0].desktops.detect(fg, &ids);
+        // On clean exit the guard restores the initial native coordinates.
+        // A matching checkpoint can therefore belong to a different output.
+        let key = desktop
+            .map_or_else(|| self.screens[0].desktops.current_id(), |d| d.to_u128())
+            .to_string();
+        let mut saved = HashMap::new();
+        for (index, m) in self.screens.iter().enumerate() {
+            if let Some(store) = &m.session {
+                for id in store.marked(&key) {
+                    saved.insert(id, index);
+                }
+            }
+        }
         let mut groups = vec![Vec::new(); self.screens.len()];
         for id in ids {
-            if let Some(index) = self.locate(id) {
+            if let Some(index) = self
+                .screens
+                .iter()
+                .position(|m| m.clients.contains_key(&id))
+                .or_else(|| saved.get(&id).copied())
+                .or_else(|| self.physical(id))
+            {
                 groups[index].push(id);
             }
         }

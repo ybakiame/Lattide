@@ -16,6 +16,12 @@ pub struct Slot {
     tabbed: bool,
 }
 
+impl Slot {
+    pub fn width(&self) -> u8 {
+        self.width
+    }
+}
+
 impl Desktop {
     pub fn take(&mut self, id: Id) -> Option<Slot> {
         for (workspace, s) in self.strips.iter_mut().enumerate() {

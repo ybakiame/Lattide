@@ -665,6 +665,7 @@ impl Manager {
     }
     fn dispatch(&mut self, cmd: Request) -> Outcome {
         let mode = match cmd {
+            Request::Display(_) => return Outcome::Rejected,
             Request::Launcher => "launcher",
             Request::Center => "center",
             Request::Overview => "overview",
@@ -861,7 +862,7 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                         {
                             bar.notify(label.to_owned());
                         }
-                        if !m.key(action) {
+                        if !outputs.key(action) {
                             outputs.save();
                             return Ok(());
                         }
@@ -874,13 +875,13 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
             }
         }
         for (id, start) in events::moves() {
-            if let Some(m) = outputs.owner(id) {
-                m.handle_drag(id, start);
+            if outputs.handle_drag(id, start) {
                 due = Instant::now();
             }
         }
         let moving = events::moving();
-        for m in &mut outputs.screens {
+        for i in 0..outputs.screens.len() {
+            let m = &mut outputs.screens[i];
             if let Some(id) = moving {
                 if m.clients.contains_key(&id) && !m.moving(id) {
                     m.handle_drag(id, true);
@@ -890,10 +891,11 @@ pub fn run(scope: scope::Scope<'_>) -> Result<(), String> {
                 && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) }
                     >= 0
             {
-                m.handle_drag(drag.id, false);
+                let id = drag.id;
+                outputs.handle_drag(id, false);
                 due = Instant::now();
             }
-            m.preview_drag();
+            outputs.screens[i].preview_drag();
         }
         while let Some(action) = tabs::take() {
             let (tabs::Action::Select(id)
