@@ -155,6 +155,22 @@ fn previous_focus_and_workspace_toggle_prune_absent_windows() {
 }
 
 #[test]
+fn closing_a_temporary_tab_reveals_the_returning_foreground_client() {
+    let mut d = Desktop::default();
+    d.add(1, 50);
+    d.add_at(2, 50, 0, Placement::Tab, false);
+    d.focus(1);
+    d.add_at(3, 50, 0, Placement::Tab, true);
+    let parked = d.layout(AREA, 10);
+    let first = parked.iter().find(|t| t.id == 1).unwrap();
+    assert!(first.hidden && !first.on_workspace);
+    d.remove(3);
+    d.focus(1);
+    assert_eq!(visible(&mut d, false), [1]);
+    assert_eq!(d.snapshot().len(), 2);
+}
+
+#[test]
 fn tabbed_columns_preserve_heights_focus_and_hidden_state() {
     let mut d = Desktop::default();
     d.add(1, 50);

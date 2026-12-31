@@ -336,6 +336,7 @@ pub struct Client {
     native_corners: bool,
     resumed_at: Option<Instant>,
     hidden: bool,
+    revealing: Option<Instant>,
     settling: Option<Instant>,
     stack_limit: Option<(Instant, i32)>,
 }
@@ -368,6 +369,7 @@ impl Client {
             native_corners: o.layered,
             resumed_at: None,
             hidden: false,
+            revealing: None,
             settling: None,
             stack_limit: None,
         }
@@ -436,6 +438,10 @@ impl Client {
             // Never sweep parked clients over adjacent displays.
             plan.ms = 0;
             self.hidden = hidden;
+            self.revealing = (!hidden).then_some(now);
+        }
+        if offscreen {
+            self.revealing = None;
         }
         self.animation.redirect(now, plan.frame, plan.ms);
         let f = self.animation.sample(now);
@@ -496,9 +502,20 @@ impl Client {
             }
             self.settling = None;
         }
+        // SWP_ASYNCWINDOWPOS can return before the selected tab has left
+        // its parking position. Do not compose over the old rectangle or
+        // spend the repaint while the client is still occluded.
+        if let Some(start) = self.revealing
+            && unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONULL).is_null() }
+        {
+            self.last = f;
+            // Slow clients are checked by the regular refresh after this.
+            return now.saturating_duration_since(start) < Duration::from_millis(250);
+        }
         if offscreen && f == plan.frame {
             self.layers = Layers::default();
         } else if refresh
+            || self.revealing.is_some()
             || settling
             || f != self.last
             || hidden
@@ -549,6 +566,13 @@ impl Client {
             if !self.layers.veil(h, f.veil, area) {
                 self.caps.dim = false;
                 self.layers.shade = None;
+            }
+        }
+        if self.revealing.take().is_some() && o.valid() {
+            // Web views can host their content in a child HWND. Queue one
+            // paint after the move without erasing, blocking or taking focus.
+            unsafe {
+                RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
             }
         }
         self.last = f;
@@ -651,6 +675,7 @@ impl Client {
         self.last.alpha = 255;
         self.last.veil = 0;
         self.hidden = false;
+        self.revealing = None;
         self.animation = Transition::new(Instant::now(), self.last, self.last, 0);
     }
 }
@@ -776,6 +801,97 @@ impl DropHint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires an isolated Windows desktop"]
+    fn restored_tab_repaints_child_once_after_async_move() {
+        use std::sync::mpsc;
+        let (advance, commands) = mpsc::channel();
+        let (ready, replies) = mpsc::channel();
+        let target = [80, 80, 320, 240];
+        let parked = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) } - target[2] - 256;
+        // Hold the client's message queue until the manager has requested
+        // the move. Clear OS damage so we only measure our explicit redraw.
+        let owner = std::thread::spawn(move || unsafe {
+            let h = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                null(),
+                WS_POPUP | WS_CLIPCHILDREN | WS_VISIBLE,
+                parked,
+                target[1],
+                target[2],
+                target[3],
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!h.is_null());
+            let child = CreateWindowExW(
+                0,
+                w!("STATIC"),
+                null(),
+                WS_CHILD | WS_VISIBLE,
+                8,
+                8,
+                100,
+                100,
+                h,
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!child.is_null());
+            assert_ne!(SetPropW(h, w!("Lattide.Restore.1"), 1usize as HANDLE), 0);
+            let clean = || {
+                pump();
+                ValidateRect(h, null());
+                ValidateRect(child, null());
+            };
+            clean();
+            ready.send((h as usize, child as usize)).unwrap();
+            while commands.recv().is_ok() {
+                clean();
+                ready.send((h as usize, child as usize)).unwrap();
+            }
+            DestroyWindow(h);
+        });
+        let (id, child) = replies.recv_timeout(Duration::from_secs(5)).unwrap();
+        let h = id as HWND;
+        let original = Original {
+            id,
+            pid: pid(h),
+            cookie: 1,
+            rect: rect(h).unwrap(),
+            ..Default::default()
+        };
+        let mut c = Client::new(original, "tab".into());
+        let plan = lattide_visual_effects::Effects {
+            enabled: false,
+            ..Default::default()
+        }
+        .plan(target, true, c.caps);
+        let dirty = || [id, child].map(|w| unsafe { GetUpdateRect(w as HWND, null_mut(), 0) != 0 });
+        let flush = || {
+            advance.send(()).unwrap();
+            replies.recv_timeout(Duration::from_secs(5)).unwrap();
+        };
+        let now = Instant::now();
+        c.tick(now, plan, true, true);
+        assert!(c.tick(now, plan, false, true));
+        assert_eq!(rect(h).unwrap()[0], parked);
+        assert_eq!(dirty(), [false; 2]);
+        flush();
+        assert_eq!(rect(h), Some(target));
+        assert!(!c.tick(Instant::now(), plan, false, false));
+        assert_eq!(dirty(), [true; 2]);
+        flush();
+        c.tick(Instant::now(), plan, false, true);
+        assert_eq!(dirty(), [false; 2]);
+        drop(advance);
+        owner.join().unwrap();
+    }
+
     #[test]
     fn resume_retries_transient_corner_loss_once_without_overwriting_app_regions() {
         unsafe {
