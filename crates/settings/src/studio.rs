@@ -51,6 +51,13 @@ pub(crate) fn permission(p: WidgetPermission) -> &'static str {
         System => "系统指标与音量",
         Media => "读取媒体信息和进度",
         MediaControl => "播放、切歌和调整进度（需读取媒体）",
+        Audio => "读取输出设备和应用音量",
+        AudioControl => "切换输出、调节设备与应用音量",
+        Network => "读取网络与已存 Wi-Fi 配置名",
+        NetworkControl => "连接或断开已存 Wi-Fi",
+        Bluetooth => "读取蓝牙设备与连接状态",
+        BluetoothControl => "打开系统蓝牙连接管理",
+        Power => "读取电源与电池状态",
         MediaVolume => "读写播放器独立音量（需播放控制）",
         Feed => "已授权来源与构建",
         Actions => "手势触发桌面动作",
@@ -288,7 +295,16 @@ impl Document {
             r.permissions
                 .retain(|p| *p != WidgetPermission::MediaControl);
         }
-        r.permissions.retain(|other| *other != permission);
+        if enabled
+            && let Some(read) = permission.service_read()
+            && !r.permissions.contains(&read)
+        {
+            self.message.set(format!("请先开启 {}", read.key()));
+            return;
+        }
+        r.permissions.retain(|other| {
+            *other != permission && (enabled || other.service_read() != Some(permission))
+        });
         if enabled {
             r.permissions.push(permission);
         }
@@ -376,6 +392,13 @@ impl Document {
                             move |enabled| self.set_permission(p, enabled),
                         )
                         .test_id(match p {
+                            WidgetPermission::Audio => "studio-audio",
+                            WidgetPermission::AudioControl => "studio-audio-control",
+                            WidgetPermission::Network => "studio-network",
+                            WidgetPermission::NetworkControl => "studio-network-control",
+                            WidgetPermission::Bluetooth => "studio-bluetooth",
+                            WidgetPermission::BluetoothControl => "studio-bluetooth-control",
+                            WidgetPermission::Power => "studio-power",
                             WidgetPermission::Desktop => "studio-desktop",
                             WidgetPermission::System => "studio-system",
                             WidgetPermission::Feed => "studio-feed",

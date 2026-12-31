@@ -2,6 +2,7 @@
 mod bar;
 mod builtin;
 pub use builtin::builtin_settings;
+pub mod services;
 pub mod widget_data;
 mod widget_settings;
 pub use widget_settings::{

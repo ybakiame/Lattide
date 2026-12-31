@@ -16,10 +16,20 @@ pub enum WidgetPermission {
     Feed,
     Actions,
     Storage,
+    Audio,
+    #[serde(rename = "audio_control")]
+    AudioControl,
+    Network,
+    #[serde(rename = "network_control")]
+    NetworkControl,
+    Bluetooth,
+    #[serde(rename = "bluetooth_control")]
+    BluetoothControl,
+    Power,
 }
 
 impl WidgetPermission {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 15] = [
         Self::Desktop,
         Self::System,
         Self::Media,
@@ -28,9 +38,23 @@ impl WidgetPermission {
         Self::Feed,
         Self::Actions,
         Self::Storage,
+        Self::Audio,
+        Self::AudioControl,
+        Self::Network,
+        Self::NetworkControl,
+        Self::Bluetooth,
+        Self::BluetoothControl,
+        Self::Power,
     ];
 
     pub fn validate(permissions: &[Self]) -> Result<(), String> {
+        for &permission in permissions {
+            if let Some(read) = permission.service_read()
+                && !permissions.contains(&read)
+            {
+                return Err(format!("{} 需要同时声明 {}", permission.key(), read.key()));
+            }
+        }
         for (i, permission) in permissions.iter().enumerate() {
             if permissions[..i].contains(permission) {
                 return Err(format!("组件权限 {} 重复声明", permission.key()));
@@ -45,6 +69,14 @@ impl WidgetPermission {
         Ok(())
     }
 
+    pub fn service_read(self) -> Option<Self> {
+        match self {
+            Self::AudioControl => Some(Self::Audio),
+            Self::NetworkControl => Some(Self::Network),
+            Self::BluetoothControl => Some(Self::Bluetooth),
+            _ => None,
+        }
+    }
     pub fn key(self) -> &'static str {
         match self {
             Self::Desktop => "desktop",
@@ -55,6 +87,13 @@ impl WidgetPermission {
             Self::Feed => "feed",
             Self::Actions => "actions",
             Self::Storage => "storage",
+            Self::Audio => "audio",
+            Self::AudioControl => "audio_control",
+            Self::Network => "network",
+            Self::NetworkControl => "network_control",
+            Self::Bluetooth => "bluetooth",
+            Self::BluetoothControl => "bluetooth_control",
+            Self::Power => "power",
         }
     }
 }
