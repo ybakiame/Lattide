@@ -148,6 +148,8 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
         displays[1].contains(id as HWND)
     })?;
     println!("PASS restart routes moved float by identity after native recovery");
+    let token = dest.clients[&id].original.cookie;
+    let saved = dest.desk.snapshot();
     outputs.rescan(vec![displays[0].clone()]);
     outputs.discover(ids.clone())?;
     let first = &mut outputs.screens[0];
@@ -168,7 +170,44 @@ pub(in crate::win) fn verify_displays() -> Result<(), String> {
     {
         return Err("primary bar lost on removal".into());
     }
+    if !first
+        .life
+        .away
+        .get(&id)
+        .is_some_and(|a| a.floating.is_some() && a.slot.workspace == 0)
+        || saved.iter().any(|row| {
+            !first
+                .desk
+                .snapshot()
+                .iter()
+                .any(|w| w.id == row.id && w.workspace == row.workspace)
+        })
+    {
+        return Err("removal lost workspace or floating state".into());
+    }
+    first.desk.command(Workspace(0), false);
+    first.render(Instant::now(), true);
+    probe::until("float reachable on fallback", || {
+        displays[0].contains(id as HWND)
+    })?;
     println!("PASS simulated removal keeps clients and primary bar");
+    outputs.rescan(displays.clone());
+    outputs.discover(ids.clone())?;
+    let second = &mut outputs.screens[1];
+    if second.clients.get(&id).map(|c| c.original.cookie) != Some(token)
+        || second.desk.snapshot() != saved
+        || second.desk.current != 0
+        || second.bar.is_none()
+        || !second.life.away.contains_key(&id)
+    {
+        return Err("output reconnect lost layout, bar or token".into());
+    }
+    second.render(Instant::now(), true);
+    probe::until("float restored to reconnected output", || {
+        displays[1].contains(id as HWND)
+    })?;
+    println!("PASS reconnected device reclaims its windows, slots, workspace and live guard");
+    outputs.verify_reconfiguration(&displays, &ids)?;
     Ok(())
 }
 
@@ -303,6 +342,124 @@ impl Outputs {
         println!(
             "PASS floating moves across DPI, cancelled drag, drop, parking and recovery token"
         );
+        Ok(())
+    }
+}
+
+impl Outputs {
+    fn verify_reconfiguration(
+        &mut self,
+        displays: &[Display],
+        ids: &[usize],
+    ) -> Result<(), String> {
+        let float = ids[1];
+        let tile = ids[2];
+        let moved = ids[3];
+        self.active = 1;
+        let mut changed = displays.to_vec();
+        changed[0].primary = false;
+        changed[1].primary = true;
+        changed.swap(0, 1);
+        self.rescan(changed.clone());
+        if self.active != 0
+            || self.locate(float) != Some(0)
+            || self.screens[0].display.config_path() != displays[1].config_path()
+            || self.screens[1].display.config_path() != displays[0].config_path()
+        {
+            return Err("primary change reassigned state".into());
+        }
+        // Exercise a negative portrait work area without changing any OS
+        // setting or actually positioning an HWND outside the test desktop.
+        changed[0].dpi = 144;
+        changed[0].bounds = [-1080, -360, 1080, 1920];
+        changed[0].work = [-1080, -360, 1080, 1860];
+        self.rescan(changed);
+        let m = &self.screens[0];
+        let r = m.life.away[&float].floating.ok_or("no mapped float")?;
+        if session::fit_float(r, m.work_area(true)) != r || !m.life.away[&float].parked {
+            return Err("float outside portrait area".into());
+        }
+        self.rescan(displays.to_vec());
+        self.discover(ids.to_vec())?;
+        if self.active != 1 || self.screens.iter().any(|m| m.bar.is_none()) {
+            return Err("lost bar or active display after reflow".into());
+        }
+        self.screens[1].render(Instant::now(), true);
+        probe::until("return after DPI change", || {
+            displays[1].contains(float as HWND)
+        })?;
+        println!("PASS synthetic primary swap, negative portrait area, DPI and bar recreation");
+
+        unsafe {
+            ShowWindowAsync(tile as HWND, SW_SHOWMINNOACTIVE);
+        }
+        probe::until("minimize before removal", || unsafe {
+            IsIconic(tile as HWND) != 0
+        })?;
+        self.discover(ids.to_vec())?;
+        self.rescan(vec![displays[0].clone()]);
+        self.discover(ids.to_vec())?;
+        let first = &mut self.screens[0];
+        if !first.life.away.get(&tile).is_some_and(|a| a.suspended) {
+            return Err("lost minimized slot on removal".into());
+        }
+        first.desk.focus(moved);
+        first.desk.command(Workspace(2), true);
+        self.rescan(displays.to_vec());
+        self.discover(ids.to_vec())?;
+        if self.locate(moved) != Some(0)
+            || self.locate(tile) != Some(1)
+            || !self.screens[0]
+                .desk
+                .snapshot()
+                .iter()
+                .any(|w| w.id == moved && w.workspace == 2)
+            || !self.screens[1]
+                .life
+                .away
+                .get(&tile)
+                .is_some_and(|a| a.suspended && a.slot.workspace == 0)
+        {
+            return Err("reconnect overwrote a manual move or a minimized slot".into());
+        }
+        unsafe {
+            ShowWindowAsync(tile as HWND, SW_SHOWNOACTIVATE);
+        }
+        probe::until("restore after reconnect", || unsafe {
+            IsIconic(tile as HWND) == 0
+        })?;
+        self.discover(ids.to_vec())?;
+        self.screens[1].render(Instant::now(), true);
+        probe::until("minimized tile after reconnect", || {
+            displays[1].contains(tile as HWND)
+        })?;
+        if self.screens.iter().map(|m| m.clients.len()).sum::<usize>() != ids.len()
+            || !self.removed.is_empty()
+        {
+            return Err("duplicate owner or stale output record".into());
+        }
+        println!("PASS repeated disconnect, manual workspace override and minimized restore");
+
+        let before = self.screens[1].life.away[&float].floating;
+        let now = Instant::now();
+        self.resume(now);
+        if self.scan_at != now
+            || self.screens.iter().any(|m| m.bar.is_some())
+            || !self.screens[1].life.away[&float].parked
+        {
+            return Err("resume did not reset transient state".into());
+        }
+        self.discover(ids.to_vec())?;
+        for m in &mut self.screens {
+            m.render(Instant::now(), true);
+            m.shell_layout();
+        }
+        if self.screens.iter().any(|m| m.bar.is_none())
+            || self.screens[1].life.away[&float].floating != before
+        {
+            return Err("resume lost a bar or float".into());
+        }
+        println!("PASS synthetic wake refreshes topology and restores bars and floating bounds");
         Ok(())
     }
 }
