@@ -20,6 +20,7 @@ pub(super) struct Instance {
     tick: Option<Instant>,
     toggled: bool,
     tsx: tsx::Runtime,
+    ticket: Option<crate::media::Ticket>,
     tsx_grant: Option<BuildSource>,
     compiled: bool,
 }
@@ -157,12 +158,20 @@ impl Instance {
         wake: &tsx::Wake,
     ) {
         self.compiled = w.extension.is_some();
+        if !enabled
+            || !w.script_enabled
+            || self.tsx_grant != grant
+            || w.extension.as_ref().is_none_or(|p| !self.tsx.matches(p))
+        {
+            self.ticket = None;
+        }
         if let Some(p) = &w.extension {
             self.worker = None;
             self.grant = None;
             self.result = Output::default();
             self.input = input;
             self.input.state = self.toggled;
+            self.input.media_result = self.ticket.as_mut().and_then(crate::media::Ticket::poll);
             self.data = tsx::filtered(p, &self.input);
             if !enabled || !w.script_enabled {
                 self.tsx = tsx::Runtime::default();
@@ -187,7 +196,7 @@ impl Instance {
                             && (!matches!(command, crate::media::Action::Volume(_))
                                 || p.permissions.contains(&Permission::MediaVolume))
                         {
-                            media_widget::control(generation, command);
+                            self.ticket = Some(media_widget::control(generation, command));
                         }
                     }
                 }
@@ -399,6 +408,7 @@ impl Bar {
         m: &mut Model,
         time: SYSTEMTIME,
         hidden: &[Widget],
+        layout: &lattide_control::Layout,
     ) {
         let mut active = Vec::new();
         for widget in m
@@ -432,12 +442,26 @@ impl Bar {
                 })
                 .filter_map(|w| w.source),
         );
+        let mut desktop = None;
         for w in active {
             let sample = self.feeds.get(w.source);
             let data = Data {
                 name: w.name.clone(),
                 panel: self.visible_panel(w.id),
                 settings: w.resolved_settings(),
+                desktop: w
+                    .extension
+                    .as_ref()
+                    .filter(|p| {
+                        config.external_enabled
+                            && w.script_enabled
+                            && p.permissions.contains(&Permission::Desktop)
+                    })
+                    .map(|_| {
+                        desktop
+                            .get_or_insert_with(|| crate::widget::desktop_info(layout, config))
+                            .clone()
+                    }),
                 workspace: m.current + 1,
                 windows: m.counts[m.current],
                 value: sample.value,

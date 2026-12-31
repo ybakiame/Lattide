@@ -37,12 +37,13 @@ pub(super) fn release_cover() {
         }
     });
 }
-pub(super) fn control(generation: u64, command: crate::media::Action) {
+pub(super) fn control(generation: u64, command: crate::media::Action) -> crate::media::Ticket {
     PLAYER.with_borrow(|player| {
-        if let Some(player) = player {
-            player.control(generation, command);
-        }
-    });
+        player.as_ref().map_or_else(
+            || crate::media::Ticket::unavailable(command),
+            |p| p.control(generation, command),
+        )
+    })
 }
 pub(super) struct MediaSlot {
     left: i32,

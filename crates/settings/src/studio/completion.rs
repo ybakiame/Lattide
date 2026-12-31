@@ -66,6 +66,8 @@ pub(super) fn suggest(
         ("preview", "工作台和命令行使用模拟数据"),
         ("slider", "当前滑块提交的 id 和 value，其他事件为空"),
         ("player", "当前播放器，可能为空 · media"),
+        ("desktop", "工作区与活动窗口布局 · desktop"),
+        ("mediaResult", "本实例最近一次控制回执 · media_control"),
         ("status", "来源状态 · feed"),
         ("percent", "百分比 · feed"),
         ("build", "构建 · feed"),
@@ -75,6 +77,22 @@ pub(super) fn suggest(
         ("panel", "当前面板 · popup / sidebar / null"),
     ] {
         member("data", key, description);
+    }
+    if owner == Some("desktop") {
+        return [
+            ("workspaces", "工作区列表"),
+            ("active", "活动窗口布局，可能为空"),
+            ("paused", "暂停布局"),
+        ]
+        .into_iter()
+        .map(|(key, label)| C::new(key, label))
+        .collect();
+    }
+    if owner == Some("mediaResult") {
+        return vec![
+            C::new("command", "本次媒体指令"),
+            C::new("status", "请求处理状态，实际值请读取 player"),
+        ];
     }
     if owner == Some("player") {
         return [
@@ -88,6 +106,14 @@ pub(super) fn suggest(
             ("canNext", "可切下一曲"),
             ("canSeek", "可拖动进度"),
             ("volume", "播放器独立音量 0–100，可为空 · media_volume"),
+            (
+                "volumeStatus",
+                "ready / inactive / ambiguous / unavailable · media_volume",
+            ),
+            (
+                "defaultOutput",
+                "是否使用默认播放设备，可能为空 · media_volume",
+            ),
         ]
         .into_iter()
         .map(|(key, label)| C::new(key, label))
@@ -134,11 +160,11 @@ pub(super) fn suggest(
         ("settings", "当前实例的只读参数"),
         (
             "event",
-            "手势、slider、init、resume、media、visibility、tick 或 render",
+            "手势、slider、init、resume、desktop、media、visibility、tick 或 render",
         ),
         (
             "subscribe",
-            "订阅 media、visibility 或 tick，空参数停止定时更新",
+            "订阅 desktop、media、visibility 或 tick，空参数停止定时更新",
         ),
         (
             "anchor",

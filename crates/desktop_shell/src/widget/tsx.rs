@@ -462,6 +462,9 @@ pub struct Runtime {
     toggled: bool,
     last_restart: Option<Instant>,
     last_generation: u64,
+    last_desktop: Option<lattide_config::widget_data::DesktopInfo>,
+    last_title: String,
+    last_result: Option<lattide_config::widget_data::MediaResult>,
     last_progress: Option<(Option<u64>, Option<u8>)>,
     panel: Option<String>,
     restore: Option<Checkpoint>,
@@ -552,6 +555,9 @@ impl Runtime {
                     self.settings.clone_from(&data.settings);
                     self.toggled = data.state;
                     self.last_generation = generation(data);
+                    self.last_desktop.clone_from(&data.desktop);
+                    self.last_title.clone_from(&data.title);
+                    self.last_result = data.media_result;
                     self.last_progress = progress_sample(data);
                     self.panel.clone_from(&data.panel);
                     let mut first = Input::refresh("init");
@@ -696,7 +702,12 @@ impl Runtime {
                 ..Default::default()
             });
             let media = p.permissions.contains(&Permission::Media);
-            let changed = media && self.last_generation != generation(data);
+            let desktop_changed = subs.desktop
+                && p.permissions.contains(&Permission::Desktop)
+                && (self.last_desktop != data.desktop || self.last_title != data.title);
+            let changed = media
+                && (self.last_generation != generation(data)
+                    || self.last_result != data.media_result);
             let updated = progress_sample(data);
             let volume_changed = p.permissions.contains(&Permission::MediaVolume)
                 && self.last_progress.and_then(|(_, v)| v) != updated.and_then(|(_, v)| v);
@@ -711,6 +722,8 @@ impl Runtime {
                 Some("media")
             } else if visibility && subs.visibility {
                 Some("visibility")
+            } else if desktop_changed {
+                Some("desktop")
             } else if self.toggled != data.state
                 || self.settings != data.settings
                 || progress
@@ -736,6 +749,11 @@ impl Runtime {
                 if event != "media" || !subs.visibility {
                     self.panel.clone_from(&data.panel);
                 }
+                if event == "desktop" || !subs.desktop {
+                    self.last_desktop.clone_from(&data.desktop);
+                    self.last_title.clone_from(&data.title);
+                }
+                self.last_result = data.media_result;
                 self.last_generation = generation(data);
                 self.last_progress = progress_sample(data);
                 self.settings.clone_from(&data.settings);
@@ -754,12 +772,14 @@ mod tests {
         let sample = Data::sample("example");
         let d = filtered(&p, &sample);
         assert!(d.player.is_none());
+        assert!(d.desktop.is_none());
         assert_eq!(
             (d.title, d.cpu, d.media, d.value, d.percent),
             ("".into(), "".into(), "".into(), "".into(), None)
         );
         p.permissions = vec![Permission::Desktop, Permission::Media];
         let d = filtered(&p, &sample);
+        assert_eq!(d.desktop, sample.desktop);
         assert!(d.player.as_ref().unwrap().can_seek);
         assert_eq!(d.player.as_ref().unwrap().volume, None);
         p.permissions
@@ -889,6 +909,7 @@ mod tests {
                 subscriptions: Some(Subscriptions {
                     media: true,
                     visibility: true,
+                    desktop: true,
                     tick: false,
                 }),
                 ..Default::default()
@@ -916,9 +937,29 @@ mod tests {
         data.player.as_mut().unwrap().position_ms = Some(22000);
         runtime.poll(&data);
         assert!(incoming.try_recv().is_err());
+        data.title = "private".into();
+        runtime.poll(&data);
+        assert!(incoming.try_recv().is_err());
+        let project = runtime.project.as_mut().unwrap();
+        project
+            .permissions
+            .extend([Permission::Desktop, Permission::MediaControl]);
+        runtime.live_project = Some(project.clone());
         data.player = None;
         runtime.poll(&data);
         assert_eq!(next()["event"], "media");
+        runtime.poll(&data);
+        assert_eq!(next()["event"], "desktop");
+        data.media_result = Some(lattide_config::widget_data::MediaResult {
+            command: MediaCommand::Next,
+            status: lattide_config::widget_data::MediaStatus::Stale,
+        });
+        runtime.poll(&data);
+        let event = next();
+        assert_eq!(event["event"], "media");
+        assert_eq!(event["data"]["mediaResult"]["status"], "stale");
+        runtime.poll(&data);
+        assert!(incoming.try_recv().is_err());
     }
 
     #[test]

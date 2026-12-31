@@ -400,7 +400,7 @@ impl Bar {
             },
         };
         // Custom widget bindings always receive unformatted source data.
-        self.update_custom(config, &mut m, t, &hidden);
+        self.update_custom(config, &mut m, t, &hidden, layout);
         m.clock = builtin::clock(
             config,
             [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond],

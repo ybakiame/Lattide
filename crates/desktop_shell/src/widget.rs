@@ -5,6 +5,80 @@ pub mod cover;
 #[cfg(any(windows, test))]
 pub mod state;
 pub mod tsx;
+
+#[cfg(any(test, windows))]
+pub(crate) fn desktop_info(
+    layout: &lattide_control::Layout,
+    config: &lattide_config::Config,
+) -> lattide_config::widget_data::DesktopInfo {
+    use lattide_config::widget_data::{DesktopInfo, WindowInfo, WorkspaceInfo};
+    let counts = layout.counts();
+    let count = config.workspace_count(layout.current, &counts);
+    let workspaces = counts
+        .iter()
+        .take(count)
+        .enumerate()
+        .map(|(index, &windows)| WorkspaceInfo {
+            index: index + 1,
+            name: config.workspace_names[index].clone(),
+            current: index == layout.current,
+            windows,
+        })
+        .collect();
+    let active = layout
+        .windows
+        .iter()
+        .find(|w| w.active)
+        .map(|w| WindowInfo {
+            column: (w.rows > 0).then_some(w.column + 1),
+            row: (w.rows > 0).then_some(w.row + 1),
+            rows: w.rows,
+            tabbed: w.tabbed,
+            expanded: w.expanded,
+            floating: w.floating,
+            minimized: w.minimized,
+        });
+    DesktopInfo {
+        workspaces,
+        active,
+        paused: layout.paused,
+    }
+}
+
+#[test]
+fn desktop_snapshot_matches_dynamic_slots_without_native_handles() {
+    let mut layout = lattide_control::Layout {
+        current: 1,
+        paused: true,
+        ..Default::default()
+    };
+    layout.windows.push(lattide_control::Entry {
+        workspace: 1,
+        id: 1234567,
+        instance: 9876543,
+        active: true,
+        column: 2,
+        row: 1,
+        rows: 2,
+        tabbed: true,
+        ..Default::default()
+    });
+    let mut cfg = lattide_config::Config::parse(lattide_config::DEFAULT).unwrap();
+    cfg.dynamic_workspaces = true;
+    cfg.workspace_names = Default::default();
+    let info = desktop_info(&layout, &cfg);
+    assert_eq!(info.workspaces.len(), 3);
+    assert!(info.workspaces[1].current && info.paused);
+    assert_eq!(info.workspaces[1].windows, 1);
+    assert_eq!(info.active.as_ref().unwrap().column, Some(3));
+    assert_eq!(info.active.as_ref().unwrap().row, Some(2));
+    let json = serde_json::to_string(&info).unwrap();
+    assert!(!json.contains("1234567") && !json.contains("9876543"));
+    layout.windows[0].rows = 0;
+    layout.windows[0].floating = true;
+    assert_eq!(desktop_info(&layout, &cfg).active.unwrap().column, None);
+}
+
 pub use builtin::{builtin_sample, volume_step};
 use lattide_config::{CustomWidget, NodeKind, WidgetAction, WidgetNode};
 use lattide_control::Command;
