@@ -1,5 +1,6 @@
 use super::*;
 use guard::Original;
+use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
 const CLASS: *const u16 = w!("Lattide.Surface");
 struct Surface(HWND, std::cell::Cell<[i32; 3]>);
 impl Drop for Surface {
@@ -569,9 +570,16 @@ impl Client {
             }
         }
         if self.revealing.take().is_some() && o.valid() {
-            // Web views can host their content in a child HWND. Queue one
-            // paint after the move without erasing, blocking or taking focus.
+            // Foreground activation can precede the async move. Chromium may
+            // still consider the client occluded and hide its render child.
+            // Announce the actual offscreen -> onscreen change before painting.
             unsafe {
+                NotifyWinEvent(
+                    EVENT_OBJECT_STATECHANGE,
+                    h,
+                    OBJID_WINDOW,
+                    CHILDID_SELF as i32,
+                );
                 RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
             }
         }
@@ -805,6 +813,24 @@ mod tests {
     #[ignore = "requires an isolated Windows desktop"]
     fn restored_tab_repaints_child_once_after_async_move() {
         use std::sync::mpsc;
+        use windows_sys::Win32::UI::Accessibility::*;
+
+        thread_local! {
+            static CHANGES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        unsafe extern "system" fn changed(
+            _: HWINEVENTHOOK,
+            _: u32,
+            h: HWND,
+            object: i32,
+            child: i32,
+            _: u32,
+            _: u32,
+        ) {
+            if object == OBJID_WINDOW && child == CHILDID_SELF as i32 {
+                CHANGES.with_borrow_mut(|v| v.push(h as usize));
+            }
+        }
         let (advance, commands) = mpsc::channel();
         let (ready, replies) = mpsc::channel();
         let target = [80, 80, 320, 240];
@@ -858,6 +884,39 @@ mod tests {
         });
         let (id, child) = replies.recv_timeout(Duration::from_secs(5)).unwrap();
         let h = id as HWND;
+        let hook = unsafe {
+            SetWinEventHook(
+                EVENT_OBJECT_STATECHANGE,
+                EVENT_OBJECT_STATECHANGE,
+                null_mut(),
+                Some(changed),
+                GetCurrentProcessId(),
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        assert!(!hook.is_null());
+        let changes = || {
+            // Out-of-context events are queued. A marker on the child
+            // lets us drain all prior notifications before counting them.
+            unsafe {
+                NotifyWinEvent(
+                    EVENT_OBJECT_STATECHANGE,
+                    child as HWND,
+                    OBJID_WINDOW,
+                    CHILDID_SELF as i32,
+                );
+            }
+            probe::until("event marker", || {
+                CHANGES.with_borrow(|v| v.contains(&child))
+            })
+            .unwrap();
+            CHANGES
+                .take()
+                .into_iter()
+                .filter(|&target| target == id)
+                .count()
+        };
         let original = Original {
             id,
             pid: pid(h),
@@ -881,13 +940,17 @@ mod tests {
         assert!(c.tick(now, plan, false, true));
         assert_eq!(rect(h).unwrap()[0], parked);
         assert_eq!(dirty(), [false; 2]);
+        assert_eq!(changes(), 0);
         flush();
         assert_eq!(rect(h), Some(target));
         assert!(!c.tick(Instant::now(), plan, false, false));
         assert_eq!(dirty(), [true; 2]);
+        assert_eq!(changes(), 1);
         flush();
         c.tick(Instant::now(), plan, false, true);
         assert_eq!(dirty(), [false; 2]);
+        assert_eq!(changes(), 0);
+        unsafe { UnhookWinEvent(hook) };
         drop(advance);
         owner.join().unwrap();
     }
