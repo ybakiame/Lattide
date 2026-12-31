@@ -1,0 +1,6 @@
+id = "org.lattide.device-panel"
+name = "设备速览"
+version = "0.1.0"
+api = 2
+entry = "index.tsx"
+permissions = ["audio", "audio_control", "network", "bluetooth", "power"]

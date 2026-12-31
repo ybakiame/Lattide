@@ -390,3 +390,38 @@ fn vscode_tasks_use_the_same_cli_and_do_not_change_the_package() {
             .starts_with("part.ts:2:7: ")
     );
 }
+
+#[test]
+#[ignore = "requires a sibling lattide-tsx executable"]
+fn device_preview_uses_samples_and_never_forwards_service_commands() {
+    use std::{io::Write, process::Stdio};
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_lattide-ext"))
+        .arg("render")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/device-panel"))
+        .arg("--events")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    cli.stdin
+        .take()
+        .unwrap()
+        .write_all(
+            br#"{"event":"slider","surface":"popup","slider":{"id":"master-1","value":30}}
+{"event":"button","surface":"popup","buttonId":"output-2"}
+"#,
+        )
+        .unwrap();
+    let out = cli.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let frames: Vec<Value> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(frames.len(), 3);
+    for frame in frames {
+        assert!(frame.get("service_command").is_none() && frame.get("error").is_none());
+        assert_eq!(frame["popup"][0]["children"][1]["value"], 50);
+        assert_eq!(frame["sidebar"][0]["children"][2]["id"], "output-2");
+    }
+}
