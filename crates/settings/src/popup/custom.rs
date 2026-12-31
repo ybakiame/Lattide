@@ -289,6 +289,7 @@ impl Artwork {
 struct Values {
     labels: Vec<String>,
     sliders: Vec<u8>,
+    icons: Vec<String>,
 }
 
 impl Values {
@@ -297,6 +298,12 @@ impl Values {
         for node in nodes {
             match node.kind {
                 Text | Heading | Progress => self.labels.push(std::mem::take(&mut node.text)),
+                Button if node.id.is_some() => {
+                    self.labels.push(std::mem::take(&mut node.text));
+                    if let Some(icon) = node.icon.as_mut() {
+                        self.icons.push(std::mem::take(icon));
+                    }
+                }
                 Slider => self.sliders.push(node.value.take().unwrap_or_default()),
                 _ => {}
             }
@@ -330,6 +337,7 @@ type Bindings = Memo<(Vec<WidgetNode>, Values)>;
 #[derive(Default)]
 struct Ordinal {
     label: usize,
+    icon: usize,
     button: u16,
     slider: u16,
 }
@@ -382,7 +390,9 @@ fn render(
     let gap = f32::from(node.style.gap);
     let literal = bindings.is_some();
     let slot = ordinal.label;
-    let content = if matches!(node.kind, Text | Heading | Progress) {
+    let content = if matches!(node.kind, Text | Heading | Progress)
+        || (node.kind == Button && node.id.is_some())
+    {
         ordinal.label += 1;
         bindings.map(|frame| {
             computed(move || frame.with(|(_, v)| v.labels.get(slot).cloned().unwrap_or_default()))
@@ -529,12 +539,24 @@ fn render(
             let n = ordinal.button;
             let spoken = label.clone();
             let content = if let Some(name) = &node.icon {
+                // Keep the button and its accessibility identity when playback
+                // changes its icon and spoken name.
+                let graphic = if let (Some(frame), Some(_)) = (bindings, node.id) {
+                    let slot = ordinal.icon;
+                    ordinal.icon += 1;
+                    let current = computed(move || {
+                        frame.with(|(_, v)| v.icons.get(slot).cloned().unwrap_or_default())
+                    });
+                    dynamic(move || icon::symbol(symbol(&current.get()), 18.)).into_element()
+                } else {
+                    icon::symbol(symbol(name), 18.).into_element()
+                };
                 root = root.w(px(36.)).flex_shrink_0();
                 view()
                     .flex_1()
                     .items_center()
                     .text_color(ink)
-                    .child(icon::symbol(symbol(name), 18.))
+                    .child(graphic)
                     .into_element()
             } else {
                 text(label)
@@ -618,6 +640,47 @@ pub(crate) fn symbol(name: &str) -> icon::Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[component]
+    fn Transport() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("media")
+            .content(|| {
+                let playing = signal(false);
+                project(
+                    move || {
+                        let (icon, label) = if playing.get() {
+                            ("pause", "暂停")
+                        } else {
+                            ("play", "播放")
+                        };
+                        serde_json::from_value(serde_json::json!([
+                            {"kind":"button","id":"toggle","icon":icon,"text":label},
+                            {"kind":"slider","id":"volume","text":"音量","value":66}
+                        ]))
+                        .unwrap()
+                    },
+                    None,
+                    false,
+                    move |_| playing.update(|v| *v = !*v),
+                )
+            })
+            .into_element()
+    }
+    #[test]
+    fn playback_changes_keep_named_button_and_slider_identity() {
+        let cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Transport>());
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let button = "id:widget-action-toggle";
+        let controls = [button, "id:widget-slider-volume"];
+        app.wait_for("role:button[播放]").unwrap();
+        let ids = controls.map(|id| app.screen().id(id).unwrap());
+        for label in ["暂停", "播放", "暂停"] {
+            app.press(button).unwrap();
+            app.wait_for(&format!("role:button[{label}]")).unwrap();
+            assert_eq!(ids, controls.map(|id| app.screen().id(id).unwrap()));
+        }
+    }
+
     #[component]
     fn PanelControls() -> impl IntoElement {
         nsh_core::element::desktop::window()

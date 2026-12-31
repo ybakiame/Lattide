@@ -103,9 +103,10 @@ impl Anchor {
         // Leave space for the native minimum width on narrow work areas.
         let side = gap.min(((self.right - self.left - 300.) / 2.).max(0.));
         let left = self.left + side;
-        let top = self.top + gap;
+        let vertical_gap = gap.min(((self.bottom - self.top - 1.) / 2.).max(0.));
+        let top = self.top + vertical_gap;
         let width = (self.right - side - left).clamp(1., w);
-        let height = (self.bottom - gap - top).max(1.);
+        let height = (self.bottom - vertical_gap - top).max(1.);
         let end = (self.right - side - width).max(left);
         if panel == Panel::Switcher && position == DockPosition::Center {
             let h = height.min(h);
@@ -243,6 +244,18 @@ fn named_anchors_follow_the_bar_monitor_and_its_dpi() {
         shifted.place(Panel::Custom(id, false), DockPosition::Anchor, style),
         [2500., 38., 420., 484.]
     );
+    for dpi in [96, 120, 144, 192] {
+        let anchor = Anchor::from_pixels(-20, End, 30, [-360, 0, 0, 45], dpi).unwrap();
+        for position in [
+            DockPosition::Anchor,
+            DockPosition::Left,
+            DockPosition::Right,
+        ] {
+            let [x, y, w, h] = anchor.place(Panel::Custom(id, false), position, style);
+            assert!(x >= anchor.left && x + w <= anchor.right + 0.01);
+            assert!(y >= anchor.top && y + h <= anchor.bottom + 0.01);
+        }
+    }
     assert!(Anchor::from_pixels(0, Center, 0, work, 0).is_none());
     assert!(Anchor::from_pixels(0, Center, 900, work, 96).is_none());
 }
