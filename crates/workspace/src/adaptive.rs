@@ -2,13 +2,13 @@
 use super::{Desktop, Id, Rect, Strip, pages::Metrics, policy::Policy};
 use std::collections::HashMap;
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct Adaptive {
     pages: HashMap<usize, Split>,
     pub heights: HashMap<Id, i32>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
 struct Split {
     width: Option<SplitWidth>,
     upper: Option<i32>,
@@ -16,7 +16,7 @@ struct Split {
 
 // Preserve the requested preset on the side it belongs to. The opposite
 // side still needs its minimum space, even with a 100% preset.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 enum SplitWidth {
     Left(u8),
     Right(u8),

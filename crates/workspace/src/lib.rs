@@ -10,18 +10,21 @@ pub use handoff::FocusHandoff;
 mod navigation_tests;
 mod pages;
 mod policy;
+mod session;
 mod slot;
+pub use session::SavedLayout;
 mod tabs;
 pub use policy::{Center, Placement, WindowInfo};
 pub use slot::Slot;
 pub type Id = usize;
 pub type Rect = [i32; 4];
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Column {
     rows: Vec<Id>,
     selected: Id,
     tabbed: bool,
     // Temporary presentation when native minimum heights cannot fit.
+    #[serde(skip)]
     overflow: bool,
     width: u8,
     pixels: Option<i32>,
@@ -56,10 +59,11 @@ impl Column {
         }
     }
 }
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
 struct Strip {
     cols: Vec<Column>,
     adaptive: Option<adaptive::Adaptive>,
+    #[serde(skip)]
     order: std::sync::Weak<slot::Order>,
     scroll: i32,
     focus: Option<Id>,
@@ -67,6 +71,7 @@ struct Strip {
     right: Option<bool>,
     expanded: Option<Id>,
     heights: std::collections::HashMap<Id, i32>,
+    #[serde(skip)]
     minimums: std::collections::HashMap<Id, i32>,
 }
 #[derive(Default, Debug)]
