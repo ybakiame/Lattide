@@ -1,21 +1,20 @@
 use super::*;
+use crate::packages::{self, Directory};
 use ::ui::form::{Choice, SelectItem};
-use lattide_config::{
-    Appearance, DesktopPreset, PresetPart, PresetPreview, PresetSelection, WidgetId, Zone,
-};
-use std::rc::Rc;
+use lattide_config::{Appearance, DesktopPreset, PresetPart, PresetSelection, WidgetId, Zone};
+use lattide_ext::{catalog::Package, preset::Import as Review};
+use std::{rc::Rc, sync::Arc};
 
-struct Review {
-    before: Config,
-    preset: DesktopPreset,
-    full: PresetPreview,
-}
+mod dependencies;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Editor {
     draft: Signal<Config>,
     undo_theme: Signal<Option<Appearance>>,
-    review: Signal<Option<Rc<Review>>>,
+    review: Signal<Option<Arc<Review>>>,
+    directory: Signal<Option<Rc<Directory>>>,
+    busy: Signal<bool>,
+    pending: Signal<Vec<Package>>,
     selection: Signal<PresetSelection>,
     applied: Signal<Option<Config>>,
     message: Signal<String>,
@@ -31,6 +30,9 @@ impl Editor {
             draft,
             undo_theme,
             review: signal_with(None, SignalEquals::Never),
+            directory: signal_with(None, SignalEquals::Never),
+            busy: signal(false),
+            pending: signal_with(Vec::new(), SignalEquals::Never),
             selection: signal(PresetSelection::default()),
             applied: signal(None),
             message: signal(String::new()),
@@ -44,59 +46,115 @@ impl Editor {
 
     fn clear(self) {
         self.review.set(None);
+        self.directory.set(None);
+        self.pending.set(Vec::new());
         self.selection.set(PresetSelection::default());
         self.applied.set(None);
         self.message.set(String::new());
     }
 
     fn load(self, src: &str) -> Result<(), String> {
-        let before = self.draft.get_untracked();
-        let preset = DesktopPreset::parse(src)?;
-        let full = preset.merge(&before, &PresetSelection::default())?;
+        if !self.pending.with_untracked(Vec::is_empty) {
+            return Err("请先保存或撤销已补齐的预设。".into());
+        }
+        let review = Review::new(src, self.draft.get_untracked())?;
         self.clear();
-        self.review.set(Some(Rc::new(Review {
-            before,
-            preset,
-            full,
-        })));
+        self.review.set(Some(Arc::new(review)));
         Ok(())
+    }
+
+    pub(crate) fn has_pending(self) -> bool {
+        self.pending.with(|p| !p.is_empty())
+    }
+
+    pub(crate) fn pending(self) -> Vec<Package> {
+        self.pending.get_untracked()
+    }
+
+    fn active(self, r: &Arc<Review>) -> bool {
+        self.review
+            .with_untracked(|v| v.as_ref().is_some_and(|current| Arc::ptr_eq(current, r)))
     }
 
     fn apply(self) {
         let Some(r) = self.review.get_untracked() else {
             return;
         };
-        let applied = self.applied.get_untracked();
-        if !self
-            .draft
-            .with_untracked(|c| c == applied.as_ref().unwrap_or(&r.before))
-        {
-            self.clear();
-            self.message.set("草稿已更改，请重新预览。".into());
+        if self.busy.get_untracked() {
             return;
         }
-        if applied.is_some() {
-            self.draft.set(r.before.clone());
-            self.clear();
-            self.message.set("已撤销预设。".into());
-        } else {
-            match self
-                .selection
-                .with_untracked(|s| r.preset.merge(&r.before, s))
-            {
-                Ok(p) if p.candidate != r.before => {
-                    self.applied.set(Some(p.candidate.clone()));
-                    self.draft.set(p.candidate);
-                    self.message.set("已应用到草稿，保存后生效。".into());
-                }
-                Ok(_) => return,
-                Err(message) => {
-                    self.message.set(message);
-                    return;
-                }
+        if let Some(applied) = self.applied.get_untracked() {
+            if self.draft.with_untracked(|c| c == &applied) {
+                self.draft.set(r.before.clone());
+                self.clear();
+                self.message.set("已撤销预设。".into());
             }
+            return;
         }
-        self.undo_theme.set(None);
+        let selection = self.selection.get_untracked();
+        let preview = match r.preview(&selection) {
+            Ok(p) => p,
+            Err(e) => {
+                self.message.set(e);
+                return;
+            }
+        };
+        let keep_bar = !preview.conflicts.is_empty();
+        let candidate = preview.candidate;
+        if candidate == r.before {
+            return;
+        }
+        let packages = r.pending(&candidate);
+        let active = r.clone();
+        let finish = move |packages: Vec<Package>| {
+            if !self.active(&r) {
+                return;
+            }
+            if self.draft.with_untracked(|c| c != &r.before)
+                || self.selection.get_untracked() != selection
+            {
+                self.message.set("草稿或选择已更改，请重新预览。".into());
+                return;
+            }
+            let added = !packages.is_empty();
+            self.pending.set(packages);
+            self.applied.set(Some(candidate.clone()));
+            self.draft.set(candidate);
+            self.undo_theme.set(None);
+            self.message.set(
+                if keep_bar {
+                    "已应用其他选项。保留本机状态栏，未添加新实例。"
+                } else if added {
+                    "已应用到草稿。保存后可单独预览并授权新实例。"
+                } else {
+                    "已应用到草稿，保存后生效。"
+                }
+                .into(),
+            );
+        };
+        if packages.is_empty() {
+            finish(packages);
+            return;
+        }
+        self.busy.set(true);
+        spawn(async move {
+            let result = blocking(move || {
+                for p in &packages {
+                    p.open().map_err(|e| format!("{e:#}"))?;
+                }
+                Ok::<_, String>(packages)
+            })
+            .await;
+            self.busy.set(false);
+            if !self.active(&active) {
+                return;
+            }
+            match result {
+                Ok(Ok(packages)) => finish(packages),
+                Ok(Err(e)) => self.message.set(e),
+                Err(_) => self.message.set("复核扩展包失败。".into()),
+            }
+        });
     }
 
     fn choose(self, export: bool) {
@@ -225,7 +283,7 @@ pub(super) fn page(editor: Editor) -> impl IntoElement {
         .child(
             section("桌面预设")
                 .description(
-                    "分享配色、面板、状态栏和窗口布局偏好。扩展需要单独安装，参数和授权留在本机。",
+                    "分享外观、状态栏和布局。可从本地目录补齐缺少的扩展，参数和授权留在本机。",
                 )
                 .child(setting_row(
                     palette,
@@ -241,12 +299,10 @@ pub(super) fn page(editor: Editor) -> impl IntoElement {
                     setting_row(
                         palette,
                         "从文件导入",
-                        named_button(
-                            "选择预设",
-                            "preset-open",
-                            || false,
-                            move || editor.choose(false),
-                        ),
+                        ::ui::button::button(palette, "选择预设")
+                            .test_id("preset-open")
+                            .disabled(move || editor.busy.get() || editor.has_pending())
+                            .on_press(move || editor.choose(false)),
                     )
                     .divided(true),
                 ),
@@ -270,11 +326,15 @@ pub(super) fn page(editor: Editor) -> impl IntoElement {
                     .with(|draft| draft != applied.as_ref().unwrap_or(&r.before))
             });
             if stale {
-                return text("草稿已更改，请重新预览。")
-                    .text_color(move || palette().muted)
-                    .text_size(scaled_text(14.))
-                    .test_id("preset-stale")
-                    .into_element();
+                return text(if !editor.has_pending() {
+                    "草稿已更改，请重新预览。"
+                } else {
+                    "草稿已更改。请保存或重新加载，再导入其他预设。"
+                })
+                .text_color(move || palette().muted)
+                .text_size(scaled_text(14.))
+                .test_id("preset-stale")
+                .into_element();
             }
             if editor.applied.with(Option::is_some) {
                 return named_button("撤销预设", "preset-undo", || false, move || editor.apply())
@@ -284,7 +344,7 @@ pub(super) fn page(editor: Editor) -> impl IntoElement {
         }))
 }
 
-fn review(editor: Editor, r: Rc<Review>) -> impl IntoElement {
+fn review(editor: Editor, r: Arc<Review>) -> impl IntoElement {
     use PresetPart::*;
     let old = &r.before;
     let new = &r.full.candidate;
@@ -352,6 +412,43 @@ fn review(editor: Editor, r: Rc<Review>) -> impl IntoElement {
                 .child(options),
         );
     }
+    let added = r.receiving.custom_widgets.len() - r.before.custom_widgets.len();
+    if added > 0 {
+        let review = r.clone();
+        body = body.child(when(
+            move || selection.with(|s| !s.excluded.contains(&Bar)),
+            move || {
+                let review = review.clone();
+                setting_row(
+                    palette,
+                    format!("预览中新增 {added} 个停用实例"),
+                    ::ui::button::button(palette, "重新匹配")
+                        .test_id("preset-rematch")
+                        .disabled(move || editor.busy.get())
+                        .on_press(move || match review.restart() {
+                            Ok(initial) => {
+                                editor.selection.update(|s| {
+                                    s.bindings
+                                        .retain(|_, id| initial.before.custom(*id).is_some())
+                                });
+                                editor.directory.set(None);
+                                editor.message.set(String::new());
+                                editor.review.set(Some(Arc::new(initial)));
+                            }
+                            Err(e) => editor.message.set(e),
+                        }),
+                )
+                .into_element()
+            },
+        ));
+    }
+    if r.full.slots.iter().any(|s| s.missing() > 0) {
+        let review = r.clone();
+        body = body.child(when(
+            move || selection.with(|s| !s.excluded.contains(&Bar)),
+            move || dependencies::panel(editor, review.clone()).into_element(),
+        ));
+    }
     if r.full
         .slots
         .iter()
@@ -364,7 +461,7 @@ fn review(editor: Editor, r: Rc<Review>) -> impl IntoElement {
         ));
     }
     body.child(dynamic(move || {
-        let result = selection.with(|s| r.preset.merge(&r.before, s));
+        let result = selection.with(|s| r.preview(s));
         let preview = match result {
             Ok(p) => p,
             Err(e) => return section_note("preset-error", e).into_element(),
@@ -388,12 +485,12 @@ fn review(editor: Editor, r: Rc<Review>) -> impl IntoElement {
             move || editor.clear(),
         ));
         if r.before != next {
-            actions = actions.child(named_button(
-                "应用到草稿",
-                "preset-apply",
-                || false,
-                move || editor.apply(),
-            ));
+            actions = actions.child(
+                ::ui::button::button(palette, "应用到草稿")
+                    .test_id("preset-apply")
+                    .disabled(move || editor.busy.get())
+                    .on_press(move || editor.apply()),
+            );
         }
         view()
             .gap_3()
@@ -439,8 +536,8 @@ fn bindings(selection: Signal<PresetSelection>, r: &Review) -> impl IntoElement 
         "preset-binding-30",
         "preset-binding-31",
     ];
-    let mut group =
-        section("匹配本机实例").description("每个位置需要一个不同的同版实例。选择不会改变授权。");
+    let mut group = section("匹配本机实例")
+        .description("每个位置需要一个内容相符的独立实例。选择不会改变授权。");
     for (index, slot) in r.full.slots.iter().enumerate() {
         if !slot.needs_choice() || slot.candidates.is_empty() {
             continue;
@@ -455,7 +552,7 @@ fn bindings(selection: Signal<PresetSelection>, r: &Review) -> impl IntoElement 
             .candidates
             .iter()
             .filter_map(|&id| {
-                let w = r.before.custom(id)?;
+                let w = r.receiving.custom(id)?;
                 let status = if w.script_enabled {
                     "已授权"
                 } else {
@@ -471,7 +568,13 @@ fn bindings(selection: Signal<PresetSelection>, r: &Review) -> impl IntoElement 
                             .position(|item| *item == lattide_config::Widget::Custom(id))
                             .map(|i| format!("{label}第 {} 位", i + 1))
                     })
-                    .unwrap_or_else(|| "未放置".into());
+                    .unwrap_or_else(|| {
+                        if r.before.custom(id).is_none() {
+                            "待补齐".into()
+                        } else {
+                            "未放置".into()
+                        }
+                    });
                 Some((
                     id,
                     format!("{} · {}", w.name, id.as_str()),
@@ -592,7 +695,14 @@ mod tests {
                         || false,
                         move || saved.set(draft.get_untracked()),
                     ))
-                    .child(page(editor))
+                    .child(
+                        scroll()
+                            .test_id("test-preset-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(page(editor)),
+                    )
             })
             .into_element()
     }
@@ -686,20 +796,79 @@ mod tests {
     }
 
     #[test]
+    fn review_directory_rematch_then_apply_and_undo() -> Result<(), String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("source.preset.toml");
+        let archive = tmp.path().join("test.lattide");
+        let project = crate::studio::example().unwrap();
+        let mut sender = Config::parse(DEFAULT)?;
+        sender.gap = 18;
+        sender.add_extension(
+            project.reference(),
+            "示例".into(),
+            project.manifest.settings.clone(),
+        )?;
+        std::fs::write(&file, DesktopPreset::export(&sender)?).unwrap();
+
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(660.), px(1700.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        app.wait_for("id:preset-open")?;
+        app.on_open_dialog(vec![file]).unwrap();
+        app.press("id:preset-open")?;
+        app.wait_for_within("id:preset-unavailable-0", wait)?;
+        app.on_open_dialog(vec![tmp.path().to_owned()]).unwrap();
+        app.press("id:preset-browse")?;
+        app.wait_for_within("id:preset-directory", wait)?;
+        assert!(!app.shows("id:preset-add-0"));
+
+        lattide_ext::archive::pack(&project, &archive).unwrap();
+        for reset in [true, false] {
+            app.on_open_dialog(vec![tmp.path().to_owned()]).unwrap();
+            app.press("id:preset-browse")?;
+            app.wait_for_within("id:preset-add-0", wait)?;
+            app.press("id:preset-add-0")?;
+            app.wait_for_within("id:preset-rematch", wait)?;
+            assert!(!app.shows("id:preset-conflicts"));
+            app.wait_for("draft 10")?;
+            if reset {
+                app.press("id:preset-gap")?;
+                app.press("id:preset-rematch")?;
+                app.wait_for("id:preset-conflicts")?;
+                assert!(!app.shows("id:preset-apply"));
+                app.press("id:preset-gap")?;
+            }
+        }
+        app.press("id:preset-apply")?;
+        app.wait_for_within("id:preset-undo", wait)?;
+        app.wait_for("draft 18")?;
+        assert!(!app.screen().enabled("id:preset-open")?);
+        app.press("id:preset-undo")?;
+        app.wait_for("draft 10")?;
+        assert!(app.screen().enabled("id:preset-open")?);
+        Ok(())
+    }
+
+    #[test]
     fn preview_then_cancel_apply_undo_and_invalidate() -> Result<(), String> {
         let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<Harness>());
         cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
         cfg.environment.os = nsh_core::platform::Os::Windows;
-        cfg.viewport = Size::new(px(520.), px(980.));
+        cfg.viewport = Size::new(px(520.), px(840.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         app.wait_for("id:preset-open")?;
         app.press("id:test-load")?;
+        app.scroll("id:test-preset-scroll", px(900.))?;
         app.wait_for("id:preset-conflicts")?;
         app.wait_for("id:preset-changes")?;
         app.wait_for("draft 10")?;
         app.press("id:preset-cancel")?;
         assert!(!app.shows("id:preset-apply"));
         app.press("id:test-load")?;
+        app.scroll("id:test-preset-scroll", px(900.))?;
         app.press("id:preset-apply")?;
         app.wait_for("draft 18")?;
         app.press("id:preset-undo")?;
@@ -709,11 +878,13 @@ mod tests {
         app.wait_for("id:preset-stale")?;
         assert!(!app.shows("id:preset-apply"));
         app.press("id:test-load")?;
+        app.scroll("id:test-preset-scroll", px(900.))?;
         app.press("id:preset-apply")?;
         app.wait_for("draft 18")?;
         app.press("id:test-edit")?;
         assert!(!app.shows("id:preset-undo"));
         app.press("id:test-load")?;
+        app.scroll("id:test-preset-scroll", px(900.))?;
         app.press("id:preset-apply")?;
         app.press("id:test-save")?;
         assert!(!app.shows("id:preset-undo"));

@@ -21,7 +21,7 @@ use ::ui::{
     status::{self, BadgeTone},
 };
 use lattide_config::{Config, open};
-use lattide_ext::installed::save;
+use lattide_ext::{catalog::Package, installed::save_with_packages};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 use ui::*;
@@ -49,13 +49,14 @@ fn save_preferences(
     path: &std::path::Path,
     source: Signal<String>,
     draft: Signal<Config>,
+    packages: &[Package],
 ) -> Result<String, String> {
-    let disk = open(path)?;
+    let disk = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut next = draft.get();
     if source.get() != disk {
         merge_preferences(&source.get(), &disk, &mut next)?;
     }
-    let s = save(path, &disk, &next)?;
+    let s = save_with_packages(path, &disk, &next, packages)?;
     draft.set(next);
     Ok(s)
 }
@@ -138,6 +139,14 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     let dirty = move || draft.with(|c| saved.with(|v| c != v));
     let confirm = signal(None::<bool>);
     let failed = signal(false);
+    // Undoing a preset discards its pending packages and their save error.
+    let pending = computed(move || presets.has_pending());
+    effect(move || {
+        if !pending.get() && failed.get_untracked() {
+            failed.set(false);
+            error.set(String::new());
+        }
+    });
     let reload = move || match path
         .with(|p| open(p))
         .and_then(|s| Ok((Config::parse(&s)?, s)))
@@ -157,7 +166,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
         if editing.get() || confirm.get().is_some() {
             return;
         }
-        match path.with(|p| save_preferences(p, source, draft)) {
+        match path.with(|p| save_preferences(p, source, draft, &presets.pending())) {
             Ok(s) => {
                 source.set(s);
                 saved.set(draft.get());

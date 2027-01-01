@@ -7,10 +7,71 @@ use nsh_base::SelectItem;
 use nsh_core::prelude::*;
 use std::{path::PathBuf, rc::Rc};
 
-struct Directory {
-    path: PathBuf,
-    catalog: Catalog,
+pub(crate) struct Directory {
+    pub path: PathBuf,
+    pub catalog: Catalog,
     current: Option<ExtensionRef>,
+}
+
+pub(crate) async fn choose_directory(
+    current: Option<ExtensionRef>,
+    message: Signal<String>,
+) -> Result<Option<Rc<Directory>>, String> {
+    let Some(path) = file_dialog()
+        .title("选择存放 .lattide 扩展包的目录")
+        .open_folder()
+        .await?
+    else {
+        return Ok(None);
+    };
+    message.try_set("正在检查本地扩展包…".into());
+    let root = path.clone();
+    let mut catalog = blocking(move || Catalog::scan(&root).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|_| "无法读取扩展目录")??;
+    if let Some(old) = &current {
+        catalog.packages.retain(|p| p.extension.id == old.id);
+    }
+    message.try_set(String::new());
+    Ok(Some(Rc::new(Directory {
+        path,
+        catalog,
+        current,
+    })))
+}
+
+pub(crate) fn review_header(index: &lattide_ext::catalog::Index) -> String {
+    if index.maintainer.is_empty() || index.updated.is_empty() {
+        "本地审核索引 · 尚未发布审核信息".to_owned()
+    } else {
+        format!(
+            "本地审核索引 · {} · {}\n作者与来源由维护者声明，身份未经验证。",
+            index.maintainer, index.updated
+        )
+    }
+}
+
+impl Directory {
+    pub fn describe(&self, p: &Package) -> String {
+        let mut details = format!(
+            "{} · {} · API {}",
+            p.name,
+            p.extension.version,
+            ExtensionProtocol::CURRENT.api
+        );
+        if let Some(entry) = self
+            .catalog
+            .index
+            .as_ref()
+            .and_then(|index| index.entry(&p.extension))
+        {
+            details.push_str(&format!(
+                "\n索引已审 · 作者 {}\n来源 · {}",
+                entry.author, entry.source
+            ));
+        }
+        details
+    }
 }
 
 pub(crate) fn browser(
@@ -36,28 +97,9 @@ pub(crate) fn browser(
         busy.set(true);
         spawn(async move {
             let result = async {
-                let Some(path) = file_dialog()
-                    .title("选择存放 .lattide 扩展包的目录")
-                    .open_folder()
-                    .await?
-                else {
-                    return Ok::<_, String>(());
-                };
-                message.set("正在检查本地扩展包…".into());
-                let root = path.clone();
-                let mut catalog =
-                    blocking(move || Catalog::scan(&root).map_err(|e| format!("{e:#}")))
-                        .await
-                        .map_err(|_| "无法读取扩展目录")??;
-                if let Some(old) = &current {
-                    catalog.packages.retain(|p| p.extension.id == old.id);
+                if let Some(dir) = choose_directory(current, message).await? {
+                    directory.try_set(Some(dir));
                 }
-                message.set(String::new());
-                directory.set(Some(Rc::new(Directory {
-                    path,
-                    catalog,
-                    current,
-                })));
                 Ok(())
             }
             .await;
@@ -114,14 +156,7 @@ fn dialog(
             .text_color(move || palette().muted),
     );
     if let Some(index) = &dir.catalog.index {
-        let header = if index.maintainer.is_empty() || index.updated.is_empty() {
-            "本地审核索引 · 尚未发布审核信息".to_owned()
-        } else {
-            format!(
-                "本地审核索引 · {} · {}\n作者与来源由维护者声明，身份未经验证。",
-                index.maintainer, index.updated
-            )
-        };
+        let header = review_header(index);
         body = body.child(
             text(header)
                 .test_id("packages-maintainer")
@@ -242,23 +277,7 @@ fn dialog(
                 text(move || {
                     let d = data.get();
                     let p = &d.catalog.packages[selected.get()];
-                    let mut details = format!(
-                        "{} · {} · API {}",
-                        p.name,
-                        p.extension.version,
-                        ExtensionProtocol::CURRENT.api
-                    );
-                    if let Some(entry) = d
-                        .catalog
-                        .index
-                        .as_ref()
-                        .and_then(|index| index.entry(&p.extension))
-                    {
-                        details.push_str(&format!(
-                            "\n索引已审 · 作者 {}\n来源 · {}",
-                            entry.author, entry.source
-                        ));
-                    }
+                    let mut details = d.describe(p);
                     if d.current
                         .as_ref()
                         .is_none_or(|old| old.permissions != p.extension.permissions)
