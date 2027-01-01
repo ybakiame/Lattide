@@ -173,6 +173,10 @@ interface WidgetContext<
 }
 
 interface WidgetStyle {
+    /** Supported NSH Tailwind utilities. Later classes win, explicit properties override classes. */
+    class?: string;
+    /** Conditional utilities applied after class, in object key order. */
+    classList?: Readonly<Record<string, boolean>>;
     /** Unique among the immediate children of a keyed List. */
     rowKey?: string;
     tone?: "text" | "muted" | "primary" | "success" | "warning" | "danger" | "cover";

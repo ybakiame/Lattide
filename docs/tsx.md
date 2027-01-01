@@ -71,7 +71,37 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 
 使用 Tab 聚焦滑块，方向键微调，Home 和 End 跳至两端。拖动时手柄实时跟随，松开或结束键盘调整时触发一次 `slider` 事件。回调通过 `state` 更新三个视图。滑块与按钮共用同一视图的标识空间。禁用或已经移除的滑块不会响应。只有 `onChange` 可以把本次手势的原始百分比提交给媒体进度或音量。滑块不能执行桌面动作、切歌或播放暂停。
 
-样式直接写在组件上。间距 `gap` 为 0–16，圆角 `radius` 为 0–18，前景色 `foreground` 和背景色 `background` 使用 `#RRGGBB`。省略颜色可跟随主题。
+### 样式类
+
+组件接受 `class` 和 `classList`。工作台会在 `class="…"` 内按当前单词补全。下面的卡片使用 12 点内边距、8 点间距和主题背景。电量不足时，文字会随数据变化切换为警告色。
+
+```tsx
+<Column class="p-3 gap-2 rounded-xl bg-inset">
+    <Row class="items-center justify-between">
+        <Label class="text-muted">电池</Label>
+        <Label class="text-primary" classList={{ "text-warning": level != null && level < 20 }}>
+            {level == null ? "未知" : level + "%"}
+        </Label>
+    </Row>
+</Column>
+```
+
+宿主在构建时用 NSH 的 Tailwind 解析器生成尺寸表。一个间距单位是 4 个逻辑点，随屏幕 DPI 缩放。主题色和封面色由面板实时解析。可用类对应现有组件属性，仍受属性的组件类型和视图限制。`Panel` 仅声明面板，样式写在内部容器上。
+
+| 类名 | 含义 |
+| --- | --- |
+| `gap-0` 到 `gap-4` | 子项间距，支持半步，如 `gap-1.5` |
+| `p-0` 到 `p-12`、`m-0` 到 `m-12` | 四边统一内边距、外边距，支持半步 |
+| `w-`、`h-`、`min-w-`、`max-w-` | 宽、高、最小宽、最大宽。步数为 1–12 的整数、14、16、20–64 的 4 的倍数、72、80、96 |
+| `rounded-` | 圆角可选 `none`、`xs`、`sm`、`md`、`lg`、`xl`、`2xl` |
+| `items-`、`justify-` | 支持 `start`、`center`、`end`，另有 `items-stretch`、`justify-between`，用于 Row、Column、Wrap 和 List |
+| `overflow-hidden` | 裁剪容器外的内容 |
+| `text-` | 主题前景，可选 `foreground`、`muted`、`primary`、`success`、`warning`、`danger`、`cover-accent` |
+| `bg-` | 主题填充，可选 `panel`、`raised`、`inset`、`accent`、`cover-accent` |
+
+先应用 `class`，再按对象顺序应用 `classList` 中值为 `true` 的项。同一属性后写的类覆盖前面的类，显式组件属性优先。每个组件最多 32 个类，类名字符串总长最多 512 个 UTF-16 单元，包含未启用的条件类。仅支持表中列出的类。任意值、状态变体和外部样式表不在此次范围内。使用 `render` 或工作台预览检查运行到的分支，未知类名会报错。顶栏沿用紧凑组件限制，布局和主题角色只在弹窗及侧栏中使用。
+
+也可以把样式直接写在组件上。间距 `gap` 为 0–16，圆角 `radius` 为 0–18，前景色 `foreground` 和背景色 `background` 使用 `#RRGGBB`。省略颜色可跟随主题。
 
 ### 数据、事件和权限
 
