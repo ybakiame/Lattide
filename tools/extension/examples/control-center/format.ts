@@ -1,1 +1,1 @@
-export const percent = (value: number) => String(value) + "%"
+export const percent = (value: number | null | undefined) => value == null ? "—" : value + "%"

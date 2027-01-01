@@ -1,14 +1,14 @@
 id = "org.lattide.control-center"
-name = "控制中心示例"
-version = "0.1.0"
+name = "控制中心"
+version = "0.2.0"
 api = 2
 entry = "index.tsx"
-permissions = []
+permissions = ["audio", "audio_control", "network", "network_control", "bluetooth", "bluetooth_control", "power"]
 
 [[settings]]
-key = "volume"
+key = "rows"
 type = "number"
-label = "模拟音量"
-min = 0
-max = 100
-default = 42
+label = "应用快捷调节数量"
+min = 1
+max = 12
+default = 6

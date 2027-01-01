@@ -21,8 +21,8 @@ function feedback(player: WidgetPlayer, result: WidgetMediaResult | null) {
 }
 
 export default function NowPlaying({ data, state, surface, ui, subscribe, controlMedia }: WidgetContext<PreviewState>) {
-    const { Panel, Row, Column, Icon, Heading, Label, Progress, Button, Cover, Slider } = ui
-    subscribe("media", "visibility")
+    const { Panel, Reveal, Row, Column, Icon, Heading, Label, Progress, Button, Cover, Slider } = ui
+    subscribe("media.info", "visibility")
     const details = (content: JSX.Element) => surface === "sidebar"
         ? <Panel id="player-side" anchor="end">{content}</Panel>
         : <Panel id="player" anchor="center">{content}</Panel>
@@ -44,14 +44,14 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
     const timing = positionMs !== null && durationMs !== null && durationMs > 0
         ? <Column gap={4}>
             {player.canSeek
-                ? <Slider id="position" label="播放进度"
+                ? <Slider bind="mediaProgress" id="position" label="播放进度"
                     value={previewPosition ?? Math.min(100, Math.floor(positionMs * 100 / durationMs))}
                     onChange={value => {
                         if (data.preview) state.position = value
                         else controlMedia("seek", value)
                     }} />
-                : <Progress value={Math.min(100, Math.floor(positionMs * 100 / durationMs))} />}
-            <Label>{elapsed(previewPosition === undefined ? positionMs : durationMs * previewPosition / 100)} / {elapsed(durationMs)}</Label>
+                : <Progress bind="mediaProgress" value={Math.min(100, Math.floor(positionMs * 100 / durationMs))} />}
+            <Label bind="mediaTime">{elapsed(previewPosition === undefined ? positionMs : durationMs * previewPosition / 100)} / {elapsed(durationMs)}</Label>
         </Column>
         : null
 
@@ -68,28 +68,28 @@ export default function NowPlaying({ data, state, surface, ui, subscribe, contro
 
     const note = feedback(player, data.mediaResult)
     const metadata = <Column gap={4}>
-        <Heading truncate>{title}</Heading>
-        {artist.length > 0 && <Label truncate>{artist}</Label>}
+        <Heading truncate tone="cover">{title}</Heading>
+        {artist.length > 0 && <Label truncate tone="muted">{artist}</Label>}
     </Column>
     const volume = data.preview ? state.volume ?? player.volume : player.volume
     const mixer = <Row gap={8}>
         <Icon name="volume" />
-        <Slider id="volume" label="播放器音量" value={volume ?? 0} disabled={volume === null}
+        <Slider bind="mediaVolume" id="volume" label="播放器音量" value={volume ?? 0} disabled={volume === null}
             onChange={value => {
                 if (data.preview) state.volume = value
                 else controlMedia("volume", value)
             }} />
-        <Label>{volume === null ? "—" : volume + "%"}</Label>
+        <Label bind="mediaVolumeText">{volume === null ? "—" : volume + "%"}</Label>
     </Row>
 
     return details(<Column gap={10}>
-        <Row gap={12}>
+        <Row gap={12} fill="cover" padding={8} radius={14}>
             <Cover radius={12} />
             {metadata}
         </Row>
         {timing}
         {transport}
         {mixer}
-        {note.length > 0 && <Label truncate>{note}</Label>}
+        <Reveal visible={note.length > 0}><Label tone="muted" truncate>{note}</Label></Reveal>
     </Column>)
 }

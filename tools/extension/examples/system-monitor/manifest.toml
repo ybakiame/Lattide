@@ -1,0 +1,6 @@
+id = "org.lattide.system-monitor"
+name = "系统负载"
+version = "0.1.0"
+api = 2
+entry = "index.tsx"
+permissions = ["system"]

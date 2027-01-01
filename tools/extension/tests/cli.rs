@@ -53,12 +53,13 @@ fn preview_roundtrip() {
     let built = compile(source);
     assert_eq!(built["extension"]["revision"].as_str().unwrap().len(), 64);
     assert!(!built["module"].as_str().unwrap().is_empty());
-    assert_eq!(frame["bar"][0]["children"][0]["text"], "音量 42%");
-    assert_eq!(frame["popup"][0]["children"][0]["text"], "控制中心 · 09:41");
-    assert_eq!(
-        frame["sidebar"][0]["children"][1]["children"][1]["text"],
-        "42"
-    );
+    assert_eq!(frame["bar"][0]["children"][1]["text"], "50%");
+    for view in ["popup", "sidebar"] {
+        let nodes = &frame[view][0]["children"];
+        assert_eq!(nodes[1]["selected"], "apps");
+        assert_eq!(nodes[3]["selected"], "out-1");
+        assert_eq!(nodes[5]["children"][0]["rowKey"], "app-3");
+    }
     run(root, &["pack", source, "test.lattide"], true);
     run(root, &["install", "test.lattide", "installed"], true);
     let installed = "installed/org.lattide.control-center";
@@ -424,4 +425,156 @@ fn device_preview_uses_samples_and_never_forwards_service_commands() {
         assert_eq!(frame["popup"][0]["children"][1]["value"], 50);
         assert_eq!(frame["sidebar"][0]["children"][2]["id"], "output-2");
     }
+}
+
+#[test]
+#[ignore = "requires a sibling lattide-tsx executable"]
+fn system_monitor_preserves_missing_samples_in_packaged_views() {
+    let root = tempfile::tempdir().unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/system-monitor");
+    run(
+        root.path(),
+        &["pack", example.to_str().unwrap(), "system.lattide"],
+        true,
+    );
+    run(
+        root.path(),
+        &["install", "system.lattide", "installed"],
+        true,
+    );
+    let frame: Value = serde_json::from_slice(
+        &run(
+            root.path(),
+            &["render", "installed/org.lattide.system-monitor"],
+            true,
+        )
+        .stdout,
+    )
+    .unwrap();
+    let series = &frame["bar"][0]["points"];
+    assert_eq!(series.as_array().unwrap().len(), 60);
+    assert!(series[25].is_null());
+    for view in ["popup", "sidebar"] {
+        let nodes = &frame[view][0]["children"];
+        assert_eq!(nodes[1]["children"][0]["chart"], "ring");
+        assert_eq!(&nodes[3]["points"], series);
+        assert_eq!(nodes[4]["chart"], "bars");
+    }
+}
+
+#[test]
+#[ignore = "requires a sibling lattide-tsx executable"]
+fn center_pages_share_selection_and_preview_is_read_only() {
+    use std::{io::Write, process::Stdio};
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_lattide-ext"))
+        .arg("render")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/control-center"))
+        .arg("--events")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = cli.stdin.take().unwrap();
+    for id in ["mute-3", "out-2", "devices", "system", "apps"] {
+        writeln!(
+            input,
+            "{}",
+            serde_json::json!({"surface":"popup","event":"button","buttonId":id})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let result = cli.wait_with_output().unwrap();
+    assert!(result.status.success());
+    let frames: Vec<Value> = serde_json::Deserializer::from_slice(&result.stdout)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(frames.len(), 6);
+    for (frame, page) in frames
+        .iter()
+        .zip(["apps", "apps", "apps", "devices", "system", "apps"])
+    {
+        assert!(
+            frame.get("service_command").is_none() && frame.get("error").is_none(),
+            "{frame}"
+        );
+        for view in ["popup", "sidebar"] {
+            let nodes = &frame[view][0]["children"];
+            assert_eq!(nodes[1]["selected"], page);
+            match page {
+                "apps" => {
+                    assert_eq!(nodes[3]["selected"], "out-1");
+                    assert_eq!(
+                        nodes[5]["children"][0]["children"][0]["children"][2]["checked"],
+                        false
+                    );
+                }
+                "devices" => assert_eq!(nodes[4]["model"], "bluetooth"),
+                _ => assert_eq!(nodes[3]["kind"], "grid"),
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a sibling lattide-tsx executable"]
+fn full_size_component_tree_leaves_room_for_helpers_and_callbacks() {
+    use std::{io::Write, process::Stdio};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    run(root, &["new", "stack", "org.test.stack"], true);
+    // One column, a title and 21 six-node rows. 24 nested calls before
+    // building those rows exercise the interpreter stack on Windows.
+    let source = r#"// Deliberately use components, closures, map, action handlers and real NSH TSX.
+function Card({ ui, n, press }) {
+    const { Column, Row, Label, Button } = ui
+    return <Column><Row><Column><Row>
+        <Label>{String(n)}</Label>
+        <Button id={"pick-" + n} onPress={() => press(n)}>Inspect</Button>
+    </Row></Column></Row></Column>
+}
+function through(depth, children) {
+    if (!depth) return children()
+    const output = through(depth - 1, children)
+    if (output == null) throw Error("missing child")
+    return output
+}
+export default function Stress({ ui, state, surface }) {
+    const { Label, Column } = ui
+    if (surface === "bar") return <Label>{state.selected ?? "init"}</Label>
+    const depth = 24
+    const choose = (n) => through(depth, () => { state.selected = n; return n })
+    return through(depth, () => <Column>
+        <Label>Sessions</Label>
+        {Array.from({length:21}, (_, n) => <Card ui={ui} n={n} press={choose} />)}
+    </Column>)
+}
+"#;
+    fs::write(root.join("stack/index.tsx"), source).unwrap();
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_lattide-ext"))
+        .current_dir(root)
+        .args(["render", "stack", "--events"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        cli.stdin.take().unwrap(),
+        "{}",
+        serde_json::json!({"surface":"popup","event":"button","buttonId":"pick-20"})
+    )
+    .unwrap();
+    let out = cli.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let frames: Vec<Value> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(
+        frames[0]["popup"][0]["children"].as_array().unwrap().len(),
+        22
+    );
+    assert_eq!(frames[1]["bar"][0]["text"], "20");
 }
