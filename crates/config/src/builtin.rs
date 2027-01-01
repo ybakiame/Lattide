@@ -27,9 +27,9 @@ fn schema(widget: Widget) -> Vec<WidgetSetting> {
     match widget {
         Launcher => vec![field(
             "label",
-            "启动器文字",
+            "启动器文字（留空显示图标）",
             SettingType::Text,
-            Text("LT".into()),
+            Text(String::new()),
         )],
         Center => vec![field(
             "label",

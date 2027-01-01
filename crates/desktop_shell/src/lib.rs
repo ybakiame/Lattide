@@ -22,6 +22,9 @@ use lattide_control::Snapshot;
 use nsh_ui_palette::operator::{Colors, ThemeId};
 use std::path::{Path, PathBuf};
 
+/// The compact, tintable launcher silhouette shared by GDI and NSH.
+pub const LAUNCHER_MARK: &str = include_str!("../../../assets/brand/mark.svg");
+
 /// RGB colours shared by the native status bar and its settings preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BarPalette {

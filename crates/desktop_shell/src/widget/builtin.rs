@@ -44,6 +44,7 @@ pub(crate) fn clock(c: &Config, [year, month, day, hour, minute, second]: [u16; 
 
 pub(crate) fn caption(c: &Config, w: Widget, raw: &str) -> String {
     match w {
+        Launcher if text(c, w, "label").trim().is_empty() => String::new(),
         Launcher | Center => text(c, w, "label").to_owned(),
         Volume if !flag(c, w, "showPercent") && raw.ends_with('%') => {
             raw.split_once(' ').map_or(raw, |s| s.0).to_owned()
@@ -107,6 +108,18 @@ pub fn builtin_sample(c: &Config, w: Widget) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launcher_uses_the_mark_unless_text_is_configured() {
+        let mut c = Config::parse(lattide_config::DEFAULT).unwrap();
+        assert!(builtin_sample(&c, Launcher).is_empty());
+        for (input, expected) in [("应用", "应用"), ("  ", ""), ("", "")] {
+            c.set_widget_value(Launcher, "label".into(), WidgetValue::Text(input.into()))
+                .unwrap();
+            assert_eq!(builtin_sample(&c, Launcher), expected);
+            assert_eq!(caption(&c, Launcher, ""), expected);
+        }
+    }
+
     #[test]
     fn preview_and_bar_share_defaults_and_overrides() {
         let mut c = Config::parse(lattide_config::DEFAULT).unwrap();

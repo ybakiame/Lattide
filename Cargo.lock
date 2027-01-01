@@ -2174,6 +2174,7 @@ dependencies = [
  "lattide-control",
  "lattide-widget-runtime",
  "nsh-ui-palette",
+ "resvg",
  "serde",
  "serde_json",
  "tempfile",

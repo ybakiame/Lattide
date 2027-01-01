@@ -18,11 +18,11 @@ fn preview(draft: Signal<Config>) -> impl IntoElement {
                 .items_center()
                 .gap_3()
                 .bg(move || rgb(colors().base))
-                .child(
-                    text("LT")
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || rgb(colors().accent)),
-                )
+                .child(bar_editor::sample(
+                    draft,
+                    || lattide_config::Widget::Launcher,
+                    || None,
+                ))
                 .child(view().flex_1())
                 .child(
                     text("09:41")

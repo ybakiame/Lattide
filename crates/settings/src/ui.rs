@@ -287,6 +287,14 @@ pub fn field(
         .on_change(change)
 }
 
+pub fn brand_icon(source: &'static str, size: f32) -> impl IntoElement {
+    view()
+        .size(px(size))
+        .flex_shrink_0()
+        .accessibility_elements_hidden(true)
+        .child(svg(nsh_core::element::ImageSrc::svg_markup(source)).size(px(size)))
+}
+
 pub fn title_bar(label: &'static str) -> impl IntoElement {
     use ::ui::title_bar::{Labels, title_bar};
     let title = view()
@@ -294,11 +302,10 @@ pub fn title_bar(label: &'static str) -> impl IntoElement {
         .min_w_0()
         .items_center()
         .gap_2p5()
-        .child(
-            view()
-                .text_color(move || palette().primary)
-                .child(icon::glyph(icon::icons::COLUMNS, 20.)),
-        )
+        .child(brand_icon(
+            include_str!("../../../assets/brand/lattide-20.svg"),
+            20.,
+        ))
         .child(
             text("Lattide")
                 .text_size(scaled_text(15.))

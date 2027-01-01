@@ -1,5 +1,6 @@
 mod custom;
 mod hover;
+mod mark;
 pub use crate::widget::state::{Store, Suspended};
 mod feeds;
 mod spans;
@@ -109,6 +110,7 @@ thread_local! {
 #[derive(Default)]
 struct BarState {
     model: RefCell<Model>,
+    mark: RefCell<mark::Mark>,
     tracking: Cell<bool>,
     wheel: Cell<Option<(lattide_config::WidgetId, i32)>>,
     actions: RefCell<VecDeque<Action>>,
@@ -463,7 +465,7 @@ impl Bar {
             }
             if self.floating
                 && !crate::layered::paint(self.hwnd, [x, y, width, height], m.radius, 255, |dc| {
-                    paint(dc, &m)
+                    paint(dc, &m, &self.state.mark)
                 })
             {
                 return;
@@ -515,7 +517,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let dc = BeginPaint(h, &mut ps);
                 state.read(|m| {
                     if m.radius == 0 {
-                        paint(dc, m)
+                        paint(dc, m, &state.mark)
                     }
                 });
                 EndPaint(h, &ps);
@@ -595,7 +597,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 fn gdi(rgb: u32) -> u32 {
     rgb.swap_bytes() >> 8
 }
-fn paint(dc: HDC, m: &Model) {
+fn paint(dc: HDC, m: &Model, mark: &RefCell<mark::Mark>) {
     let colors = crate::bar_palette(m.theme);
     let h = m.height;
     let fill = |r: RECT, c| unsafe {
@@ -737,6 +739,9 @@ fn paint(dc: HDC, m: &Model) {
                             gdi(colors.accent),
                         );
                     }
+                }
+                Widget::Launcher if m.launcher.is_empty() => {
+                    mark.borrow_mut().draw(dc, slot, h, colors);
                 }
                 Widget::Launcher => label(&m.launcher, l, r, gdi(colors.accent)),
                 Widget::Workspaces => {

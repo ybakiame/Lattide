@@ -177,6 +177,19 @@ pub(super) fn sample(
                     )
             },
         ))
+        .child(when(
+            move || {
+                widget() == Launcher
+                    && draft.with(|c| {
+                        lattide_desktop_shell::widget::builtin_sample(c, Launcher).is_empty()
+                    })
+            },
+            move || {
+                view()
+                    .text_color(move || rgb(color(true).unwrap_or(colors().accent)))
+                    .child(brand_icon(lattide_desktop_shell::LAUNCHER_MARK, 24.))
+            },
+        ))
         .child(
             text(move || {
                 draft.with(|c| match widget() {
@@ -726,7 +739,7 @@ impl Board {
                         move || style().radius as f64,
                         move |v| update(&|s| s.radius = v as u8),
                     ))
-                    .child(picker(true, "widget-foreground", "文字颜色"))
+                    .child(picker(true, "widget-foreground", "前景色"))
                     .child(picker(false, "widget-background", "背景颜色"))
                     .child(
                         setting_row(

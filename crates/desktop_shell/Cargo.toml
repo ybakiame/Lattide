@@ -15,6 +15,7 @@ lattide-control.workspace = true
 lattide-config.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+resvg = { version = "0.48", default-features = false }
 windows-collections = "0.3"
 windows-future = "0.3"
 lattide-widget-runtime = { path = "../widget_runtime" }
