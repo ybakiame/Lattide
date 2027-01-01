@@ -16,6 +16,37 @@ fn run(root: &Path, args: &[&str], success: bool) -> Output {
 }
 
 #[test]
+fn checks_archives_and_reports_incompatible_manifests_without_installing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    run(root, &["new", "clock", "org.test.clock"], true);
+    run(root, &["pack", "clock", "clock.lattide"], true);
+    let check = run(root, &["check", "clock.lattide"], true);
+    assert!(String::from_utf8(check.stdout).unwrap().contains("API 2"));
+    let built: Value =
+        serde_json::from_slice(&run(root, &["compile", "clock"], true).stdout).unwrap();
+    assert_eq!(built["protocol"], serde_json::json!({"api":2,"wire":1}));
+    fs::write(root.join("clock.lattide"), "invalid").unwrap();
+    run(root, &["check", "clock.lattide"], false);
+    let path = root.join("clock/manifest.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    for api in [1, 3] {
+        fs::write(&path, original.replace("api = 2", &format!("api = {api}"))).unwrap();
+        let error: Value =
+            serde_json::from_slice(&run(root, &["compile", "clock"], false).stdout).unwrap();
+        assert_eq!(error["file"], "manifest.toml");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("请求 API {api}，当前支持 API 2"))
+        );
+        run(root, &["pack", "clock", "broken.lattide"], false);
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[test]
 fn creates_only_template_files_and_refuses_overwrites() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -28,6 +59,8 @@ fn creates_only_template_files_and_refuses_overwrites() {
     run(root, &["install", "clock.lattide", "installed"], true);
     let entry = root.join("installed/org.test.clock/index.tsx");
     fs::write(&entry, "user changed").unwrap();
+    run(root, &["install", "clock.lattide", "installed"], false);
+    fs::write(root.join("clock.lattide"), "damaged").unwrap();
     run(root, &["install", "clock.lattide", "installed"], false);
     assert_eq!(fs::read_to_string(&entry).unwrap(), "user changed");
 }
