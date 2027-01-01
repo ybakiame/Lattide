@@ -1,5 +1,5 @@
 [package]
-build = "../../tools/windows-icon.rs"
+build = "../../tools/windows-resources.rs"
 name = "lattide"
 edition.workspace = true
 version.workspace = true
