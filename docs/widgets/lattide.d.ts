@@ -6,8 +6,8 @@ declare namespace JSX {
 }
 
 type WidgetSurface = "bar" | "popup" | "sidebar";
-type WidgetSubscription = "services" | "desktop" | "media" | "visibility" | "tick";
-type WidgetEvent = WidgetSubscription | "init" | "resume" | "render" | "click" | "middle" | "right"
+type WidgetSubscription = "system" | "services" | "desktop" | "media.info" | "media" | "visibility" | "tick";
+type WidgetEvent = Exclude<WidgetSubscription,"media.info"> | "init" | "resume" | "render" | "click" | "middle" | "right"
     | "scroll_up" | "scroll_down" | "button" | "slider";
 type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "center"
     | "overview" | "settings" | "shortcuts" | "toggle_effects" | "width"
@@ -15,7 +15,7 @@ type WidgetAction = "none" | "popup" | "sidebar" | "toggle" | "launcher" | "cent
     | `workspace_${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 type WidgetIcon = "clock" | "calendar" | "cpu" | "memory" | "volume" | "music"
     | "layers" | "window" | "activity" | "battery" | "cloud" | "star" | "terminal"
-    | "settings" | "check" | "pin" | "skip-back" | "play" | "pause" | "skip-forward";
+    | "settings" | "check" | "pin" | "skip-back" | "play" | "pause" | "skip-forward" | "wifi" | "bluetooth" | "speaker" | "headphones" | "mic" | "volume-x" | "search" | "chevron-down" | "chevron-right" | "refresh-cw" | "power" | "ellipsis";
 
 interface WidgetDesktop {
     readonly workspaces: readonly Readonly<{
@@ -82,6 +82,12 @@ interface ServiceReceipt {
 interface WidgetData {
     /** Studio and CLI use sample data. */
     preview: boolean;
+    /** Local logical points. Anchors are offsets from the work area's left edge. */
+    readonly screen: Readonly<{
+        width: number; height: number; scalePercent: number;
+        anchorStart: number; anchorEnd: number; panelWidth: number;
+        popupMaxHeight: number; sidebarHeight: number;
+    }>;
     slider: Readonly<{ id: string; value: number }> | null;
     name: string;
     value: string;
@@ -100,6 +106,8 @@ interface WidgetData {
     date: string;
     cpu: string;
     memory: string;
+    /** Oldest first, at most 60 slots. Missing measurements are null. */
+    readonly samples: readonly Readonly<{ timeMs: number; cpu: number | null; memory: number | null }>[];
     title: string;
     volume: string;
     build: string;
@@ -165,6 +173,18 @@ interface WidgetContext<
 }
 
 interface WidgetStyle {
+    /** Unique among the immediate children of a keyed List. */
+    rowKey?: string;
+    tone?: "text" | "muted" | "primary" | "success" | "warning" | "danger" | "cover";
+    fill?: "panel" | "raised" | "inset" | "accent" | "cover";
+    /** Logical points, panels only. */
+    width?: number;
+    height?: number;
+    minWidth?: number;
+    maxWidth?: number;
+    padding?: number;
+    margin?: number;
+    clip?: boolean;
     /** Integer from 0 through 16. */
     gap?: number;
     /** Integer from 0 through 18. */
@@ -176,10 +196,14 @@ interface WidgetStyle {
 }
 type WidgetChild = JSX.Element | boolean | null | undefined | readonly WidgetChild[];
 type WidgetText = string | number | null | undefined | boolean | readonly WidgetText[];
-type WidgetGroupProps = WidgetStyle & { children?: WidgetChild };
-type WidgetTextProps = WidgetStyle & { truncate?: boolean; children?: WidgetText };
+type WidgetContainerProps = WidgetStyle & { children?: WidgetChild };
+type WidgetGroupProps = WidgetContainerProps & {
+    align?: "start" | "center" | "end" | "stretch";
+    justify?: "start" | "center" | "end" | "between";
+};
+type WidgetTextProps = WidgetStyle & { bind?: "mediaTime" | "mediaVolumeText"; truncate?: boolean; children?: WidgetText };
 /** With an icon, children supply the accessible name instead of visible text. */
-type WidgetButtonProps = WidgetStyle & { id?: string } & (
+type WidgetButtonProps = WidgetStyle & { id?: string; disabled?: boolean } & (
     { icon: WidgetIcon; children: WidgetText } |
     { icon?: never; children?: WidgetText }
 ) & (
@@ -187,18 +211,45 @@ type WidgetButtonProps = WidgetStyle & { id?: string } & (
     { action?: never; onPress: () => void }
 );
 
+type WidgetSeries = WidgetStyle & { label:string; points: readonly (number | null)[] };
+type WidgetChoice = WidgetStyle & { label: string; selected?: string | null; options: readonly {id:string; label:string; disabled?:boolean}[]; onChange: (id:string)=>void };
+type WidgetLabeledGroup = WidgetContainerProps & { label:string };
 interface WidgetUI {
+    Sparkline(props: WidgetSeries):JSX.Element;
+    LineChart(props: WidgetSeries):JSX.Element;
+    BarChart(props: WidgetSeries):JSX.Element;
+    Gauge(props: WidgetStyle & {label:string; value:number|null}):JSX.Element;
+    Switch(props: WidgetStyle & {id:string; label:string; checked:boolean; disabled?:boolean; onChange:(checked:boolean)=>void}):JSX.Element;
+    Select(props: WidgetChoice & {filterable?:boolean}):JSX.Element;
+    Segmented(props: WidgetChoice):JSX.Element;
+    Menu(props: WidgetLabeledGroup):JSX.Element;
+    Popover(props: WidgetLabeledGroup):JSX.Element;
+    Tooltip(props: WidgetLabeledGroup):JSX.Element;
+    Reveal(props: WidgetContainerProps & { visible: boolean }): JSX.Element;
+    Disclosure(props: WidgetLabeledGroup):JSX.Element;
+    /** Locally filters direct children by text. Every row requires a unique rowKey. */
+    SearchField(props: WidgetLabeledGroup):JSX.Element;
     /** Only at the root of popup or sidebar. Sidebar supports start and end. */
     Panel(props: { id: string; anchor?: "start" | "center" | "end"; children?: WidgetChild }): JSX.Element;
     Row(props: WidgetGroupProps): JSX.Element;
     Column(props: WidgetGroupProps): JSX.Element;
-    List(props: WidgetGroupProps): JSX.Element;
+    Grid(props: WidgetContainerProps & { columns: number; minCell?: number }): JSX.Element;
+    Wrap(props: WidgetGroupProps): JSX.Element;
+    Stack(props: WidgetContainerProps): JSX.Element;
+    Scroll(props: WidgetContainerProps & { height: number }): JSX.Element;
+    /** Host-owned, read-only grouped service rows. Selection and search stay local. */
+    VirtualList(props: WidgetStyle & { model: ServiceDomain; height: number; label: string; filterable?: boolean }): JSX.Element;
+    List(props: WidgetGroupProps & { keyed?: boolean }): JSX.Element;
     Label(props: WidgetTextProps): JSX.Element;
     Heading(props: WidgetTextProps): JSX.Element;
+    /** Panel only. A declared PNG or JPEG under assets/. */
+    Image(props: WidgetStyle & { src: string; alt: string }): JSX.Element;
+    Badge(props: WidgetStyle & { children: WidgetText }): JSX.Element;
+    StatusDot(props: WidgetStyle & { children: WidgetText }): JSX.Element;
     /** Panel only. Uses the current media artwork or a fallback icon. */
     Cover(props: WidgetStyle): JSX.Element;
     /** Panel only. Integer 0–100. Commits once at the end of the gesture. */
-    Slider(props: WidgetStyle & { id: string; label: string; value: number } & (
+    Slider(props: WidgetStyle & { id: string; label: string; value: number } & ({ bind?: "mediaProgress" | "mediaVolume"; target?: never } | { target: number; bind?: never }) & (
         { disabled?: boolean; onChange: (value: number) => void } |
         { disabled: true; onChange?: never }
     )): JSX.Element;
@@ -207,5 +258,5 @@ interface WidgetUI {
     Divider(props: WidgetStyle): JSX.Element;
     Icon(props: WidgetStyle & { name: WidgetIcon }): JSX.Element;
     /** Integer from 0 through 100. Omit or pass null to use data.percent. */
-    Progress(props: WidgetStyle & { value?: number | null }): JSX.Element;
+    Progress(props: WidgetStyle & { bind?: "mediaProgress"; value?: number | null }): JSX.Element;
 }

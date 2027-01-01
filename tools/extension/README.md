@@ -69,9 +69,11 @@ code .tmp/listen/Lattide.code-workspace
 
 ## 工程约定
 
+- [听见](examples/now-playing/index.tsx) 展示媒体绑定、封面与播放控制。[控制中心](examples/control-center/index.tsx) 展示按设备身份调音、搜索、切换页面和虚拟列表。[系统负载](examples/system-monitor/index.tsx) 使用 CPU 和内存采样绘图。三者都可用 `render`、`watch`、`pack` 验证。预览只提供模拟数据。
 - [默认模板](template/index.tsx) 提供一个时钟。查看[控制中心示例](examples/control-center/index.tsx)了解如何复用子组件、导入 TS 工具函数和读取参数。可直接运行 `./target/debug/lattide-ext preview tools/extension/examples/control-center`。
 - [命名面板](../../docs/tsx.md#命名面板与锚点)使用 Panel 根节点。render 和 watch 返回的 panels 列出当前名称和锚点，事件可以用 panel:名称 选择视图。
-- [manifest.toml](examples/control-center/manifest.toml) 必须指定小写域名形式的 ID、名称、语义化版本、整数 `api = 2` 及 `entry = "index.tsx"`。声明 `hover_popup = true` 可启用[悬停预览与点击固定](../../docs/tsx.md#悬停预览与点击固定)。可选的 `permissions` 数组接受 desktop、system、media、media_control（需 media）、media_volume（需 media 和 media_control）、feed、actions、storage，仅声明需求。可选的 `[[settings]]` 使用[组件参数](../../docs/widgets.md#组件设置)的字段和校验规则。用户授权、实例值和状态不能写入清单。
+- 包内图片在清单顶层使用 `assets = ["assets/art.png"]` 显式声明。只允许 PNG、JPEG，详见[主题与包内图片](../../docs/tsx.md#主题与包内图片)。
+- [manifest.toml](examples/control-center/manifest.toml) 必须指定小写域名形式的 ID、名称、语义化版本、整数 `api = 2` 及 `entry = "index.tsx"`。声明 `hover_popup = true` 可启用[悬停预览与点击固定](../../docs/tsx.md#悬停预览与点击固定)。可选的 `permissions` 数组接受 desktop、system、media、media_control（需 media）、media_volume（需 media 和 media_control）、feed、actions、storage，以及 [Windows 系统服务权限](../../docs/tsx.md#数据事件和权限)，仅声明需求。可选的 `[[settings]]` 使用[组件参数](../../docs/widgets.md#组件设置)的字段和校验规则。用户授权、实例值和状态不能写入清单。
 - 入口默认导出同步函数。预览传入 `surface`、`data`、`settings`、`state`、`event`、`button`、`slider`、`request` 和 `ui`。从 `ui` 解构 Row、Column、List、Label、Heading、Button、Divider、Icon、Progress、Cover、Slider。默认首帧只触发初始化与重绘。对三个视图分别返回合适内容。
 - 只支持包内相对静态导入，写明 .ts 或 .tsx。使用正斜杠，文件名由 ASCII 字母、数字、点、连字符与下划线组成，避免隐藏文件、系统保留名和大小写冲突。包内路径最多 180 字节、12 段，每段最多 80 字节。禁止目录链接、动态导入、require、import.meta 和外部依赖。
 - .lattide 是根目录直接含清单的 ZIP。打包仅收录清单、可选的 README.md 和从入口静态引用的 UTF-8 源码。请检查这些文件中是否有私人信息。安装拒绝额外条目。至多 128 个文件，单文件 128 KiB，解压合计 1 MiB，压缩包 2 MiB，编译结果 256 KiB。

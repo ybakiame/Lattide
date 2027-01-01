@@ -80,7 +80,7 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | 权限声明 | 允许访问的内容 |
 | --- | --- |
 | `desktop` | 当前工作区 `workspace`、窗口数 `windows`、活动窗口标题 `title` 和桌面快照 `desktop` |
-| `system` | `cpu`、`memory`、`volume` |
+| `system` | `cpu`、`memory`、`volume` 和最近的 `samples` 数值采样 |
 | `media` | 媒体显示文字 `data.media` 与当前播放器 `data.player` |
 | `media_control` | 通过手势控制当前播放器的播放、切歌与进度，需同时声明 `media` |
 | `media_volume` | 读取和调节当前播放器的应用音频会话音量，需同时声明 `media` 与 `media_control` |
@@ -119,9 +119,11 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 
 | 事件 | 触发条件 |
 | --- | --- |
+| `system` | 已授权 `system` 且 CPU、内存历史加入新样本 |
 | `services` | 已授权的系统设备快照变化，或本实例收到系统操作回执 |
 | `desktop` | 已授权 `desktop`，工作区列表、活动窗口布局、活动标题或暂停状态变化 |
 | `media` | 已授权 `media`，当前会话出现、消失，或曲目、播放状态、控制能力及本实例的动作回执改变 |
+| `media.info` | 与 `media` 使用相同事件名。进度、独立音量的数值变化只更新面板绑定，可用性变化会通知脚本 |
 | `visibility` | `data.panel` 在 `null`、`"popup"`、`"sidebar"` 之间变化 |
 | `tick` | 实例运行时的定时更新，可与其他订阅组合 |
 
@@ -129,7 +131,69 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 
 订阅只控制回调，不增加权限。自动事件、初始化、恢复与 `render` 均不能发起桌面或媒体动作。宿主可合并连续变化，按最新快照同步三个视图。需要按时间显示进度的顶栏可订阅 `tick`。
 
-[听见](../tools/extension/examples/now-playing/index.tsx) 在判断 `data.player` 是否为空之前调用 `subscribe("media", "visibility")`，因此能收到首个会话。面板展开时，媒体进度跨秒会触发只读 `render`。已授权的会话音量变化也会触发只读刷新，无需定时执行脚本。
+[听见](../tools/extension/examples/now-playing/index.tsx) 在判断 `data.player` 是否为空之前调用 `subscribe("media.info", "visibility")`，因此能收到首个会话。需要在脚本里自定义进度或音量文案时可订阅 `media`，面板展开后的进度跨秒和获权的独立音量变化就会触发只读 `render`。
+
+### 主题与包内图片
+
+面板文字和图标可设置 `tone`，可选 `text`、`muted`、`primary`、`success`、`warning`、`danger`、`cover`。背景角色 `fill` 支持 `panel`、`raised`、`inset`、`accent` 和 `cover`。语义角色与对应手动颜色互斥。`cover` 使用当前用户已授权的媒体封面颜色，无封面或灰阶封面时回退到主题强调色。`Badge` 和 `StatusDot` 的子文本说明状态，支持主色、成功、警告与危险四种强调。
+
+在 `manifest.toml` 顶层声明 `assets = ["assets/logo.png"]`。用 `<Image src="assets/logo.png" alt="电台标志" width={48} height={48} />` 显示图片。路径区分大小写，限 `assets/` 下的小写后缀 `.png`、`.jpg`、`.jpeg`。最多 8 张，每张不超过 128 KiB 和 1024 × 1024 像素，计入整个工程预算。原始文件随包分发，面板使用最长边 256 像素的缩略图。工作台仅预览图片。替换图片会改变工程摘要，需要重新检查并授权。脚本只能引用清单中的路径。
+
+### 自适应面板
+
+顶栏沿用单行布局。用 `surface === "bar"` 返回紧凑版本。下述布局属性和容器供弹窗与侧栏使用，编译后的首帧检查会拒绝不适用的表面。
+
+| 控件或属性 | 规则 |
+| --- | --- |
+| `Grid` | `columns` 指定 1–12 列，`minCell` 可设为 16–1024。测量内容宽度后扣除间距，自动减少列数 |
+| `Wrap` | 子项按宽度从左向右排列，放不下时换行 |
+| `Stack` | 首个子项参与测量，其余依次覆盖。可结合 `clip` 与 `radius` 裁剪 |
+| `Scroll` | 指定 `height`，内容滚动。普通面板已有外层滚动，局部限高时再使用 |
+| `width`、`height`、`minWidth`、`maxWidth` | 1–2048 逻辑点，`padding` 和 `margin` 为 0–48 |
+| `Row`、`Column`、`Wrap`、`List` | `align` 支持 start、center、end、stretch。`justify` 支持 start、center、end、between |
+
+`data.screen` 只提供所在屏幕的工作区宽高、缩放百分比、顶栏入口相对工作区左边的起止偏移、面板宽度、弹窗最大高度与侧栏高度。真实面板内容区还需扣除内边距，优先让网格按测量结果换行。逻辑尺寸无需再次乘缩放。预览提供模拟值。
+
+### 交互控件
+
+- `Switch` 使用 `id`、`label`、`checked` 和 `onChange`，支持 `disabled`。`Select` 和 `Segmented` 接收 `label`、`options`、`selected`、`onChange`。每项包含视图内唯一的 `id`、显示用的 `label` 和可选 `disabled`。允许同名选项。`Select filterable` 可以筛选。回调参数是选项 ID，选项消失时请传入 `null` 作为当前值。
+- `SearchField` 用 `label` 描述用途，直接子项使用 `rowKey`。它在面板内按行文字筛选，输入内容不会传给脚本或写入状态。筛选不会改变行的动作对象。
+- `Disclosure`、`Popover`、`Tooltip` 和 `Menu` 使用 `label` 与子节点。`Tooltip` 为内容提供提示，`Menu` 可嵌套子菜单和带唯一 ID 的文字按钮。Esc 从最内层关闭。`Disclosure` 展开状态只属于当前视图。
+- 选择、切换和菜单命令沿用按钮手势与单次动作额度。输入、悬停、展开、收起和脚本刷新不会获得动作权限。控件通过可访问名称向读屏工具描述用途。
+
+### 条件显示与动效
+
+`<Reveal visible={data.player != null}>…</Reveal>` 随只读条件或实例状态展开。`Disclosure` 自带触发按钮，展开状态留在当前视图。关闭时停止接收操作，过渡结束移除子内容。折叠只控制显示，所有子节点仍计入视图预算。涉及敏感信息时应在数据授权阶段过滤。
+
+宿主处理面板入场、展开和折叠、进度变化及键控列表重排。启用减少动效时直接显示终态。原生窗口失焦或锚点失效时直接关闭。脚本不接收逐帧回调。
+
+### 数值采样与图表
+
+[系统负载](../tools/extension/examples/system-monitor/index.tsx) 在清单中申请 `system`，顶栏调用 `subscribe("system")`。`data.samples` 按时间顺序包含最近至多 60 点，约每秒一点。`timeMs` 是 Unix 毫秒时间戳，`cpu`、`memory` 是整数百分比。无权访问时数组为空。首个 CPU 样本、读取失败或长时间中断处可能为 `null`。请保留缺测点，避免图中出现虚假的零值。
+
+```tsx
+const cpu = data.samples.map(point => point.cpu)
+if (surface === "bar") return <Sparkline label="CPU" points={cpu} />
+return <Column gap={8}>
+    <Gauge label="处理器" value={cpu.at(-1) ?? null} />
+    <LineChart label="CPU 使用率" points={cpu} />
+    <BarChart label="内存使用率" points={data.samples.map(p => p.memory)} />
+</Column>
+```
+
+`Sparkline` 在顶栏绘制最近 12 个点与最新读数。面板支持全部四种图表。`points` 接受至多 60 个 0–100 整数或 `null`，`Gauge` 用 `value` 接受单个读数。`label` 必填，宿主把名称与最新百分比或“暂无数据”一起提供给读屏工具。
+
+### 系统服务虚拟列表
+
+`<VirtualList model="audio" label="设备和应用" height={260} filterable />` 按类型分组，可筛选并选中条目。`model` 支持 `audio`、`network`、`bluetooth`、`power`，需要对应读取权限。`height` 为 120–960 逻辑点。工作台只使用模拟服务。真实列表在面板进程按需订阅本地服务，按稳定键渲染可见区与预取区。查询、选择与滚动锚点属于面板，列表本身不发系统命令。
+
+脚本收到的 `data.services` 每个域最多 64 条，截断时完整就绪状态改为 `partial`。需要自定义按钮和滑块的少量行可用 `List keyed`。完整浏览系统条目使用 `VirtualList`，无需将每一行构造成脚本节点。
+
+### 面板读数和列表身份
+
+- 弹窗和侧栏的 `Slider`、`Progress` 可用 `bind="mediaProgress"`。`Slider` 还支持 `mediaVolume`。`Label` 和 `Heading` 支持 `mediaTime`、`mediaVolumeText`。同时传入初值供编辑器和命令行预览。运行时宿主从本实例已获权的快照更新这些读数。时间线缺失时建议隐藏进度控件，独立音量缺失时禁用滑块。
+- `List keyed` 的直接子节点均需 `rowKey`。用字母开头的短标识，如 `"app-" + session.id`，只在同一列表内唯一。控件 `id` 仍需在视图内唯一。保持键稳定可以让焦点和拖动跟随行移动。目标被移除时取消手势。
+- 设备音量滑块传 `target={session.id}`，右侧自带百分比读数。宿主核对目标、权限和提交值。此属性与 `bind` 互斥。组件示例见[设备速览](../tools/extension/examples/device-panel/index.tsx)。
 
 ### 工作区和活动窗口
 
@@ -212,6 +276,6 @@ export default function Widget({ ui, surface, togglePanel, data }: WidgetContext
 
 编译器 `lattide-ext` 与宿主 `lattide-tsx` 放在应用程序旁。每个运行实例有独立宿主。脚本接口不提供文件、网络、启动程序或异步任务。进程使用当前用户身份运行，没有额外的 Windows 权限沙箱。
 
-普通脚本和扩展合计最多同时启用 8 个。工程最多 128 个文件，单文件 128 KiB，合计 1 MiB，编译结果最多 256 KiB。每个视图最多 6 层、128 个节点，三视图合计最多 64 KiB。单次 JavaScript 执行预算为 100 毫秒，堆上限 4 MiB，栈上限 256 KiB，状态上限 4 KiB。
+普通脚本和扩展合计最多同时启用 8 个。工程最多 128 个文件，单文件 128 KiB，合计 1 MiB，编译结果最多 256 KiB。每个视图最多 6 层、128 个节点，三视图合计最多 64 KiB。单次 JavaScript 执行预算为 100 毫秒，堆上限 4 MiB，TSX 宿主栈上限 512 KiB，状态上限 4 KiB。组件辅助函数的调用深度与输出节点层数分别受限。普通脚本的栈上限仍为 256 KiB。
 
 工作台运行预览期间，修改模块会先检查新版本首帧。工程 ID、版本和权限不变时沿用预览状态。编译失败或首帧报错时保留上一次可用的画面。停止预览可清空模拟状态。桌面端在权限和来源授权不变时，等候新版本首帧通过检查再切换。撤销授权会停止实例。文件校验失败时，从可信工程重新导入并核对权限。
