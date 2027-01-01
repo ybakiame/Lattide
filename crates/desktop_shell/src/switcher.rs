@@ -68,6 +68,65 @@ impl DockPosition {
     }
 }
 
+#[cfg(any(windows, test))]
+pub(crate) fn screen_info(
+    [_, _, width, height]: [i32; 4],
+    dpi: i32,
+    [start, end]: [i32; 2],
+    bar_bottom: i32,
+    id: lattide_config::WidgetId,
+    settings: PanelSettings,
+) -> lattide_config::widget_data::ScreenInfo {
+    let dpi = dpi.max(1) as u32;
+    let points = |v: i32| ((v.max(0) as f32) * 96. / dpi as f32).round() as u32;
+    let anchor = Anchor::from_pixels(
+        start,
+        PanelAnchor::Start,
+        bar_bottom,
+        [0, 0, width, height],
+        dpi,
+    );
+    let panel = Panel::Custom(id, false);
+    let bounds = |position| anchor.map_or([0.; 4], |a| a.place(panel, position, settings));
+    let popup = bounds(DockPosition::Anchor);
+    lattide_config::widget_data::ScreenInfo {
+        width: points(width),
+        height: points(height),
+        scale_percent: (dpi * 100 + 48) / 96,
+        anchor_start: points(start.min(width)),
+        anchor_end: points(end.min(width)),
+        panel_width: popup[2].floor() as u32,
+        popup_max_height: popup[3].floor() as u32,
+        sidebar_height: bounds(DockPosition::Right)[3].floor() as u32,
+    }
+}
+
+#[test]
+fn screen_info_is_local_and_scales_exactly_once() {
+    let id = lattide_config::WidgetId::parse("player").unwrap();
+    let info = |k| {
+        screen_info(
+            [-1200, 99, 320 * k, 400 * k],
+            96 * k,
+            [100 * k, 200 * k],
+            36 * k,
+            id,
+            PanelSettings::default(),
+        )
+    };
+    let a = info(1);
+    assert_eq!(a.panel_width, 304);
+    assert_eq!(a.popup_max_height, 348);
+    assert_eq!(a.anchor_start, 100);
+    assert_eq!(
+        info(3),
+        lattide_config::widget_data::ScreenInfo {
+            scale_percent: 300,
+            ..a
+        }
+    );
+}
+
 impl Anchor {
     #[cfg(any(windows, test))]
     pub(crate) fn from_pixels(

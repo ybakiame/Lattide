@@ -11,6 +11,7 @@ use windows_sys::Win32::{
 #[derive(Default)]
 pub(super) struct Meter {
     last: Option<Instant>,
+    pub history: crate::widget::history::History,
     previous: Option<(u64, u64)>,
     cpu: String,
     memory: String,
@@ -31,7 +32,9 @@ fn cpu_ticks() -> Option<(u64, u64)> {
 fn percentage(old: (u64, u64), new: (u64, u64)) -> Option<u64> {
     let total = new.0.checked_sub(old.0)?;
     let idle = new.1.checked_sub(old.1)?;
-    (total > 0).then(|| (total.saturating_sub(idle) * 100 + total / 2) / total)
+    (total > 0 && idle <= total).then(|| {
+        ((u128::from(total - idle) * 100 + u128::from(total) / 2) / u128::from(total)) as u64
+    })
 }
 
 impl Meter {
@@ -47,6 +50,13 @@ impl Meter {
             .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
         {
             self.last = Some(Instant::now());
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            if self.history.interrupted(at) {
+                self.previous = None;
+            }
             let usage = if cpu {
                 let now = cpu_ticks();
                 let value = self.previous.zip(now).and_then(|(a, b)| percentage(a, b));
@@ -61,11 +71,12 @@ impl Meter {
                 dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as _,
                 ..Default::default()
             };
-            self.memory = if memory && unsafe { GlobalMemoryStatusEx(&mut info) } != 0 {
-                format!("内存 {}%", info.dwMemoryLoad)
-            } else {
-                "内存 —".into()
-            };
+            let load = (memory
+                && unsafe { GlobalMemoryStatusEx(&mut info) } != 0
+                && info.dwMemoryLoad <= 100)
+                .then_some(info.dwMemoryLoad as u8);
+            self.memory = load.map_or_else(|| "内存 —".into(), |v| format!("内存 {v}%"));
+            self.history.push(at, usage.map(|v| v as u8), load);
         }
         (self.cpu.clone(), self.memory.clone())
     }
@@ -77,4 +88,5 @@ fn cpu_samples() {
     assert_eq!(percentage((10, 5), (10, 5)), None);
     assert_eq!(percentage((10, 5), (1, 0)), None);
     assert_eq!(percentage((10, 5), (20, 15)), Some(0));
+    assert_eq!(percentage((10, 5), (20, 16)), None);
 }

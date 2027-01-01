@@ -1,5 +1,12 @@
 //! Shared transport for the authoring preview and the desktop. Compiling is
 //! also out of process. Only a validated first frame can replace a live view.
+mod binding;
+/// Asset drafts use a private, validated project directory. The compiler
+/// protocol never needs to carry image data.
+pub enum Draft {
+    Sources(String),
+    Folder(tempfile::TempDir),
+}
 use super::Data;
 use lattide_config::services::{Command as ServiceCommand, Receipt, Snapshot};
 use lattide_config::widget_data::{MediaCommand, Subscriptions};
@@ -68,9 +75,15 @@ impl Frame {
     /// keep the media reader alive, including while artwork is pending.
     pub fn cover_generation(&self, pinned: bool, filtered: &Data) -> Option<u64> {
         fn has_cover(nodes: &[WidgetNode]) -> bool {
-            nodes
-                .iter()
-                .any(|n| n.kind == lattide_config::NodeKind::Cover || has_cover(&n.children))
+            nodes.iter().any(|n| {
+                if n.visible == Some(false) {
+                    return false;
+                }
+                n.kind == lattide_config::NodeKind::Cover
+                    || n.fill == Some(lattide_config::WidgetFill::Cover)
+                    || n.tone == Some(lattide_config::WidgetTone::Cover)
+                    || has_cover(&n.children)
+            })
         }
         let generation = filtered.player.as_ref()?.generation;
         (generation != 0 && self.generation == generation && has_cover(self.panel(pinned)))
@@ -79,13 +92,13 @@ impl Frame {
     /// Invalidate delayed ordinal clicks on repin, control changes or player replacement.
     /// Progress-only updates leave the token intact.
     pub fn button_token(&self, pinned: bool) -> usize {
-        self.panel_token(pinned, self.generation)
+        self.panel_token(pinned, self.generation, false)
     }
     #[cfg(any(windows, test))]
     pub fn mount_token(&self, pinned: bool) -> usize {
-        self.panel_token(pinned, self.control_group)
+        self.panel_token(pinned, self.control_group, true)
     }
-    fn panel_token(&self, pinned: bool, identity: u64) -> usize {
+    fn panel_token(&self, pinned: bool, identity: u64, mount: bool) -> usize {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         let panel = if pinned && !self.sidebar.is_empty() || self.popup.is_empty() {
@@ -93,15 +106,36 @@ impl Frame {
         } else {
             self.panels.popup
         };
+        // Actions always use the complete ordered token. Only keyed views
+        // can reconcile changing routes inside the existing native mount.
+        if mount
+            && WidgetNode::of_kind(self.panel(pinned), lattide_config::NodeKind::List)
+                .iter()
+                .any(|n| n.keyed)
+        {
+            (identity, pinned, panel.map(|p| p.id), "keyed").hash(&mut hash);
+            return hash.finish() as usize & (usize::MAX >> 16);
+        }
         (identity, pinned, panel.map(|p| p.id), &self.service_keys).hash(&mut hash);
+        if !mount {
+            for node in WidgetNode::of_kind(self.panel(pinned), lattide_config::NodeKind::Reveal) {
+                node.visible.hash(&mut hash);
+            }
+        }
         for node in WidgetNode::buttons(self.panel(pinned)) {
-            (node.id, node.action.key()).hash(&mut hash);
+            (
+                node.id,
+                node.action.key(),
+                node.disabled,
+                node.checked.filter(|_| !mount),
+            )
+                .hash(&mut hash);
             if node.id.is_none() {
                 (&node.text, &node.icon).hash(&mut hash);
             }
         }
         for node in WidgetNode::of_kind(self.panel(pinned), lattide_config::NodeKind::Slider) {
-            (node.id, node.disabled).hash(&mut hash);
+            (node.id, node.disabled, node.target, node.bind).hash(&mut hash);
         }
         hash.finish() as usize & (usize::MAX >> 16)
     }
@@ -129,6 +163,9 @@ impl Frame {
             .is_some_and(|v| serde_json::to_vec(v).map_or(true, |s| s.len() > 4096))
         {
             return Err(Diagnostic::new("状态超限"));
+        }
+        if WidgetNode::panel_only(&self.bar) {
+            return Err(Diagnostic::new("顶栏含面板专用控件"));
         }
         for nodes in [&self.bar, &self.popup, &self.sidebar] {
             lattide_config::validate_widget_nodes(nodes).map_err(Diagnostic::new)?;
@@ -185,13 +222,20 @@ struct Permit {
     media: bool,
     volume: bool,
     slider: Option<u8>,
+    slider_target: Option<u32>,
+    slider_binding: Option<lattide_config::WidgetBinding>,
     generation: u64,
     control_group: u64,
 }
 fn service_keys(data: &Data) -> Vec<u32> {
     data.services
         .iter()
-        .flat_map(|s| s.items.iter().map(|i| i.id))
+        .flat_map(|s| {
+            s.items
+                .iter()
+                .take(lattide_config::services::SCRIPT_ROWS)
+                .map(|i| i.id)
+        })
         .collect()
 }
 impl Permit {
@@ -208,6 +252,8 @@ impl Permit {
             actions: allow && p.permissions.contains(&Permission::Actions),
             volume: p.permissions.contains(&Permission::MediaVolume),
             slider: None,
+            slider_target: None,
+            slider_binding: None,
             media: allow
                 && generation != 0
                 && p.permissions.contains(&Permission::Media)
@@ -232,6 +278,8 @@ impl Permit {
         f.service_command = f.service_command.filter(|cmd| {
             !conflict
                 && cmd.percent() == self.slider
+                && self.slider_binding.is_none()
+                && self.slider_target.is_none_or(|id| cmd.target() == Some(id))
                 && cmd.allowed(&self.service_permissions)
                 && self.services.iter().any(|s| s.supports(*cmd))
         });
@@ -239,9 +287,22 @@ impl Permit {
             f.action = None;
         }
         if !self.media
+            || self.slider_target.is_some()
             || conflict
             || f.media_command.is_some_and(|cmd| {
                 cmd.percent() != self.slider
+                    || self.slider_binding.is_some_and(|b| {
+                        !matches!(
+                            (b, cmd),
+                            (
+                                lattide_config::WidgetBinding::MediaProgress,
+                                MediaCommand::Seek(_)
+                            ) | (
+                                lattide_config::WidgetBinding::MediaVolume,
+                                MediaCommand::Volume(_)
+                            )
+                        )
+                    })
                     || matches!(cmd, MediaCommand::Volume(_)) && !self.volume
             })
         {
@@ -263,6 +324,8 @@ struct SliderChange {
 }
 
 struct Input<'a> {
+    slider_target: Option<u32>,
+    slider_binding: Option<lattide_config::WidgetBinding>,
     event: &'a str,
     surface: &'a str,
     button: u16,
@@ -275,6 +338,8 @@ struct Input<'a> {
 impl<'a> Input<'a> {
     fn refresh(event: &'a str) -> Self {
         Self {
+            slider_target: None,
+            slider_binding: None,
             event,
             surface: "bar",
             button: 0,
@@ -422,7 +487,7 @@ impl Worker {
     fn new(
         p: &ExtensionRef,
         check: bool,
-        draft: Option<String>,
+        draft: Option<Draft>,
         wake: Option<Wake>,
     ) -> Result<Self, Diagnostic> {
         let (send, requests) = mpsc::sync_channel(8);
@@ -467,6 +532,8 @@ impl Worker {
     }
     fn submit(&self, p: &ExtensionRef, d: &Data, input: Input<'_>) -> bool {
         let Input {
+            slider_target,
+            slider_binding,
             event,
             surface,
             button,
@@ -492,6 +559,8 @@ impl Worker {
                         | "scroll_down"
                 ),
         );
+        permit.slider_target = slider_target;
+        permit.slider_binding = slider_binding;
         permit.slider = slider.as_ref().map(|s| s.value);
         let msg = serde_json::json!({"data":filtered,"settings":d.settings,"event":event,"surface":surface,"button":button,"buttonId":button_id,"expectedPanel":expected_panel,"slider":slider,"capture":self.capture,"restore":restore});
         self.send.try_send((msg.to_string(), permit)).is_ok()
@@ -513,9 +582,12 @@ pub struct Runtime {
     last_generation: u64,
     last_desktop: Option<lattide_config::widget_data::DesktopInfo>,
     last_title: String,
+    last_sample: Option<lattide_config::widget_data::SystemSample>,
+    last_screen: lattide_config::widget_data::ScreenInfo,
     last_services: Vec<Snapshot>,
     last_receipt: Option<Receipt>,
     last_result: Option<lattide_config::widget_data::MediaResult>,
+    last_availability: (bool, bool),
     last_progress: Option<(Option<u64>, Option<u8>)>,
     panel: Option<String>,
     restore: Option<Checkpoint>,
@@ -523,6 +595,14 @@ pub struct Runtime {
 }
 fn generation(data: &Data) -> u64 {
     data.player.as_ref().map_or(0, |p| p.generation)
+}
+fn availability(data: &Data, permissions: &[Permission]) -> (bool, bool) {
+    data.player.as_ref().map_or((false, false), |p| {
+        (
+            p.position_ms.is_some() && p.duration_ms.is_some_and(|d| d > 0),
+            permissions.contains(&Permission::MediaVolume) && p.volume.is_some(),
+        )
+    })
 }
 fn progress_sample(data: &Data) -> Option<(Option<u64>, Option<u8>)> {
     let t = data.player.as_ref()?;
@@ -564,13 +644,7 @@ impl Runtime {
     pub fn load(&mut self, p: &ExtensionRef, data: &Data, check: bool) {
         self.load_draft(p, data, check, None)
     }
-    pub fn load_draft(
-        &mut self,
-        p: &ExtensionRef,
-        data: &Data,
-        check: bool,
-        draft: Option<String>,
-    ) {
+    pub fn load_draft(&mut self, p: &ExtensionRef, data: &Data, check: bool, draft: Option<Draft>) {
         // Revoke the old instance before its previous grants can leak.
         if self
             .project
@@ -603,6 +677,8 @@ impl Runtime {
         match Worker::new(p, check, draft, self.wake.clone()) {
             Ok(worker) => {
                 if !check {
+                    self.last_sample = data.samples.last().copied();
+                    self.last_screen = data.screen;
                     self.settings.clone_from(&data.settings);
                     self.toggled = data.state;
                     self.last_generation = generation(data);
@@ -612,6 +688,7 @@ impl Runtime {
                     self.last_receipt = data.service_result;
                     self.last_result = data.media_result;
                     self.last_progress = progress_sample(data);
+                    self.last_availability = availability(data, &p.permissions);
                     self.panel.clone_from(&data.panel);
                     let mut first = Input::refresh("init");
                     if let Some(state) = self.restore.clone() {
@@ -632,7 +709,6 @@ impl Runtime {
             }
             if allow
                 && !data.preview
-                && !data.services.is_empty()
                 && self
                     .frame
                     .as_ref()
@@ -666,6 +742,8 @@ impl Runtime {
                         surface,
                         allow,
                         slider: Some(SliderChange { id, value }),
+                        slider_target: node.target,
+                        slider_binding: node.bind,
                         ..Input::refresh("slider")
                     };
                 } else {
@@ -682,6 +760,9 @@ impl Runtime {
                     let Some(node) = buttons.get(index) else {
                         return;
                     };
+                    if node.disabled {
+                        return;
+                    }
                     input.button_id = node.id;
                 }
                 input.expected_panel = match surface {
@@ -777,7 +858,9 @@ impl Runtime {
                 && (self.last_desktop != data.desktop || self.last_title != data.title);
             let changed = media
                 && (self.last_generation != generation(data)
-                    || self.last_result != data.media_result);
+                    || self.last_result != data.media_result
+                    || (subs.media_info
+                        && self.last_availability != availability(data, &p.permissions)));
             let updated = progress_sample(data);
             let volume_changed = p.permissions.contains(&Permission::MediaVolume)
                 && self.last_progress.and_then(|(_, v)| v) != updated.and_then(|(_, v)| v);
@@ -792,14 +875,20 @@ impl Runtime {
                 self.last_services != data.services || self.last_receipt != data.service_result;
             let event = if service_changed && subs.services {
                 Some("services")
-            } else if changed && subs.media {
+            } else if changed && (subs.media || subs.media_info) {
                 Some("media")
             } else if visibility && subs.visibility {
                 Some("visibility")
             } else if desktop_changed {
                 Some("desktop")
+            } else if subs.system
+                && p.permissions.contains(&Permission::System)
+                && self.last_sample != data.samples.last().copied()
+            {
+                Some("system")
             } else if (service_changed && selection.is_none())
                 || self.toggled != data.state
+                || self.last_screen != data.screen
                 || self.settings != data.settings
                 || progress
                 || (changed
@@ -818,6 +907,9 @@ impl Runtime {
             if let Some(event) = event
                 && worker.submit(p, data, Input::refresh(event))
             {
+                if event == "system" || !subs.system {
+                    self.last_sample = data.samples.last().copied();
+                }
                 if event == "tick" {
                     self.tick = Some(Instant::now());
                 }
@@ -832,11 +924,13 @@ impl Runtime {
                     self.last_desktop.clone_from(&data.desktop);
                     self.last_title.clone_from(&data.title);
                 }
-                if event != "services" || !subs.media {
+                if event != "services" || !(subs.media || subs.media_info) {
                     self.last_result = data.media_result;
                     self.last_generation = generation(data);
                     self.last_progress = progress_sample(data);
+                    self.last_availability = availability(data, &p.permissions);
                 }
+                self.last_screen = data.screen;
                 self.settings.clone_from(&data.settings);
                 self.toggled = data.state;
             }
@@ -879,6 +973,109 @@ mod tests {
         assert!(!permits(&p, &data, Level(3, 101), Some(101), true));
         data.preview = true;
         assert!(!permits(&p, &data, Output(2), None, true));
+    }
+
+    #[test]
+    fn a_bound_level_cannot_be_substituted_by_another_live_target() {
+        use ServiceCommand::Level;
+        let mut data = Data::sample("demo");
+        data.preview = false;
+        let p = ExtensionRef {
+            permissions: vec![Permission::Audio, Permission::AudioControl],
+            ..Default::default()
+        };
+        for id in [3, 4] {
+            let mut permit = Permit::for_input(&p, &filtered(&p, &data), true);
+            permit.slider_target = Some(3);
+            permit.slider = Some(55);
+            let mut frame = Frame {
+                service_command: Some(Level(id, 55)),
+                ..Default::default()
+            };
+            permit.apply(&mut frame);
+            assert_eq!(frame.service_command.is_some(), id == 3);
+        }
+    }
+
+    #[test]
+    fn keyed_reorder_preserves_mount_but_expires_pending_ordinals() {
+        let mut f = Frame {
+            service_keys: vec![3, 4],
+            popup: serde_json::from_str(
+                r#"[{"kind":"list","keyed":true,"children":[
+            {"rowKey":"a","kind":"slider","id":"a","target":3,"value":35,"text":"same"},
+            {"rowKey":"b","kind":"slider","id":"b","target":4,"value":35,"text":"same"}
+        ]}]"#,
+            )
+            .unwrap(),
+            ..Default::default()
+        };
+        f.validate().unwrap();
+        let mount = f.mount_token(false);
+        let press = f.button_token(false);
+        f.popup[0].children.reverse();
+        f.service_keys.reverse();
+        assert_eq!(f.mount_token(false), mount);
+        assert_ne!(f.button_token(false), press);
+        assert_eq!(
+            f.slider_change("popup", slider_input(2, 40))
+                .unwrap()
+                .0
+                .target,
+            Some(3)
+        );
+        f.popup[0].children.pop();
+        assert!(f.slider_change("popup", slider_input(2, 40)).is_none());
+    }
+
+    #[test]
+    fn media_info_never_sends_pure_progress_or_volume_updates_to_js() {
+        let (send, incoming) = mpsc::sync_channel(1);
+        let (_out, replies) = mpsc::sync_channel(1);
+        let mut data = Data::sample("demo");
+        data.panel = Some("popup".into());
+        let p = ExtensionRef {
+            permissions: vec![Permission::Media, Permission::MediaVolume],
+            ..Default::default()
+        };
+        let mut runtime = Runtime {
+            project: Some(p.clone()),
+            live_project: Some(p.clone()),
+            live: Some(Worker {
+                capture: false,
+                draft: false,
+                send,
+                replies,
+                stop: Default::default(),
+            }),
+            frame: Some(Frame {
+                subscriptions: Some(Subscriptions {
+                    media_info: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            last_generation: generation(&data),
+            last_availability: availability(&data, &p.permissions),
+            last_progress: progress_sample(&data),
+            ..Default::default()
+        };
+        for second in 1..61 {
+            let player = data.player.as_mut().unwrap();
+            player.position_ms = Some(second * 1000);
+            player.volume = Some(second as u8);
+            runtime.poll(&data);
+            assert!(incoming.try_recv().is_err());
+        }
+        data.player.as_mut().unwrap().volume = None;
+        runtime.poll(&data);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&incoming.try_recv().unwrap().0).unwrap()["event"],
+            "media"
+        );
+        data.player.as_mut().unwrap().generation += 1;
+        runtime.poll(&data);
+        assert!(incoming.try_recv().is_ok());
     }
 
     #[test]
@@ -1023,6 +1220,8 @@ mod tests {
             frame: Some(Frame {
                 subscriptions: Some(Subscriptions {
                     media: true,
+                    media_info: false,
+                    system: false,
                     visibility: true,
                     desktop: true,
                     services: false,
@@ -1093,6 +1292,24 @@ mod tests {
         assert_eq!(next()["event"], "services");
         runtime.poll(&data);
         assert_eq!(next()["event"], "media");
+        runtime
+            .frame
+            .as_mut()
+            .unwrap()
+            .subscriptions
+            .as_mut()
+            .unwrap()
+            .system = true;
+        data.samples.last_mut().unwrap().time_ms += 1000;
+        runtime.poll(&data);
+        assert!(incoming.try_recv().is_err());
+        let project = runtime.project.as_mut().unwrap();
+        project.permissions.push(Permission::System);
+        runtime.live_project = Some(project.clone());
+        runtime.poll(&data);
+        let update = next();
+        assert_eq!(update["event"], "system");
+        assert_eq!(update["data"]["samples"].as_array().unwrap().len(), 60);
         runtime.poll(&data);
         assert!(incoming.try_recv().is_err());
     }

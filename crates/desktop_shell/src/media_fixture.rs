@@ -206,7 +206,9 @@ fn roundtrip() -> windows::core::Result<()> {
             ..Default::default()
         },
         false,
-        Some(serde_json::to_string(&files).unwrap()),
+        Some(crate::widget::tsx::Draft::Sources(
+            serde_json::to_string(&files).unwrap(),
+        )),
     );
     send(&mut runtime, &t, 1, Button::Previous);
     send(&mut runtime, &t, 3, Button::Next);
@@ -401,8 +403,9 @@ fn roundtrip() -> windows::core::Result<()> {
             };
             assert!(rt.poll(&data).is_empty());
             let frame = rt.frame.as_ref().unwrap();
-            assert_eq!(frame.popup, frame.sidebar);
-            let rows = &frame.popup[0].children;
+            let popup = frame.panel_snapshot(false, &data);
+            assert_eq!(popup, frame.panel_snapshot(true, &data));
+            let rows = &popup[0].children;
             if rows[1].children[0]
                 .value
                 .is_some_and(|v| (50..=53).contains(&v))
@@ -569,7 +572,9 @@ fn roundtrip() -> windows::core::Result<()> {
         &reference,
         &empty,
         false,
-        Some(serde_json::to_string(&files).unwrap()),
+        Some(crate::widget::tsx::Draft::Sources(
+            serde_json::to_string(&files).unwrap(),
+        )),
     );
     restored.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(resumed.poll(&empty).is_empty());

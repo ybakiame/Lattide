@@ -16,22 +16,24 @@ use std::{
 struct Build {
     extension: ExtensionRef,
     module: String,
+    assets: Vec<String>,
 }
 
 pub(super) fn compile(
     reference: &ExtensionRef,
-    draft: Option<String>,
+    draft: Option<super::tsx::Draft>,
     stop: &AtomicBool,
 ) -> Result<String, Diagnostic> {
     let exe = std::env::current_exe()
         .map_err(Diagnostic::new)?
         .with_file_name(format!("lattide-ext{}", std::env::consts::EXE_SUFFIX));
-    let path = if draft.is_some() {
-        "-".into()
-    } else {
-        reference
+    use super::tsx::Draft;
+    let path = match &draft {
+        Some(Draft::Sources(_)) => "-".into(),
+        Some(Draft::Folder(folder)) => folder.path().to_owned(),
+        None => reference
             .directory(&lattide_config::path())
-            .map_err(Diagnostic::new)?
+            .map_err(Diagnostic::new)?,
     };
     let mut command = Command::new(exe);
     #[cfg(windows)]
@@ -55,7 +57,7 @@ pub(super) fn compile(
     std::thread::Builder::new()
         .name("extension-build".into())
         .spawn(move || {
-            if let Some(src) = draft {
+            if let Some(Draft::Sources(ref src)) = draft {
                 let _ = input.write_all(src.as_bytes());
             }
             drop(input);
@@ -83,5 +85,5 @@ pub(super) fn compile(
     if &built.extension != reference || built.module.len() > 256 * 1024 {
         return Err(Diagnostic::new("扩展内容或权限已改变，请重新检查并授权"));
     }
-    Ok(serde_json::json!({"module":built.module}).to_string())
+    Ok(serde_json::json!({"module":built.module,"assets":built.assets}).to_string())
 }

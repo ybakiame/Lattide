@@ -433,7 +433,7 @@ impl Bar {
             },
         };
         // Custom widget bindings always receive unformatted source data.
-        self.update_custom(config, &mut m, t, &hidden, layout);
+        self.update_custom(config, &mut m, t, &hidden, layout, (area, dpi));
         m.clock = builtin::clock(
             config,
             [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond],
@@ -696,7 +696,31 @@ fn paint(dc: HDC, m: &Model) {
                             l,
                             r,
                             colors.text,
-                            |s, l, r, fg| label(s, l, r, gdi(fg)),
+                            |s, l, r, fg, points| {
+                                // Reserve the reading on narrow slots. Paint compact bars
+                                // directly so missing samples never depend on font fallback.
+                                let count = points.len() as i32;
+                                let width = (r - l - h * 2).min(h * 2);
+                                if count == 0 || width < count * 2 {
+                                    label(s, l, r, gdi(fg));
+                                    return;
+                                }
+                                let brush = CreateSolidBrush(gdi(fg));
+                                let bottom = h * 4 / 5;
+                                for (i, point) in points.iter().enumerate() {
+                                    let Some(value) = point else { continue };
+                                    let i = i as i32;
+                                    let rect = RECT {
+                                        left: l + width * i / count,
+                                        right: l + width * (i + 1) / count - 1,
+                                        top: bottom - (i32::from(*value) * h * 3 / 500).max(1),
+                                        bottom,
+                                    };
+                                    FillRect(dc, &rect, brush);
+                                }
+                                DeleteObject(brush);
+                                label(s, l + width, r, gdi(fg));
+                            },
                             |l, r, bg, radius| panel(l, r, 3, bg, radius),
                         );
                     } else if let Some(s) = m.custom.get(&id) {

@@ -130,7 +130,7 @@ impl Instance {
                     percent: self.data.percent,
                     ..Default::default()
                 },
-                nodes: Some(frame.panel(pinned).to_vec()),
+                nodes: Some(frame.panel_snapshot(pinned, &self.data)),
             })
         } else {
             Some(PanelData {
@@ -442,6 +442,7 @@ impl Bar {
         time: SYSTEMTIME,
         hidden: &[Widget],
         layout: &lattide_control::Layout,
+        (area, dpi): ([i32; 4], i32),
     ) {
         let mut active = Vec::new();
         for widget in m
@@ -478,7 +479,21 @@ impl Bar {
         let mut desktop = None;
         for w in active {
             let sample = self.feeds.get(w.source);
+            let slot = m
+                .slots
+                .iter()
+                .find(|slot| slot.widget == Widget::Custom(w.id));
+            let inset = margin(config);
+            let anchor = slot.map_or([0, 0], |s| [s.left + inset, s.right + inset]);
             let data = Data {
+                screen: crate::switcher::screen_info(
+                    area,
+                    dpi,
+                    anchor,
+                    height(dpi) + inset,
+                    w.id,
+                    config.panels,
+                ),
                 name: w.name.clone(),
                 panel: self.visible_panel(w.id),
                 settings: w.resolved_settings(),
@@ -504,6 +519,16 @@ impl Bar {
                 clock: m.clock.clone(),
                 time: format!("{}:{:02}", m.clock, time.wSecond),
                 date: format!("{:04}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay),
+                samples: if config.external_enabled
+                    && w.script_enabled
+                    && w.extension
+                        .as_ref()
+                        .is_some_and(|p| p.permissions.contains(&Permission::System))
+                {
+                    self.meter.history.samples().to_vec()
+                } else {
+                    vec![]
+                },
                 cpu: m.cpu.clone(),
                 memory: m.memory.clone(),
                 volume: m.volume.clone(),

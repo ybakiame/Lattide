@@ -10,9 +10,22 @@ struct Span {
     button: Option<u16>,
     style: WidgetStyle,
     units: i32,
+    trend: Vec<Option<u8>>,
 }
 fn glyph(name: &str) -> &'static str {
     match name {
+        "wifi" => "◔",
+        "bluetooth" => "ᛒ",
+        "speaker" => "◖",
+        "headphones" => "Ω",
+        "mic" => "♩",
+        "volume-x" => "×",
+        "search" => "⚲",
+        "chevron-down" => "⌄",
+        "chevron-right" => "›",
+        "refresh-cw" => "↻",
+        "power" => "⏻",
+        "ellipsis" => "…",
         "clock" => "◷",
         "calendar" => "▦",
         "cpu" => "▣",
@@ -67,6 +80,15 @@ impl BarView {
                     .as_deref()
                     .map_or_else(|| node.text.clone(), |name| glyph(name).to_owned()),
                 Divider => "│".to_owned(),
+                Chart => {
+                    let last = node
+                        .points
+                        .last()
+                        .copied()
+                        .flatten()
+                        .map_or_else(|| "—".into(), |n| format!("{n}%"));
+                    format!("{} {last}", node.text)
+                }
                 Progress => node
                     .text
                     .parse::<u8>()
@@ -87,11 +109,13 @@ impl BarView {
             } else {
                 None
             };
+            let trend = node.points[node.points.len().saturating_sub(12)..].to_vec();
             self.0.push(Span {
+                trend,
                 label,
                 style,
                 button,
-                units,
+                units: units + if node.kind == Chart { 12 } else { 0 },
             });
         }
     }
@@ -117,7 +141,7 @@ impl BarView {
         l: i32,
         r: i32,
         text: u32,
-        label: impl Fn(&str, i32, i32, u32),
+        label: impl Fn(&str, i32, i32, u32, &[Option<u8>]),
         panel: impl Fn(i32, i32, u32, i32),
     ) {
         let rgb = |s: &str| u32::from_str_radix(s.strip_prefix('#')?, 16).ok();
@@ -137,6 +161,7 @@ impl BarView {
                     .as_deref()
                     .and_then(rgb)
                     .unwrap_or(text),
+                &span.trend,
             );
         }
     }

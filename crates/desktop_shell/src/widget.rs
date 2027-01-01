@@ -2,6 +2,8 @@
 pub(crate) mod builtin;
 mod compile;
 pub mod cover;
+#[cfg(any(test, windows))]
+pub(crate) mod history;
 #[cfg(any(windows, test))]
 pub mod state;
 pub mod tsx;
