@@ -1,11 +1,11 @@
 //! Portable presentation only. Never serialize a Config or a widget instance here.
 use crate::{
     Appearance, Center, Config, ExtensionRef, MAX_SHARE_BYTES, MAX_WIDGETS, PanelSettings,
-    TabSettings, Theme, ThemeColors, TitleAction, Widget, WidgetStyle, WorkspaceLayout, Zone,
-    layout,
+    TabSettings, Theme, ThemeColors, TitleAction, Widget, WidgetId, WidgetStyle, WorkspaceLayout,
+    Zone, layout,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,7 +72,37 @@ enum Target {
     Extension { id: String, revision: String },
 }
 
+/// Receiver choices never become part of the portable file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PresetPart {
+    Theme,
+    Interface,
+    Panels,
+    Spacing,
+    Columns,
+    Workspaces,
+    Tabs,
+    Bar,
+}
+
+#[derive(Default, Clone, PartialEq, Eq)]
+pub struct PresetSelection {
+    pub excluded: BTreeSet<PresetPart>,
+    /// Ordinal among extension slots, independent of the receiver's widget IDs.
+    pub bindings: BTreeMap<usize, WidgetId>,
+}
+
+pub struct PresetSlot {
+    pub zone: Zone,
+    pub position: usize,
+    pub package: String,
+    pub candidates: Vec<WidgetId>,
+    pub ambiguous: bool,
+    unresolved: String,
+}
+
 pub struct PresetPreview {
+    pub slots: Vec<PresetSlot>,
     pub candidate: Config,
     /// A conflict preserves all three zones, bar geometry and component styles together.
     pub conflicts: Vec<String>,
@@ -136,6 +166,10 @@ impl DesktopPreset {
     }
 
     pub fn preview(src: &str, local: &Config) -> Result<PresetPreview, String> {
+        Self::parse(src)?.merge(local, &PresetSelection::default())
+    }
+
+    pub fn parse(src: &str) -> Result<Self, String> {
         if src.len() > MAX_SHARE_BYTES {
             return Err("桌面预设不能超过 1 MiB".into());
         }
@@ -144,90 +178,184 @@ impl DesktopPreset {
         if p.version != 1 {
             return Err("不支持的桌面预设版本".into());
         }
+        Ok(p)
+    }
+
+    pub fn merge(
+        &self,
+        local: &Config,
+        selection: &PresetSelection,
+    ) -> Result<PresetPreview, String> {
+        use PresetPart::*;
+        let take = |part| !selection.excluded.contains(&part);
         let mut c = local.clone();
-        c.set_appearance(Appearance {
-            preset: p.theme,
-            colors: p.colors,
-        });
-        c.interface.style = p.style;
-        c.interface.density = p.density;
-        c.panels = p.panels;
-        c.gap = p.layout.gap;
-        c.column_width = p.layout.column_width;
-        c.width_presets = p.layout.width_presets;
-        c.center = p.layout.center;
-        c.center_single = p.layout.center_single;
-        c.page_columns = p.layout.page_columns;
-        c.workspace_layouts = p.layout.workspace_layouts;
-        c.tabs = p.layout.tabs;
-        let conflicts = p.bar.resolve(&mut c)?;
-        c.validate()?;
-        Ok(PresetPreview {
+        if take(Theme) {
+            c.set_appearance(Appearance {
+                preset: self.theme,
+                colors: self.colors,
+            });
+        }
+        if take(Interface) {
+            c.interface.style.clone_from(&self.style);
+            c.interface.density.clone_from(&self.density);
+        }
+        if take(Panels) {
+            c.panels = self.panels;
+        }
+        if take(Spacing) {
+            c.gap = self.layout.gap;
+        }
+        if take(Columns) {
+            c.column_width = self.layout.column_width;
+            c.width_presets.clone_from(&self.layout.width_presets);
+            c.center = self.layout.center;
+            c.center_single = self.layout.center_single;
+        }
+        if take(Workspaces) {
+            c.page_columns = self.layout.page_columns;
+            c.workspace_layouts
+                .clone_from(&self.layout.workspace_layouts);
+        }
+        if take(Tabs) {
+            c.tabs = self.layout.tabs;
+        }
+        let mut preview = PresetPreview {
             candidate: c,
-            conflicts,
+            slots: vec![],
+            conflicts: vec![],
+        };
+        if take(Bar) {
+            self.bar.resolve(&mut preview, &selection.bindings)?;
+        }
+        preview.candidate.validate()?;
+        Ok(preview)
+    }
+}
+
+impl PresetSlot {
+    fn new(
+        c: &Config,
+        zone: Zone,
+        position: usize,
+        id: &str,
+        revision: &str,
+        needed: usize,
+    ) -> Result<Self, String> {
+        ExtensionRef::validate_identity(id, revision)?;
+        let mut installed = false;
+        let mut candidates = Vec::new();
+        for w in &c.custom_widgets {
+            if let Some(r) = &w.extension
+                && r.id == id
+            {
+                installed = true;
+                if r.revision == revision {
+                    candidates.push(w.id);
+                }
+            }
+        }
+        let reason = match candidates.len() {
+            0 if !installed => "缺少扩展",
+            0 => "扩展内容不同",
+            n if n < needed => "同版实例数量不足",
+            _ => "需要区分多个实例",
+        };
+        Ok(Self {
+            zone,
+            position,
+            package: id.to_owned(),
+            ambiguous: needed > 1 || candidates.len() > 1,
+            candidates,
+            unresolved: format!("{reason} · {id} ({})", &revision[..8]),
         })
+    }
+
+    fn resolve(
+        &self,
+        selected: Option<WidgetId>,
+        conflicts: &mut Vec<String>,
+    ) -> Result<Option<WidgetId>, String> {
+        if let Some(id) = selected {
+            if !self.candidates.contains(&id) {
+                return Err("请选择内容一致的本机扩展实例".into());
+            }
+            return Ok(Some(id));
+        }
+        if !self.ambiguous
+            && let [only] = self.candidates.as_slice()
+        {
+            return Ok(Some(*only));
+        }
+        if !conflicts.contains(&self.unresolved) {
+            conflicts.push(self.unresolved.clone());
+        }
+        Ok(None)
     }
 }
 
 impl Bar {
-    fn resolve(self, c: &mut Config) -> Result<Vec<String>, String> {
-        if self.left.len() + self.middle.len() + self.right.len() > Widget::ALL.len() + MAX_WIDGETS
-        {
+    fn resolve(
+        &self,
+        preview: &mut PresetPreview,
+        bindings: &BTreeMap<usize, WidgetId>,
+    ) -> Result<(), String> {
+        let PresetPreview {
+            candidate: c,
+            slots,
+            conflicts,
+        } = preview;
+        let areas = [&self.left, &self.middle, &self.right];
+        if areas.iter().map(|zone| zone.len()).sum::<usize>() > Widget::ALL.len() + MAX_WIDGETS {
             return Err("预设中的状态栏组件过多".into());
         }
-        let mut conflicts = Vec::new();
+        let mut counts = BTreeMap::new();
+        let mut total = 0;
+        for entry in areas.into_iter().flatten() {
+            if let Target::Extension { id, revision } = &entry.target {
+                *counts.entry((id, revision)).or_insert(0) += 1;
+                total += 1;
+            }
+        }
+        if total > MAX_WIDGETS || bindings.keys().any(|&n| n >= total) {
+            return Err("预设的扩展位置无效".into());
+        }
         let mut seen = BTreeSet::new();
         let mut styles = c.widget_styles.clone();
         let mut zones = [vec![], vec![], vec![]];
-        for (entries, zone) in [self.left, self.middle, self.right]
-            .into_iter()
-            .zip(&mut zones)
-        {
-            for entry in entries {
+        for ((area, entries), zone) in Zone::ALL.into_iter().zip(areas).zip(&mut zones) {
+            for (position, entry) in entries.iter().enumerate() {
                 if let Some(s) = &entry.style {
                     s.validate()?;
                 }
-                let widget = match entry.target {
+                let widget = match &entry.target {
                     Target::Builtin { key } => Widget::ALL
                         .into_iter()
-                        .find(|w| w.key() == key)
+                        .find(|w| w.key() == *key)
                         .ok_or("预设包含未知的内置组件")?,
                     Target::Extension { id, revision } => {
-                        ExtensionRef::validate_identity(&id, &revision)?;
-                        let mut installed = c
-                            .custom_widgets
-                            .iter()
-                            .filter_map(|w| {
-                                let r = w.extension.as_ref()?;
-                                (r.id == id).then_some((w.id, &r.revision))
-                            })
-                            .peekable();
-                        let exists = installed.peek().is_some();
-                        let mut matching = installed.filter(|(_, rev)| **rev == revision);
-                        match (matching.next(), matching.next()) {
-                            (Some((instance, _)), None)
-                                if !seen.contains(&Widget::Custom(instance)) =>
-                            {
-                                Widget::Custom(instance)
-                            }
-                            other => {
-                                let message = match other {
-                                    (None, _) if !exists => "缺少扩展",
-                                    (None, _) => "扩展内容不同",
-                                    _ => "需要区分多个实例",
-                                };
-                                conflicts.push(format!("{message} · {id} ({})", &revision[..8]));
-                                continue;
-                            }
-                        }
+                        let slot = PresetSlot::new(
+                            c,
+                            area,
+                            position,
+                            id,
+                            revision,
+                            counts[&(id, revision)],
+                        )?;
+                        let selected = bindings.get(&slots.len()).copied();
+                        let instance = slot.resolve(selected, conflicts)?;
+                        slots.push(slot);
+                        let Some(instance) = instance else {
+                            continue;
+                        };
+                        Widget::Custom(instance)
                     }
                 };
                 if !seen.insert(widget) {
-                    return Err("预设包含重复的状态栏组件".into());
+                    return Err("同一状态栏组件不能占用多个位置".into());
                 }
                 zone.push(widget);
-                if let Some(s) = entry.style {
-                    styles.insert(widget, s);
+                if let Some(s) = &entry.style {
+                    styles.insert(widget, s.clone());
                 } else {
                     styles.remove(&widget);
                 }
@@ -255,7 +383,7 @@ impl Bar {
             c.bar_media = self.media;
             c.title_action = self.title_action;
         }
-        Ok(conflicts)
+        Ok(())
     }
 }
 
@@ -381,6 +509,72 @@ mod tests {
                 assert_eq!(preview.candidate, expected);
             }
         }
+    }
+
+    #[test]
+    fn selection_uses_the_receivers_values_for_every_excluded_part() {
+        use PresetPart::*;
+        let mut local = Config::parse(DEFAULT).unwrap();
+        local.interface.text_percent = 125;
+        local.set_border(true, Some("#112233".into()));
+        let mut source = local.clone();
+        source.set_theme(crate::Theme::Ink);
+        source.interface.density = "comfortable".into();
+        source.interface.text_percent = 100;
+        source.panels.show_header = true;
+        source.gap = 23;
+        source.column_width = 70;
+        source.page_columns = true;
+        source.tabs.height = 40;
+        source.bar_floating = true;
+        let preset = DesktopPreset::parse(&DesktopPreset::export(&source).unwrap()).unwrap();
+        let parts = [
+            Theme, Interface, Panels, Spacing, Columns, Workspaces, Tabs, Bar,
+        ];
+        for mask in 0..(1 << parts.len()) {
+            let mut selection = PresetSelection::default();
+            for (i, part) in parts.iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    selection.excluded.insert(*part);
+                }
+            }
+            let next = preset.merge(&local, &selection).unwrap().candidate;
+            let changed = [
+                next.theme != local.theme,
+                next.interface != local.interface,
+                next.panels != local.panels,
+                next.gap != local.gap,
+                next.column_width != local.column_width,
+                next.page_columns != local.page_columns,
+                next.tabs != local.tabs,
+                next.bar_floating != local.bar_floating,
+            ];
+            assert_eq!(changed, parts.map(|p| !selection.excluded.contains(&p)));
+            assert_eq!(next.interface.text_percent, 125);
+            assert_eq!(next.effects.active_border, "#112233");
+        }
+    }
+
+    #[test]
+    fn stale_foreign_or_nonexistent_slot_bindings_are_not_accepted() {
+        let mut sender = Config::parse(DEFAULT).unwrap();
+        extension(&mut sender, 'a');
+        let preset = DesktopPreset::parse(&DesktopPreset::export(&sender).unwrap()).unwrap();
+        let mut receiver = Config::parse(DEFAULT).unwrap();
+        let Widget::Custom(id) = extension(&mut receiver, 'b') else {
+            unreachable!()
+        };
+        let mut selection = PresetSelection::default();
+        selection.bindings.insert(0, id);
+        assert!(preset.merge(&receiver, &selection).is_err());
+        let current = receiver.custom_mut(id).unwrap().extension.as_mut().unwrap();
+        current.revision = "a".repeat(64);
+        assert!(preset.merge(&receiver, &selection).is_ok());
+        selection.bindings.insert(2, id);
+        assert!(preset.merge(&receiver, &selection).is_err());
+        selection.bindings.remove(&2);
+        receiver.remove_custom(id);
+        assert!(preset.merge(&receiver, &selection).is_err());
     }
 
     #[test]
