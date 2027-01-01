@@ -92,14 +92,22 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | --- | --- |
 | `gap-0` 到 `gap-4` | 子项间距，支持半步，如 `gap-1.5` |
 | `p-0` 到 `p-12`、`m-0` 到 `m-12` | 四边统一内边距、外边距，支持半步 |
+| `px-`、`py-`、`mx-`、`my-` | 单独设置水平或垂直间距，范围与 `p-`、`m-` 一致 |
 | `w-`、`h-`、`min-w-`、`max-w-` | 宽、高、最小宽、最大宽。步数为 1–12 的整数、14、16、20–64 的 4 的倍数、72、80、96 |
 | `rounded-` | 圆角可选 `none`、`xs`、`sm`、`md`、`lg`、`xl`、`2xl` |
 | `items-`、`justify-` | 支持 `start`、`center`、`end`，另有 `items-stretch`、`justify-between`，用于 Row、Column、Wrap 和 List |
 | `overflow-hidden` | 裁剪容器外的内容 |
+| `text-xs`、`text-sm`、`text-base`、`text-lg`、`text-xl`、`text-2xl` | `Label` 和 `Heading` 的基础字号，依次为 12、14、16、18、20、24 点，再应用桌面文字缩放 |
+| `font-normal`、`font-medium`、`font-semibold`、`font-bold` | `Label` 和 `Heading` 的字重，依次为 400、500、600、700 |
 | `text-` | 主题前景，可选 `foreground`、`muted`、`primary`、`success`、`warning`、`danger`、`cover-accent` |
 | `bg-` | 主题填充，可选 `panel`、`raised`、`inset`、`accent`、`cover-accent` |
+| `hover:bg-`、`focus-within:bg-` | 鼠标悬停或内部控件获得焦点时切换容器背景，可选值同 `bg-` |
 
-先应用 `class`，再按对象顺序应用 `classList` 中值为 `true` 的项。同一属性后写的类覆盖前面的类，显式组件属性优先。每个组件最多 32 个类，类名字符串总长最多 512 个 UTF-16 单元，包含未启用的条件类。仅支持表中列出的类。任意值、状态变体和外部样式表不在此次范围内。使用 `render` 或工作台预览检查运行到的分支，未知类名会报错。顶栏沿用紧凑组件限制，布局和主题角色只在弹窗及侧栏中使用。
+先应用 `class`，再按对象顺序应用 `classList` 中值为 `true` 的项。同一属性后写的类覆盖前面的类，显式组件属性优先。比如 `p-3 px-1` 让左右间距为 4 点，上下为 12 点。交换顺序后四边均为 12 点。显式 `padding` 覆盖所有内边距类，显式 `paddingX` 和 `paddingY` 可以再覆盖各自方向。外边距规则相同。
+
+容器状态样式适用于 `Row`、`Column`、`List`、`Grid`、`Stack`、`Wrap`、`Scroll`。例如把音量滑块放入 `<Column class="px-2 py-1.5 hover:bg-inset focus-within:bg-accent">`，按 Tab 进入滑块时整组高亮。状态变化只调整背景，容器不会增加焦点停靠点或点击动作。按压反馈和焦点环由原生控件提供。
+
+每个组件最多 32 个类，类名字符串总长最多 512 个 UTF-16 单元，包含未启用的条件类。仅支持表中列出的类。任意值、其他状态变体和外部样式表不在此次范围内。使用 `render` 或工作台预览检查运行到的分支，未知类名会报错。顶栏沿用紧凑组件限制，布局和主题角色只在弹窗及侧栏中使用。
 
 也可以把样式直接写在组件上。间距 `gap` 为 0–16，圆角 `radius` 为 0–18，前景色 `foreground` 和背景色 `background` 使用 `#RRGGBB`。省略颜色可跟随主题。
 
@@ -179,7 +187,10 @@ export default function Clock({ ui, data, surface }: WidgetContext) {
 | `Wrap` | 子项按宽度从左向右排列，放不下时换行 |
 | `Stack` | 首个子项参与测量，其余依次覆盖。可结合 `clip` 与 `radius` 裁剪 |
 | `Scroll` | 指定 `height`，内容滚动。普通面板已有外层滚动，局部限高时再使用 |
-| `width`、`height`、`minWidth`、`maxWidth` | 1–2048 逻辑点，`padding` 和 `margin` 为 0–48 |
+| `width`、`height`、`minWidth`、`maxWidth` | 1–2048 逻辑点 |
+| `padding`、`margin` 和各自的 `X`、`Y` 分轴属性 | 0–48 逻辑点 |
+| `fontSize`、`fontWeight` | 文字字号 12–24，字重为 400、500、600 或 700 |
+| `hoverFill`、`focusWithinFill` | 容器状态背景，使用 `fill` 的主题角色 |
 | `Row`、`Column`、`Wrap`、`List` | `align` 支持 start、center、end、stretch。`justify` 支持 start、center、end、between |
 
 `data.screen` 只提供所在屏幕的工作区宽高、缩放百分比、顶栏入口相对工作区左边的起止偏移、面板宽度、弹窗最大高度与侧栏高度。真实面板内容区还需扣除内边距，优先让网格按测量结果换行。逻辑尺寸无需再次乘缩放。预览提供模拟值。

@@ -188,6 +188,11 @@ interface WidgetStyle {
     maxWidth?: number;
     padding?: number;
     margin?: number;
+    /** Per-axis spacing, 0–48 logical points. */
+    paddingX?: number;
+    paddingY?: number;
+    marginX?: number;
+    marginY?: number;
     clip?: boolean;
     /** Integer from 0 through 16. */
     gap?: number;
@@ -201,11 +206,22 @@ interface WidgetStyle {
 type WidgetChild = JSX.Element | boolean | null | undefined | readonly WidgetChild[];
 type WidgetText = string | number | null | undefined | boolean | readonly WidgetText[];
 type WidgetContainerProps = WidgetStyle & { children?: WidgetChild };
-type WidgetGroupProps = WidgetContainerProps & {
+type WidgetLayoutProps = WidgetContainerProps & {
+    hoverFill?: WidgetStyle["fill"];
+    focusWithinFill?: WidgetStyle["fill"];
+};
+type WidgetGroupProps = WidgetLayoutProps & {
     align?: "start" | "center" | "end" | "stretch";
     justify?: "start" | "center" | "end" | "between";
 };
-type WidgetTextProps = WidgetStyle & { bind?: "mediaTime" | "mediaVolumeText"; truncate?: boolean; children?: WidgetText };
+type WidgetTextProps = WidgetStyle & {
+    /** Integer from 12 through 24 before desktop text scaling. */
+    fontSize?: number;
+    fontWeight?: 400 | 500 | 600 | 700;
+    bind?: "mediaTime" | "mediaVolumeText";
+    truncate?: boolean;
+    children?: WidgetText;
+};
 /** With an icon, children supply the accessible name instead of visible text. */
 type WidgetButtonProps = WidgetStyle & { id?: string; disabled?: boolean } & (
     { icon: WidgetIcon; children: WidgetText } |
@@ -237,10 +253,10 @@ interface WidgetUI {
     Panel(props: { id: string; anchor?: "start" | "center" | "end"; children?: WidgetChild }): JSX.Element;
     Row(props: WidgetGroupProps): JSX.Element;
     Column(props: WidgetGroupProps): JSX.Element;
-    Grid(props: WidgetContainerProps & { columns: number; minCell?: number }): JSX.Element;
+    Grid(props: WidgetLayoutProps & { columns: number; minCell?: number }): JSX.Element;
     Wrap(props: WidgetGroupProps): JSX.Element;
-    Stack(props: WidgetContainerProps): JSX.Element;
-    Scroll(props: WidgetContainerProps & { height: number }): JSX.Element;
+    Stack(props: WidgetLayoutProps): JSX.Element;
+    Scroll(props: WidgetLayoutProps & { height: number }): JSX.Element;
     /** Host-owned, read-only grouped service rows. Selection and search stay local. */
     VirtualList(props: WidgetStyle & { model: ServiceDomain; height: number; label: string; filterable?: boolean }): JSX.Element;
     List(props: WidgetGroupProps & { keyed?: boolean }): JSX.Element;
