@@ -4,13 +4,20 @@
 
 *A customizable Windows desktop with scrollable tiling, focus-aware effects, and composable panels.*
 
-**0.2 系列候选版准备中，尚未发布。** [查看本轮变更和已知限制](CHANGELOG.md)
+**[下载 0.2.0-rc.1 候选版](https://github.com/ybakiame/Lattide/releases/tag/v0.2.0-rc.1)** · [变更和已知限制](CHANGELOG.md)
 
 [从源码构建](#从源码构建) · [快捷键与命令](docs/usage.md) · [操作与配置](docs/configuration.md) · [组件与扩展](#组件与扩展) · [退出和恢复](#退出和恢复)
 
 ## 在 Windows 11 x64 试用
 
-将同一次构建的五个程序放在同一目录。已有管理器在运行时，请先[正常退出](#退出和恢复)。更新前请看[升级与回退](#升级与回退)。
+在[发布页](https://github.com/ybakiame/Lattide/releases/tag/v0.2.0-rc.1)选择一种方式，下载对应的 `.sha256` 文件并[核对摘要](CHANGELOG.md)。两个包都未签名。已有管理器在运行时，请先[正常退出](#退出和恢复)。
+
+| 方式 | 如何开始 |
+| --- | --- |
+| [按用户安装 EXE](https://github.com/ybakiame/Lattide/releases/download/v0.2.0-rc.1/Lattide-0.2.0-rc.1-windows-x64-setup.exe) | 默认安装到 `%LOCALAPPDATA%\Programs\Lattide`。在开始菜单打开「Lattide 演示」。可从 Windows「已安装的应用」卸载，保留用户配置 |
+| [免安装 ZIP](https://github.com/ybakiame/Lattide/releases/download/v0.2.0-rc.1/Lattide-0.2.0-rc.1-windows-x64.zip) | 完整解压到新目录，再按下方命令运行演示。适合试用及保留多版程序 |
+
+两种方式使用相同的五个程序，请保持它们在同一目录。不要将 ZIP 解压到安装器管理的目录。
 
 | 程序 | 用途 |
 | --- | --- |
@@ -31,7 +38,7 @@
 3. 按 `Ctrl+Alt+O` 打开概览，搜索并切换到另一个窗口。快捷键被占用时按 `Ctrl+Alt+/` 查看实际注册的组合键。
 4. 按 `Ctrl+Alt+Q` 退出演示。准备接管日常窗口时，双击 `lattide.exe` 或运行 `.\lattide.exe run`。
 
-首次运行会从[内置模板](lattide.toml)创建 `%APPDATA%\Lattide\lattide.toml`。设置和手写配置使用同一份文件，可用 `LATTIDE_CONFIG` 指定其他完整路径。
+两种方式默认共用 Windows 用户目录中的配置和运行记录。首次运行会从[内置模板](lattide.toml)创建 `%APPDATA%\Lattide\lattide.toml`。设置和手写配置使用同一份文件，可用 `LATTIDE_CONFIG` 指定其他完整路径。
 
 ## 键盘和状态栏
 
@@ -75,9 +82,9 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 
 ## 升级与回退
 
-1. 保存设置和工作台草稿，正常退出管理器并关闭独立面板。保留旧程序目录，另行备份配置文件和同目录的 `extensions`（如有）。桌面预设只带部分设置，不能替代备份。
-2. 将新版五个程序放入新目录。用 `.\lattidectl.exe --version` 核对版本，按[配置检查](docs/usage.md#启动与检查)确认配置可读后再启动。自定义配置需继续使用原来的 `LATTIDE_CONFIG`。
-3. 如需回退，先退出新版，另存新版所做的更改，再恢复配套的旧配置、扩展目录和程序。保留故障恢复记录。不同版本的配置字段与布局快照可能不兼容。
+1. 保存设置和工作台草稿，正常退出管理器并关闭独立面板。保留旧安装包或旧版解压目录，另行备份配置文件和同目录的 `extensions`（如有）。桌面预设只带部分设置，不能替代备份。
+2. 安装版运行新安装器覆盖更新，免安装版解压至新目录。用 `.\lattidectl.exe --version` 核对版本，按[配置检查](docs/usage.md#启动与检查)确认配置可读后再启动。自定义配置需继续使用原来的 `LATTIDE_CONFIG`。
+3. 如需回退，先退出新版，另存新版所做的更改，再恢复配套的旧配置、扩展目录和程序。安装版可先卸载，再安装保留的版本。保留故障恢复记录。不同版本的配置字段与布局快照可能不兼容。
 
 ## 组件与扩展
 

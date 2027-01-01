@@ -1,8 +1,18 @@
 # Lattide 变更记录
 
-## 0.2 系列候选版（未发布）
+## 0.2.0-rc.1
 
-面向 Windows 11 x64。本轮重点是让窗口在多屏之间移动、在重启后回到工作区，并让桌面布局和组件可以分别分享。
+首个公开候选版，面向 **Windows 11 x64**。支持滚动平铺、多屏工作区、可编排顶栏和 TSX 桌面组件。
+
+| 选择一种下载 | 使用方式 |
+| --- | --- |
+| `Lattide-0.2.0-rc.1-windows-x64-setup.exe` | 中英文安装器，按当前用户安装。开始菜单提供管理器、演示和设置。可通过 Windows 卸载 |
+| `Lattide-0.2.0-rc.1-windows-x64.zip` | 免安装。完整解压到新目录，保留五个程序及示例 |
+
+两种方式默认共用用户配置，**程序和安装器均未签名**。GitHub 自动生成的 Source code 仅含源码。
+
+1. 下载所选文件及对应的 `.sha256` 文件。在下载目录打开 PowerShell，运行 `Get-FileHash .\Lattide-0.2.0-rc.1-windows-x64-setup.exe -Algorithm SHA256`。选择 ZIP 时替换为 ZIP 文件名。与校验文件中的摘要比对，确认一致后再安装或解压。
+2. 从开始菜单打开「Lattide 演示」，或在解压目录运行 `.\lattide.exe demo`。按 `Ctrl+Alt+Q` 退出后，启动「Lattide」接管日常窗口。
 
 [首次运行](README.md#在-windows-11-x64-试用) · [升级与回退](README.md#升级与回退) · [退出和恢复](README.md#退出和恢复)
 
