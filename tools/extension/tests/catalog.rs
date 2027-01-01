@@ -94,3 +94,130 @@ fn links_are_not_followed() {
     assert_eq!(report.packages.len(), 1);
     assert_eq!(report.issues.len(), 1);
 }
+
+fn indexed(root: &Path) -> lattide_ext::catalog::Index {
+    use lattide_ext::catalog::{Index, Status};
+    pack(root, "one.lattide", "org.test.music", "1.0.0");
+    let draft = root.join("draft.toml");
+    Index::draft(root, &draft).unwrap();
+    let mut index: Index = toml::from_str(&fs::read_to_string(draft).unwrap()).unwrap();
+    index.maintainer = "测试维护者".into();
+    index.updated = "2026-12-31".into();
+    let e = &mut index.entries[0];
+    assert_eq!(e.status, Status::Pending);
+    e.author = "测试作者".into();
+    e.source = "本地示例".into();
+    e.status = Status::Reviewed;
+    index
+}
+
+#[test]
+fn reviewed_import_rechecks_index_and_preserves_withdrawals() {
+    use lattide_ext::catalog::{Index, Status};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut index = indexed(root);
+    let path = root.join("lattide-index.toml");
+    let one = root.join("one.lattide");
+    let unindexed = Catalog::scan(root).unwrap().packages.pop().unwrap();
+    fs::write(&path, toml::to_string(&index).unwrap()).unwrap();
+    assert!(unindexed.open().is_err());
+    fs::copy(&one, root.join("alias.lattide")).unwrap();
+    pack(root, "rebuild.lattide", "org.test.music", "1.0.0");
+    let reviewed = Catalog::scan(root).unwrap();
+    assert_eq!(reviewed.packages.len(), 2);
+    assert_eq!(reviewed.issues.len(), 1);
+    assert!(reviewed.issues[0].contains("rebuild"));
+    let selected = &reviewed.packages[0];
+    assert_eq!(
+        selected.open().unwrap().reference(),
+        index.entries[0].extension
+    );
+    assert!(Project::from_source(&one).is_ok());
+    assert!(Project::from_source(&root.join("rebuild.lattide")).is_err());
+    fs::remove_file(&path).unwrap();
+    assert!(selected.open().is_err());
+    index.entries[0].source = "来源发生变化".into();
+    fs::write(&path, toml::to_string(&index).unwrap()).unwrap();
+    assert!(selected.open().is_err());
+    index.entries[0].status = Status::Withdrawn;
+    index.entries[0].reason = "需要修复".into();
+    fs::write(&path, toml::to_string(&index).unwrap()).unwrap();
+    assert!(selected.open().is_err());
+    assert!(Project::from_source(&one).is_err());
+    fs::remove_file(&one).unwrap();
+    fs::remove_file(root.join("alias.lattide")).unwrap();
+    let revised = root.join("next.toml");
+    Index::draft(root, &revised).unwrap();
+    let after: Index = toml::from_str(&fs::read_to_string(revised).unwrap()).unwrap();
+    assert_eq!(after.entries.len(), 2);
+    assert_eq!(after.entries[0].status, Status::Withdrawn);
+    assert_eq!(after.entries[1].status, Status::Pending);
+    let report = Catalog::scan(root).unwrap();
+    assert!(report.packages.is_empty());
+    assert!(report.issues.iter().any(|s| s.contains("需要修复")));
+}
+
+#[test]
+fn invalid_or_inconsistent_review_never_falls_back_to_plain_listing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut index = indexed(root);
+    let path = root.join("lattide-index.toml");
+    let valid = toml::to_string(&index).unwrap();
+    for bad in [
+        valid.replace("2026-12-31", "2026-02-31"),
+        valid.replace("reviewed", "withdrawn"),
+        valid.replace("测试作者", ""),
+        valid.replace("format = 1", "format = 9"),
+        valid.replace("本地示例", "本地\u{202e}示例"),
+        "x".repeat(131073),
+        format!(
+            "{}[[entries]]{}",
+            valid,
+            valid.split_once("[[entries]]").unwrap().1
+        ),
+    ] {
+        fs::write(&path, bad).unwrap();
+        assert!(Catalog::scan(root).is_err());
+        assert!(Project::from_source(&root.join("one.lattide")).is_err());
+    }
+    index.entries[0].extension.version = "2.0.0".into();
+    fs::write(&path, toml::to_string(&index).unwrap()).unwrap();
+    let report = Catalog::scan(root).unwrap();
+    assert!(report.packages.is_empty());
+    assert!(report.issues.iter().any(|s| s.contains("缺少已审包")));
+    #[cfg(unix)]
+    {
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(root.join("draft.toml"), &path).unwrap();
+        assert!(Catalog::scan(root).is_err());
+    }
+}
+
+#[test]
+fn cli_drafts_do_not_overwrite_or_grant_and_pending_files_can_be_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    pack(root, "one.lattide", "org.test.music", "1.0.0");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_lattide-ext"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let draft = ["index", ".", "lattide-index.toml"];
+    assert!(run(&draft).status.success());
+    let original = fs::read(root.join(draft[2])).unwrap();
+    assert!(!run(&draft).status.success());
+    assert_eq!(fs::read(root.join(draft[2])).unwrap(), original);
+    let list = run(&["list", ".", "--json"]);
+    assert!(list.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(result["index"]["entries"][0]["status"], "pending");
+    assert_eq!(result["packages"], serde_json::json!([]));
+    assert!(run(&["check", "one.lattide"]).status.success());
+    assert!(!run(&["install", "one.lattide", "out"]).status.success());
+    assert!(!root.join("out").exists());
+}
