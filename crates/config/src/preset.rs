@@ -92,13 +92,23 @@ pub struct PresetSelection {
     pub bindings: BTreeMap<usize, WidgetId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetMatch {
+    Missing,
+    DifferentContent,
+    Insufficient,
+    Choose,
+    Unique,
+}
+
 pub struct PresetSlot {
     pub zone: Zone,
     pub position: usize,
     pub package: String,
     pub candidates: Vec<WidgetId>,
-    pub ambiguous: bool,
-    unresolved: String,
+    pub revision: String,
+    pub required: usize,
+    pub state: PresetMatch,
 }
 
 pub struct PresetPreview {
@@ -232,7 +242,40 @@ impl DesktopPreset {
     }
 }
 
+impl PresetPreview {
+    /// First slot ordinal and demand for each distinct package, in bar order.
+    pub fn dependencies(&self) -> impl Iterator<Item = (usize, &PresetSlot)> {
+        let mut seen = BTreeSet::new();
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(move |(_, slot)| seen.insert((&slot.package, &slot.revision)))
+    }
+}
+
 impl PresetSlot {
+    pub fn missing(&self) -> usize {
+        self.required.saturating_sub(self.candidates.len())
+    }
+
+    pub fn matches(&self, r: &ExtensionRef) -> bool {
+        self.package == r.id && self.revision == r.revision
+    }
+
+    pub fn needs_choice(&self) -> bool {
+        self.required > 1 || self.candidates.len() > 1
+    }
+
+    pub fn reason(&self) -> &'static str {
+        match self.state {
+            PresetMatch::Missing => "缺少扩展",
+            PresetMatch::DifferentContent => "扩展内容不同",
+            PresetMatch::Insufficient => "同版实例数量不足",
+            PresetMatch::Choose => "需要区分多个实例",
+            PresetMatch::Unique => "已匹配",
+        }
+    }
+
     fn new(
         c: &Config,
         zone: Zone,
@@ -254,40 +297,33 @@ impl PresetSlot {
                 }
             }
         }
-        let reason = match candidates.len() {
-            0 if !installed => "缺少扩展",
-            0 => "扩展内容不同",
-            n if n < needed => "同版实例数量不足",
-            _ => "需要区分多个实例",
+        let state = match candidates.len() {
+            0 if !installed => PresetMatch::Missing,
+            0 => PresetMatch::DifferentContent,
+            n if n < needed => PresetMatch::Insufficient,
+            1 => PresetMatch::Unique,
+            _ => PresetMatch::Choose,
         };
         Ok(Self {
             zone,
             position,
             package: id.to_owned(),
-            ambiguous: needed > 1 || candidates.len() > 1,
+            revision: revision.to_owned(),
+            required: needed,
+            state,
             candidates,
-            unresolved: format!("{reason} · {id} ({})", &revision[..8]),
         })
     }
 
-    fn resolve(
-        &self,
-        selected: Option<WidgetId>,
-        conflicts: &mut Vec<String>,
-    ) -> Result<Option<WidgetId>, String> {
+    fn resolve(&self, selected: Option<WidgetId>) -> Result<Option<WidgetId>, String> {
         if let Some(id) = selected {
             if !self.candidates.contains(&id) {
                 return Err("请选择内容一致的本机扩展实例".into());
             }
             return Ok(Some(id));
         }
-        if !self.ambiguous
-            && let [only] = self.candidates.as_slice()
-        {
-            return Ok(Some(*only));
-        }
-        if !conflicts.contains(&self.unresolved) {
-            conflicts.push(self.unresolved.clone());
+        if self.state == PresetMatch::Unique {
+            return Ok(Some(self.candidates[0]));
         }
         Ok(None)
     }
@@ -320,6 +356,7 @@ impl Bar {
             return Err("预设的扩展位置无效".into());
         }
         let mut seen = BTreeSet::new();
+        let mut unresolved = BTreeSet::new();
         let mut styles = c.widget_styles.clone();
         let mut zones = [vec![], vec![], vec![]];
         for ((area, entries), zone) in Zone::ALL.into_iter().zip(areas).zip(&mut zones) {
@@ -342,7 +379,14 @@ impl Bar {
                             counts[&(id, revision)],
                         )?;
                         let selected = bindings.get(&slots.len()).copied();
-                        let instance = slot.resolve(selected, conflicts)?;
+                        let instance = slot.resolve(selected)?;
+                        if instance.is_none() && unresolved.insert((id, revision)) {
+                            conflicts.push(format!(
+                                "{} · {id} ({})",
+                                slot.reason(),
+                                &revision[..8]
+                            ));
+                        }
                         slots.push(slot);
                         let Some(instance) = instance else {
                             continue;
@@ -473,6 +517,51 @@ mod tests {
         assert_eq!(next.workspace_layouts, source.workspace_layouts);
         assert_eq!(next.workspace_names, local.workspace_names);
         assert_eq!(Config::parse(&next.edit(DEFAULT).unwrap()).unwrap(), next);
+    }
+
+    #[test]
+    fn dependencies_group_exact_content_and_preserve_slot_order() {
+        let mut sender = Config::parse(DEFAULT).unwrap();
+        let first = extension(&mut sender, 'a');
+        extension(&mut sender, 'a');
+        extension(&mut sender, 'a');
+        let other = format!("{}b", "a".repeat(63));
+        sender.custom_widgets[2]
+            .extension
+            .as_mut()
+            .unwrap()
+            .revision = other.clone();
+        sender.place_widget(first, Some(Zone::Left), 0);
+        let preset = DesktopPreset::parse(&DesktopPreset::export(&sender).unwrap()).unwrap();
+        let mut local = Config::parse(DEFAULT).unwrap();
+        let mut select = PresetSelection::default();
+        let empty = preset.merge(&local, &select).unwrap();
+        assert_eq!(empty.conflicts.len(), 2);
+        assert_eq!(empty.slots[0].state, PresetMatch::Missing);
+        assert_eq!(empty.slots[0].missing(), 2);
+        assert_eq!(empty.slots[0].zone, Zone::Left);
+        assert_eq!(empty.slots[0].position, 0);
+        extension(&mut local, 'a');
+        let preview = preset.merge(&local, &select).unwrap();
+        let deps: Vec<_> = preview.dependencies().collect();
+        assert_eq!(deps.len(), 2);
+        assert_eq!(deps[0].0, 0);
+        assert_eq!(deps[0].1.state, PresetMatch::Insufficient);
+        assert_eq!(deps[0].1.missing(), 1);
+        assert_eq!(deps[1].0, 2);
+        assert_eq!(deps[1].1.revision, other);
+        assert_eq!(deps[1].1.state, PresetMatch::DifferentContent);
+        select.bindings.insert(2, local.custom_widgets[0].id);
+        assert!(preset.merge(&local, &select).is_err());
+        select.excluded.insert(PresetPart::Bar);
+        assert_eq!(
+            preset
+                .merge(&local, &select)
+                .unwrap()
+                .dependencies()
+                .count(),
+            0
+        );
     }
 
     #[test]

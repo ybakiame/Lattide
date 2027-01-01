@@ -355,7 +355,7 @@ fn review(editor: Editor, r: Rc<Review>) -> impl IntoElement {
     if r.full
         .slots
         .iter()
-        .any(|s| s.ambiguous && !s.candidates.is_empty())
+        .any(|s| s.needs_choice() && !s.candidates.is_empty())
     {
         let review = r.clone();
         body = body.child(when(
@@ -442,7 +442,7 @@ fn bindings(selection: Signal<PresetSelection>, r: &Review) -> impl IntoElement 
     let mut group =
         section("匹配本机实例").description("每个位置需要一个不同的同版实例。选择不会改变授权。");
     for (index, slot) in r.full.slots.iter().enumerate() {
-        if !slot.ambiguous || slot.candidates.is_empty() {
+        if !slot.needs_choice() || slot.candidates.is_empty() {
             continue;
         }
         let area = match slot.zone {

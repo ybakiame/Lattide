@@ -24,7 +24,9 @@ mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout, validate_workspace_name};
 mod panels;
 mod preset;
-pub use preset::{DesktopPreset, PresetPart, PresetPreview, PresetSelection, PresetSlot};
+pub use preset::{
+    DesktopPreset, PresetMatch, PresetPart, PresetPreview, PresetSelection, PresetSlot,
+};
 pub mod shortcuts;
 pub use panels::{PanelSettings, PanelWidth};
 mod tabs;
