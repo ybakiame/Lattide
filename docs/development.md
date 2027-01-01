@@ -101,7 +101,36 @@ if ($verify.ExitCode -ne 0) { throw "桌面验证失败" }
 ## 候选版核对
 
 1. **确定版本。** 在[工作区清单](../Cargo.toml)设置完整的预发布版本（如 `0.2.0-rc.1`），同步 `Cargo.lock`。用 `cargo metadata --locked --no-deps --format-version 1` 核对各成员。示例扩展的版本、[扩展 API 和进程协议](../tools/extension/README.md#发布前检查)分别管理。
-2. **核对说明。** 更新[变更记录](../CHANGELOG.md)和首页状态，写明目标平台、完整版本、变更、升级路径和已知限制。记录候选提交，核对该提交的 Windows 和 Linux CI。当前工作流执行构建和测试，不会随标签发布安装包。
-3. **准备分发文件。** 从同一次 Windows x64 Release 构建收集[五个程序](../README.md#在-windows-11-x64-试用)。附上[项目许可证](../LICENSE)，核对[共享界面组件声明](../vendor/nsh-ui/NOTICE)、[脚本运行时声明](widgets/licenses.md)和实际依赖的其他许可文件。个人配置、授权、快照、调试文件和测试日志留在本机。
-4. **从成品复测。** 解压到新目录，核对两个 `--version` 输出。按首页从空配置启动演示、退出，再验证日用模式、更新和恢复。检查设置、工作台预览、扩展授权撤销与预设导入。记录实测的 Windows 版本、屏幕和设备条件，单独列出跳过或未覆盖的场景。
-5. **核对发布页。** 最终包生成后用 `Get-FileHash -Algorithm SHA256` 计算文件摘要，核对下载文件名、版本、标签目标提交与摘要，写明实际签名情况。发布 RC 时选择预发布标记。
+2. **核对说明。** [变更记录](../CHANGELOG.md)的第一条二级标题必须是纯版本号，例如 `## 0.2.0-rc.1`。该节正文用于 GitHub Release，仓库内的相对链接将指向对应标签。同步更新首页下载链接、签名状态、升级路径和已知限制。
+3. **核对分发内容。** [打包脚本](../tools/package-release.py)收集同一次 Windows x64 Release 构建的五个程序、使用说明、许可证及仓库跟踪的示例。更新依赖时，检查自动收集的许可文件和[补充声明](../tools/third-party-notices.txt)。更新示例时检查源码与说明，避免带入个人内容。
+4. **从成品复测。** 先用下方脚本检查新配置、示例预览与构建状态协议，再按首页复测启动、退出、更新和恢复。记录 Windows 版本、显示器和设备条件，单独列出未覆盖场景。
+
+### NSH 和 Windows 分发
+
+Lattide 在[设置程序](../crates/settings/src/main.rs)中直接把 Rust 根组件、窗口选项与 `org.lattide.settings` 传给 `nsh-platform-windows`。图标和版本信息由[资源脚本](../tools/windows-resources.rs)嵌入五个程序。这里没有使用 [NSH 标准打包流程](https://nsh.dev/zh-CN/docs/packaging/)生成的 runner，也无需提供 `nsh/app.json` 或 `nsh/bundle.nshc`。TSX 扩展使用同目录下的 `lattide-ext.exe` 和 `lattide-tsx.exe`，不能省略。
+
+分发构建静态链接 MSVC 运行库。工作流检查 DLL 依赖和五个程序的 Windows 版本资源，解压后验证版本、默认配置、示例渲染和构建状态协议。ZIP 直接解压使用，不写入卸载项或开始菜单。[安装器](../tools/lattide.iss)由同一个 ZIP 生成，按用户安装并创建开始菜单入口。两种方式都不附带个人配置。
+
+### 本地复现分发包
+
+在仓库根目录使用 Python 3.10+、PowerShell 7 和 Rust stable。为避免与普通构建混用，命令显式指定目标。将版本变量改为待发布版本。
+
+```powershell
+$version = '0.2.0-rc.1'
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
+cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
+if ($LASTEXITCODE) { throw "构建失败" }
+python tools/package-release.py $version
+if ($LASTEXITCODE) { throw "打包失败" }
+.\tools\test-release.ps1 -Archive "dist\Lattide-$version-windows-x64.zip" -Version $version
+```
+
+输出目录 `dist` 含 ZIP、同名 `.sha256` 校验文件和发布正文。生成 EXE 时使用 Inno Setup 6.7.4 和[同版本简体中文翻译](https://github.com/jrsoftware/issrc/blob/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl)，将编译器与翻译文件的实际路径传给 [build-installer.ps1](../tools/build-installer.ps1) 的 `-Compiler` 和 `-Translation`，另传 `-Archive` 和 `-Version`。工作流固定两份下载的 SHA256，临时运行器会实测安装、同版覆盖、卸载和配置保留。以 GitHub 生成的最终文件为准。
+
+### 通过 GitHub 发布
+
+将审核后的提交推送到 `main`。在 Actions 中选择 [Release](../.github/workflows/release.yml) → Run workflow，使用 `main` 并输入不带 `v` 的版本号。也可以运行 `gh workflow run release.yml --ref main -f version=0.2.0-rc.1`。推送分支本身只触发 CI。
+
+工作流重新构建、打包并解压复测，等待同一提交的 [CI](../.github/workflows/ci.yml) 通过。若 `main` 已移动或标签已存在，发布会停止。成功后创建 `v<版本号>` 标签和 GitHub Release，上传 EXE、ZIP 与各自的 SHA256 校验文件。`-rc.N` 版本自动标记为预发布，不设为 Latest。
+
+完成后核对标签目标、预发布标记和发布说明。使用 `gh release download v0.2.0-rc.1 --dir <新目录>` 下载四个附件，校验两个包的摘要，再用 `test-release.ps1` 对 ZIP 复测。失败时先检查 Actions 日志及是否已有草稿或标签。已对外发布的包需要修正时递增版本号，保留原有标签。

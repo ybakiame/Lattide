@@ -1,0 +1,117 @@
+name: Release
+run-name: Release v${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Workspace version without v (X.Y.Z or X.Y.Z-rc.N)"
+        type: string
+        required: true
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+      CARGO_BUILD_JOBS: 4
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify version and checkout
+        shell: pwsh
+        run: |
+          if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$') { throw "Invalid release version" }
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Checkout mismatch" }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE) { throw "Rust setup failed" }
+          $members = (cargo +stable metadata --format-version 1 --no-deps --locked | ConvertFrom-Json).packages
+          if (!$members -or ($members | Where-Object version -CNE $env:VERSION)) { throw "Version mismatch" }
+
+      - name: Build the five Windows binaries
+        run: cargo +stable build --workspace --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Check for external Visual C++ runtime dependencies
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw "Missing MSVC dumpbin" }
+          foreach ($exe in Get-ChildItem target/x86_64-pc-windows-msvc/release/lattide*.exe) {
+            $deps = & $dumpbin /dependents $exe.FullName
+            if ($LASTEXITCODE -or ($deps -match '^\s*(vcruntime|msvcp|concrt)\d.*\.dll')) {
+              throw "Check $($exe.Name) runtime imports: $deps"
+            }
+          }
+
+      - name: Package Windows x64
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: python tools/package-release.py "$env:VERSION"
+
+      - name: Test the extracted archive
+        run: ./tools/test-release.ps1 -Archive "dist/Lattide-$env:VERSION-windows-x64.zip" -Version $env:VERSION
+
+      - name: Build per-user installer from the tested ZIP
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup-6.7.4.exe"
+          $compiler = "$env:RUNNER_TEMP\inno"
+          $language = "$env:RUNNER_TEMP\ChineseSimplified.isl"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Unexpected Inno Setup compiler digest'
+          }
+          $p = Start-Process $setup -ArgumentList "/PORTABLE=1 /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$compiler`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "Compiler installation failed ($($p.ExitCode))" }
+          Invoke-WebRequest https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl -OutFile $language
+          ./tools/build-installer.ps1 -Archive "dist/Lattide-$env:VERSION-windows-x64.zip" -Version $env:VERSION -Compiler "$compiler\ISCC.exe" -Translation $language
+
+      - name: Test install, reinstall and uninstall on the disposable runner
+        env:
+          LATTIDE_TEST_RUNNER: ${{ runner.environment }}
+        run: ./tools/test-installer.ps1 -Installer "dist/Lattide-$env:VERSION-windows-x64-setup.exe" -Version $env:VERSION
+
+      - name: Require successful CI on the same main commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $endpoint = "repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$env:GITHUB_SHA&per_page=1"
+          do {
+            $ci = gh api $endpoint --jq '.workflow_runs[0]' | ConvertFrom-Json
+            if (!$ci -or $ci.head_sha -ne $env:GITHUB_SHA) { throw "Missing CI for this commit" }
+            if ($ci.status -eq 'completed') { break }
+            Write-Host "Waiting for $($ci.html_url)"
+            Start-Sleep -Seconds 30
+          } while ($true)
+          if ($ci.conclusion -ne 'success') { throw "CI did not pass: $($ci.html_url)" }
+
+      - name: Create the version tag and publish the tested files
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:VERSION"
+          $zip = "dist/Lattide-$env:VERSION-windows-x64.zip"
+          $setup = "dist/Lattide-$env:VERSION-windows-x64-setup.exe"
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
+          if ($head -ne $env:GITHUB_SHA) { throw "main moved; rerun on its new head" }
+          $tags = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref'
+          if ($LASTEXITCODE -or "refs/tags/$tag" -in $tags) { throw "Tag unavailable" }
+          $flags = @()
+          if ($env:VERSION -cmatch '-rc\.') { $flags = @('--prerelease', '--latest=false') }
+          gh release create $tag $zip "$zip.sha256" $setup "$setup.sha256" --target $env:GITHUB_SHA --title "Lattide $tag" --notes-file dist/release-notes.md @flags
