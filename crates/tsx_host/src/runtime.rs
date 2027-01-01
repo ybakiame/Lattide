@@ -96,9 +96,15 @@ impl Engine {
             let context = Context::full(&runtime).map_err(|_| file.error("无法创建脚本上下文"))?;
             let result = context.with(|ctx| {
                 let execute = || -> rquickjs::Result<_> {
-                    let (bridge, pending) =
-                        Module::declare(ctx.clone(), "nsh:rt", include_str!("bridge.js"))?
-                            .eval()?;
+                    let (bridge, pending) = Module::declare(
+                        ctx.clone(),
+                        "nsh:rt",
+                        concat!(
+                            include_str!(concat!(env!("OUT_DIR"), "/classes.js")),
+                            include_str!("bridge.js")
+                        ),
+                    )?
+                    .eval()?;
                     pending
                         .result::<()>()
                         .ok_or(rquickjs::Error::WouldBlock)??;

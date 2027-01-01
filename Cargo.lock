@@ -2214,6 +2214,7 @@ dependencies = [
  "lattide-control",
  "lattide-desktop-shell",
  "lattide-ext",
+ "lattide-widget-classes",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
@@ -2233,6 +2234,7 @@ version = "0.1.0"
 dependencies = [
  "find-msvc-tools",
  "lattide-config",
+ "lattide-widget-classes",
  "rquickjs",
  "serde",
  "serde_json",
@@ -2243,6 +2245,14 @@ name = "lattide-visual-effects"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "lattide-widget-classes"
+version = "0.1.0"
+dependencies = [
+ "nsh-core",
+ "serde_json",
 ]
 
 [[package]]

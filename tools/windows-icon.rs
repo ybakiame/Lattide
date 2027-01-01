@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf, process::Command};
 
-fn main() {
+pub fn main() {
     const ICON: &str = "../../assets/brand/lattide.ico";
     println!("cargo:rerun-if-changed={ICON}");
     if env::var_os("CARGO_CFG_WINDOWS").is_none() {

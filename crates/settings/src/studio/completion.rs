@@ -9,6 +9,24 @@ pub(super) fn suggest(
     ctx: CompletionContext<'_>,
 ) -> Vec<C> {
     let line = ctx.line_prefix().unwrap_or_default();
+    if ctx.language == CodeLanguage::Tsx
+        && let Some((statement, value)) = line.rsplit_once(['\'', '"'])
+        && statement
+            .trim_end()
+            .strip_suffix('=')
+            .is_some_and(|attr| attr.split_whitespace().next_back() == Some("class"))
+    {
+        let prefix = value.rsplit(char::is_whitespace).next().unwrap_or_default();
+        let start = ctx.column - prefix.encode_utf16().count();
+        return lattide_widget_classes::CLASSES
+            .iter()
+            .filter(|(name, _)| name.starts_with(prefix))
+            .map(|(name, (property, value))| {
+                C::new(name.clone(), format!("{property} = {value}"))
+                    .replace(ctx.line, start, ctx.column)
+            })
+            .collect();
+    }
     let modules = || {
         files.keys().filter(|name| {
             *name != ctx.document && (name.ends_with(".ts") || name.ends_with(".tsx"))
@@ -198,6 +216,12 @@ pub(super) fn suggest(
     }
     if tsx {
         items.extend(tags());
+        items.push(C::snippet("class", "class=\"${1:gap-2}$0\"", "NSH 样式类"));
+        items.push(C::snippet(
+            "classList",
+            "classList={{ \"${1:bg-accent}\": ${2:true} }}$0",
+            "条件样式类",
+        ));
         items.push(C::snippet(
             "Widget",
             "export default function Widget({ data, state, settings, ui: { Label } }) {\n  return <Label>{${1:data.clock}}</Label>\n}",
@@ -418,4 +442,25 @@ fn relative(from: &str, to: &str) -> String {
         "../".repeat(base.len() - common)
     };
     format!("{prefix}{}", target[common..].join("/"))
+}
+
+#[test]
+fn complete_the_current_utility_after_other_classes() {
+    for (source, count) in [
+        ("<Column class=\"gap-2 rounded-xl", 1),
+        ("<Label class = 'text-pr", 1),
+        ("<Label class=\"text-no-such", 0),
+        ("<Row class=\"items-", 4),
+    ] {
+        let ctx = CompletionContext {
+            document: "index.tsx",
+            source,
+            language: CodeLanguage::Tsx,
+            line: 1,
+            column: source.encode_utf16().count() + 1,
+            query: "",
+            trigger: None,
+        };
+        assert_eq!(suggest(&Files::new(), &[], ctx).len(), count, "{source}");
+    }
 }

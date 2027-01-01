@@ -722,3 +722,56 @@ fn excessive_recursion_is_a_script_error() {
     assert_eq!(frames[1]["file"], "bar");
     assert!(frames[1]["error"].is_string(), "{frames:?}");
 }
+
+#[test]
+fn classes_are_resolved_before_widget_validation() {
+    let module = r##"export default ({ui,surface})=>surface==="bar"?
+        ui.Row({class:"gap-1", children:ui.Label({children:"ok"})}):
+        ui.Column({class:"p-1 p-2.5 m-1 gap-3 items-end justify-between rounded-xl bg-inset overflow-hidden min-w-16 w-24 max-w-32 h-20",
+            classList:{"bg-accent gap-4":true,"bg-cover-accent":false},gap:0,
+            children:[ui.Label({class:"text-muted",classList:{"text-warning":true},children:"1"}),
+                ui.Label({class:"text-primary",foreground:"#112233",children:"2"})]})"##;
+    let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+    let f = &frames[1];
+    assert_eq!(f["bar"][0]["style"]["gap"], 4, "{f}");
+    for view in ["popup", "sidebar"] {
+        let node = &f[view][0];
+        assert_eq!(
+            node["layout"],
+            json!({"width":96,"height":80,"minWidth":64,"maxWidth":128,"padding":10,"margin":4,"clip":true,"align":"end","justify":"between"})
+        );
+        assert_eq!(node["style"]["gap"], 0);
+        assert_eq!(node["style"]["radius"], 12);
+        assert_eq!(node["fill"], "accent");
+        assert_eq!(node["children"][0]["tone"], "warning");
+        assert!(node["children"][1]["tone"].is_null());
+        assert_eq!(node["children"][1]["style"]["foreground"], "#112233");
+        assert!(node.get("class").is_none() && node.get("classList").is_none());
+    }
+}
+
+#[test]
+fn class_inputs_cannot_extend_layout_or_bar_capabilities() {
+    for (props, diagnostic) in [
+        ("class:'p-1'", "顶栏"),
+        ("class:'hover:bg-panel'", "hover:bg-panel"),
+        ("class:'w-[30000px]'", "w-[30000px]"),
+        ("class:'__proto__'", "__proto__"),
+        ("class:'gap-5'", "gap-5"),
+        ("class:'gap-2 '.repeat(33)", "32"),
+        ("class:' '.repeat(513)", "512"),
+        ("class:42", "class"),
+        ("classList:[]", "classList"),
+        ("classList:{'p-1':1}", "布尔"),
+        ("classList:{'unknown':false}", "unknown"),
+    ] {
+        let module = format!("export default ({{ui}})=>ui.Row({{{props}}})");
+        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        assert!(
+            frames[1]["error"]
+                .as_str()
+                .is_some_and(|s| s.contains(diagnostic)),
+            "{props} {frames:?}"
+        );
+    }
+}

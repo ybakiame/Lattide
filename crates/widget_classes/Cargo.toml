@@ -1,0 +1,9 @@
+[package]
+name = "lattide-widget-classes"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+nsh-core = "=0.11.0"
+serde_json = "1"

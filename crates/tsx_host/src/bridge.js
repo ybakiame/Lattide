@@ -39,7 +39,35 @@ function children(value) {
     }
     return result;
 }
+// The table is generated from NSH at build time. Only normalized widget
+// properties cross the process boundary, with the same validation as inline props.
+const lookup = Object.hasOwn;
+function styled(props) {
+    const {class: names = "", classList = {}, ...inline} = props;
+    if (typeof names !== "string" || !classList || typeof classList !== "object" || Array.isArray(classList))
+        throw Error("class 需要字符串，classList 需要类名和布尔值组成的对象");
+    const result = Object.create(null);
+    let length = 0, count = 0;
+    function add(group, enabled) {
+        if (typeof enabled !== "boolean") throw Error("classList 的值必须是布尔值");
+        length += group.length;
+        if (length > 512) throw Error("样式类名合计最多 512 个字符");
+        for (const name of group.trim().split(/\s+/)) {
+            if (!name) continue;
+            if (++count > 32) throw Error("每个组件最多 32 个样式类");
+            if (!lookup(utilities, name)) throw Error("不支持的样式类 " + name);
+            const [key, value] = utilities[name];
+            if (enabled && inline[key] === undefined) result[key] = value;
+        }
+    }
+    add(names, true);
+    for (const key of Object.keys(classList)) add(key, classList[key]);
+    if (inline.foreground !== undefined) delete result.tone;
+    if (inline.background !== undefined) delete result.fill;
+    return Object.assign(inline, result);
+}
 function make(kind, props) {
+    if ("class" in props || "classList" in props) props = styled(props);
     const {gap, radius, foreground, background, tone, fill, rowKey, keyed, bind, target, width, height, minWidth, maxWidth, padding, margin, clip, align, justify, columns, minCell, ...rest} = props;
     const node = {kind, tone, fill, rowKey, keyed, bind, target, style: {gap, radius, foreground, background}};
     const layout = {width, height, minWidth, maxWidth, padding, margin, clip, align, justify, columns, minCell};
