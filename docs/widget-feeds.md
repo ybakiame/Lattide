@@ -6,10 +6,10 @@
 
 1. 在「设置 → 状态栏 → 组件库」选择「新建 → 空白组件」，或在「我的」中编辑已有的普通组件。将顶栏标签设为 `同步 {value} · {status}`。
 2. 在「数据」中输入 `local.sync`，点击「应用来源」。确认来源后点击「授权此来源」，在「状态栏 → 权限」中保持「允许外部数据与脚本」开启，保存设置。
-3. 在 PowerShell 中运行以下命令。若已将安装目录加入 PATH，也可直接使用 `lattidectl`。
+3. 在程序目录打开 PowerShell，依次运行下面的示例。若设置了 `LATTIDE_CONFIG`，请确保发布脚本与管理器使用同一路径。
 
 ```powershell
-$ctl = Join-Path $env:LOCALAPPDATA 'Programs\Lattide\lattidectl.exe'
+$ctl = (Resolve-Path .\lattidectl.exe).ProviderPath
 & $ctl widget publish local.sync '3/4' --status running --detail '正在同步照片' --percent 75 --ttl 120
 ```
 

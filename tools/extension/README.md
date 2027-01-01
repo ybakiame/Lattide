@@ -4,6 +4,7 @@
 
 ```sh
 cargo build --locked --workspace
+mkdir -p .tmp
 ./target/debug/lattide-ext new .tmp/clock org.example.clock
 ./target/debug/lattide-ext check .tmp/clock
 ./target/debug/lattide-ext compile .tmp/clock
@@ -17,9 +18,10 @@ cargo build --locked --workspace
 
 ## 外部编辑器
 
-用「听见」练习时先复制工程，以下命令从仓库根目录运行。
+用「听见」练习时先复制工程，以下命令从仓库根目录运行。若之前已复制，请选择新的目标目录。
 
 ~~~sh
+mkdir -p .tmp
 cp -R tools/extension/examples/now-playing .tmp/listen
 ./target/debug/lattide-ext vscode .tmp/listen
 code .tmp/listen/Lattide.code-workspace
