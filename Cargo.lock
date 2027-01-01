@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "lattide"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "find-msvc-tools",
  "lattide-config",
@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-config"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "lattide-visual-effects",
  "serde",
@@ -2155,7 +2155,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-control"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "lattide-config",
  "serde",
@@ -2166,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-desktop-shell"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "base64",
  "image",
@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-ext"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -2206,7 +2206,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-settings"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "chrono",
  "find-msvc-tools",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-tsx"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "find-msvc-tools",
  "lattide-config",
@@ -2243,14 +2243,14 @@ dependencies = [
 
 [[package]]
 name = "lattide-visual-effects"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "lattide-widget-classes"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "nsh-core",
  "serde_json",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-widget-runtime"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "rquickjs",
  "serde",
@@ -2267,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "lattide-workspace"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "lattidectl"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "find-msvc-tools",
  "lattide-control",
