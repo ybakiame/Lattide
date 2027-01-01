@@ -288,9 +288,19 @@ impl Editor {
                         "添加到右区后可调整位置。定位不会改变顺序。"
                     }
                 })
-                .trailing(tool("custom-import", "导入组件", move || {
-                    sharing::import(self)
-                }))
+                .trailing(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .child(crate::packages::browser(
+                            self.message,
+                            None,
+                            async move |p| sharing::import_package(self, p).await,
+                        ))
+                        .child(tool("custom-import", "导入组件", move || {
+                            sharing::import(self)
+                        })),
+                )
                 .child(
                     view()
                         .px(scale::field_gap)

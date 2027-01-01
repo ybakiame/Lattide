@@ -2,7 +2,7 @@
 //! running until the user has previewed and saved the replacement.
 use super::*;
 
-fn update_summary(old: &ExtensionRef, next: &ExtensionRef) -> String {
+pub(crate) fn update_summary(old: &ExtensionRef, next: &ExtensionRef) -> String {
     if old.id != next.id {
         return "请检查清单和扩展 ID".into();
     }
@@ -60,6 +60,17 @@ impl Document {
                 "studio-upgrade",
                 "从扩展包或目录更新",
                 move || self.choose_update(),
+            ))
+            .child(crate::packages::browser(
+                self.message,
+                Some(self.baseline),
+                async move |package| {
+                    let previous = self.baseline.get().ok_or("请先保存当前扩展")?;
+                    let project = blocking(move || package.open().map_err(|e| format!("{e:#}")))
+                        .await
+                        .map_err(|_| "读取扩展失败")??;
+                    self.stage_update(&previous, project)
+                },
             ))
             .child(hint(move || {
                 if self.upgrading.get() {

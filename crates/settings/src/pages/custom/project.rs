@@ -40,7 +40,7 @@ pub(super) fn properties(item: Instance, preview: Preview) -> impl IntoElement {
                     format!(
                         "版本 {} · API {} · {}",
                         project.version,
-                        2,
+                        lattide_config::ExtensionProtocol::CURRENT.api,
                         requested(&project)
                     )
                 })

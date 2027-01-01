@@ -6,6 +6,28 @@ fn dialog() -> FileDialog {
     file_dialog().filter(FileFilter::new("Lattide 小组件", ["toml"]))
 }
 
+pub(super) async fn import_package(
+    editor: Editor,
+    package: lattide_ext::catalog::Package,
+) -> Result<(), String> {
+    load_project(editor, move || package.open().map_err(|e| format!("{e:#}"))).await
+}
+
+async fn load_project(
+    editor: Editor,
+    load: impl FnOnce() -> Result<Project, String> + Send + 'static,
+) -> Result<(), String> {
+    let config = editor.config_path.get();
+    let (reference, name, settings) = blocking(move || {
+        let p = load()?;
+        let r = p.store(&config).map_err(|e| format!("{e:#}"))?;
+        Ok::<_, String>((r, p.manifest.name, p.manifest.settings))
+    })
+    .await
+    .map_err(|_| "读取扩展失败")??;
+    editor.try_insert(|c| c.add_extension(reference, name, settings))
+}
+
 pub(super) fn import(editor: Editor) {
     spawn(async move {
         let result = async {
@@ -21,15 +43,10 @@ pub(super) fn import(editor: Editor) {
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("lattide"))
                 {
-                    let config = editor.config_path.get();
-                    let (reference, name, settings) = blocking(move || {
-                        let p = Project::from_source(&path).map_err(|e| format!("{e:#}"))?;
-                        let r = p.store(&config).map_err(|e| format!("{e:#}"))?;
-                        Ok::<_, String>((r, p.manifest.name, p.manifest.settings))
+                    load_project(editor, move || {
+                        Project::from_source(&path).map_err(|e| format!("{e:#}"))
                     })
-                    .await
-                    .map_err(|_| "读取扩展失败")??;
-                    editor.insert(|c| c.add_extension(reference, name, settings));
+                    .await?;
                     return Ok(());
                 }
                 let src = blocking(move || read(&path))

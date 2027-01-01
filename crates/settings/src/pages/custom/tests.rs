@@ -230,14 +230,33 @@ fn visual_editor_roundtrip() {
         .unwrap();
     press(&mut app, &["settings-save"]);
     assert_eq!(disk().custom_widgets.len(), 1);
-    let file = tmp.path().join("pulse.lattide");
+    let packages = tmp.path().join("packages");
+    std::fs::create_dir(&packages).unwrap();
+    let file = packages.join("pulse.lattide");
     lattide_ext::archive::pack(&crate::studio::example().unwrap(), &file).unwrap();
-    app.on_open_dialog(vec![file]).unwrap();
+    app.on_open_dialog(vec![packages.clone()]).unwrap();
+    press(
+        &mut app,
+        &["bar-library", "packages-browse", "packages-cancel"],
+    );
+    assert_eq!(disk().custom_widgets.len(), 1);
+    app.on_open_dialog(vec![packages.clone()]).unwrap();
+    press(&mut app, &["packages-browse"]);
+    app.wait_for_within("id:packages-accept", WAIT).unwrap();
+    std::fs::write(&file, "broken").unwrap();
+    press(&mut app, &["packages-accept"]);
+    app.wait_for_within("id:packages-cancel", WAIT).unwrap();
+    app.wait_for_within("id:packages-error", WAIT).unwrap();
+    press(&mut app, &["packages-cancel"]);
+    assert_eq!(disk().custom_widgets.len(), 1);
+    std::fs::remove_file(&file).unwrap();
+    lattide_ext::archive::pack(&crate::studio::example().unwrap(), &file).unwrap();
+    app.on_open_dialog(vec![packages]).unwrap();
     press(
         &mut app,
         &[
-            "bar-library",
-            "custom-import",
+            "packages-browse",
+            "packages-accept",
             "tsx-show-sidebar",
             "settings-save",
         ],
@@ -263,6 +282,23 @@ fn visual_editor_roundtrip() {
     assert_eq!(copied.custom_widgets.len(), 3);
     assert_eq!(copied.custom_widgets[2].extension, pulse.extension);
     assert!(!copied.custom_widgets[2].script_enabled);
+
+    // Opening one package directly still creates a separate, disabled copy.
+    app.on_open_dialog(vec![file]).unwrap();
+    press(
+        &mut app,
+        &[
+            "nav.back",
+            "bar-library",
+            "custom-import",
+            "tsx-show-sidebar",
+            "settings-save",
+        ],
+    );
+    let direct = disk();
+    assert_eq!(direct.custom_widgets.len(), 4);
+    assert_eq!(direct.custom_widgets[3].extension, pulse.extension);
+    assert!(!direct.custom_widgets[3].script_enabled);
 }
 
 #[component]

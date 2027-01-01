@@ -14,6 +14,7 @@ mod completion;
 mod editor;
 mod upgrade;
 use lattide_ext::project::{ENTRY, Files, Manifest, Project};
+pub(crate) use upgrade::update_summary;
 
 pub(crate) fn example() -> Result<Project, String> {
     let files = Files::from([

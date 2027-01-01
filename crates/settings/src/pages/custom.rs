@@ -59,16 +59,25 @@ impl Editor {
         self.history.0.update(|h| h.visit(Page::Bar));
     }
     fn insert(self, create: impl FnOnce(&mut Config) -> Result<WidgetId, String>) {
-        self.draft.update(|c| match create(c) {
-            Ok(id) => {
-                self.select(id);
-                if c.custom(id).is_some_and(|w| !w.script.is_empty()) {
-                    self.message
-                        .set("脚本已停用，请在「脚本」中检查代码后再启用。".into());
-                }
-            }
-            Err(e) => self.message.set(e),
-        })
+        if let Err(e) = self.try_insert(create) {
+            self.message.set(e);
+        }
+    }
+    fn try_insert(
+        self,
+        create: impl FnOnce(&mut Config) -> Result<WidgetId, String>,
+    ) -> Result<(), String> {
+        // Navigation immediately mounts controls that read the draft.
+        let mut next = self.draft.get_untracked();
+        let id = create(&mut next)?;
+        let scripted = next.custom(id).is_some_and(|w| !w.script.is_empty());
+        self.draft.set(next);
+        self.select(id);
+        if scripted {
+            self.message
+                .set("脚本已停用，请在「脚本」中检查代码后再启用。".into());
+        }
+        Ok(())
     }
 }
 
