@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 mod layout;
 pub use layout::{Align, Justify, WidgetLayout};
 mod project;
-pub use project::{ExtensionRef, MAX_WIDGET_SCRIPT_BYTES, WidgetPermission};
+pub use project::{
+    ExtensionProtocol, ExtensionRef, HostReady, MAX_WIDGET_SCRIPT_BYTES, WidgetPermission,
+};
 
 pub const MAX_WIDGET_SOURCES: usize = 16;
 pub const WIDGET_ICONS: [&str; 32] = [

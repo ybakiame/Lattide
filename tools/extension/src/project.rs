@@ -1,5 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
-use lattide_config::{WidgetPermission, WidgetSetting, validate_widget_settings};
+use lattide_config::{
+    ExtensionProtocol, WidgetPermission, WidgetSetting, validate_widget_settings,
+};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,7 +24,7 @@ pub struct Manifest {
     pub id: String,
     pub name: String,
     pub version: String,
-    api: u8,
+    api: u16,
     entry: String,
     #[serde(default)]
     pub permissions: Vec<WidgetPermission>,
@@ -148,7 +150,8 @@ impl Project {
             (
                 MANIFEST.into(),
                 format!(
-                    "id = \"{id}\"\nname = \"Clock\"\nversion = \"1.0.0\"\napi = 2\nentry = \"index.tsx\"\npermissions = []\n"
+                    "id = \"{id}\"\nname = \"Clock\"\nversion = \"1.0.0\"\napi = {}\nentry = \"index.tsx\"\npermissions = []\n",
+                    ExtensionProtocol::CURRENT.api
                 ),
             ),
             (ENTRY.into(), include_str!("../template/index.tsx").into()),
@@ -293,9 +296,12 @@ impl Manifest {
             ensure!(assets.insert(name.to_ascii_lowercase()), "资源路径重复");
         }
         ensure!(
-            manifest.api == 2 && manifest.entry == ENTRY,
-            "要求 api = 2 和 index.tsx 入口"
+            manifest.api == ExtensionProtocol::CURRENT.api,
+            "manifest.toml 请求 API {}，当前支持 API {}，请检查扩展与工具版本",
+            manifest.api,
+            ExtensionProtocol::CURRENT.api
         );
+        ensure!(manifest.entry == ENTRY, "manifest.toml 入口必须是 {ENTRY}");
         ensure!(
             !manifest.name.trim().is_empty()
                 && manifest.name.chars().count() <= 64

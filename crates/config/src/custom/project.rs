@@ -2,6 +2,33 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_WIDGET_SCRIPT_BYTES: usize = 16 * 1024;
 
+/// The public manifest API and the process wire format evolve independently.
+/// Match both before sending any state to a widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionProtocol {
+    pub api: u16,
+    pub wire: u16,
+}
+
+impl ExtensionProtocol {
+    pub const CURRENT: Self = Self { api: 2, wire: 1 };
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostReady {
+    pub ready: bool,
+    pub protocol: ExtensionProtocol,
+}
+
+impl HostReady {
+    pub const CURRENT: Self = Self {
+        ready: true,
+        protocol: ExtensionProtocol::CURRENT,
+    };
+}
+
 /// A capability requested by a TSX project. Sharing this list grants no access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

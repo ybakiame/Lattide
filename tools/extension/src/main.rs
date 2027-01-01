@@ -7,10 +7,11 @@ mod watch;
 use lattide_ext::{archive, project};
 
 use anyhow::{Context, Result, ensure};
+use lattide_config::ExtensionProtocol;
 use project::Project;
 use std::{env, io::Read, path::Path};
 
-const USAGE: &str = "lattide-ext new <目录> <扩展ID> | vscode <工程目录> | check <目录> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
+const USAGE: &str = "lattide-ext new <目录> <扩展ID> | vscode <工程目录> | check <目录或文件.lattide> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -54,6 +55,8 @@ fn main() -> Result<()> {
                         .read_to_end(&mut input)?;
                     ensure!(input.len() <= 8 * 1024 * 1024, "工程输入超限");
                     Project::from_files(serde_json::from_slice(&input)?)?
+                } else if cmd == "check" && Path::new(dir).is_file() {
+                    Project::from_source(Path::new(dir))?
                 } else {
                     Project::from_dir(Path::new(dir))?
                 };
@@ -83,13 +86,14 @@ fn main() -> Result<()> {
             if cmd == "compile" {
                 println!(
                     "{}",
-                    serde_json::json!({"extension":project.reference(),"module":module,"assets":project.manifest.assets})
+                    serde_json::json!({"protocol": ExtensionProtocol::CURRENT,"extension":project.reference(),"module":module,"assets":project.manifest.assets})
                 );
             } else if cmd == "check" {
                 println!(
-                    "{} {} · {} files · {} bytes",
+                    "{} {} · API {} · {} files · {} bytes",
                     project.manifest.name,
                     project.manifest.version,
+                    ExtensionProtocol::CURRENT.api,
                     project.files.len(),
                     module.len()
                 );

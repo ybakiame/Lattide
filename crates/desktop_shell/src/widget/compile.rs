@@ -1,6 +1,6 @@
 //! Compile the exact revision the user reviewed, off the manager thread.
 use super::tsx::{Diagnostic, Process};
-use lattide_config::ExtensionRef;
+use lattide_config::{ExtensionProtocol, ExtensionRef};
 use serde::Deserialize;
 use std::{
     io::{Read, Write},
@@ -14,6 +14,7 @@ use std::{
 
 #[derive(Deserialize)]
 struct Build {
+    protocol: Option<ExtensionProtocol>,
     extension: ExtensionRef,
     module: String,
     assets: Vec<String>,
@@ -77,13 +78,42 @@ pub(super) fn compile(
             _ => return Err(Diagnostic::new("编译器未响应")),
         }
     };
-    if let Ok(d) = serde_json::from_slice::<Diagnostic>(&buf) {
+    decode(&buf, reference)
+}
+
+fn decode(buf: &[u8], reference: &ExtensionRef) -> Result<String, Diagnostic> {
+    if let Ok(d) = serde_json::from_slice::<Diagnostic>(buf) {
         return Err(d);
     }
     let built: Build =
-        serde_json::from_slice(&buf).map_err(|_| Diagnostic::new("扩展编译器未返回有效模块"))?;
+        serde_json::from_slice(buf).map_err(|_| Diagnostic::new("扩展编译器未返回有效模块"))?;
+    if built.protocol != Some(ExtensionProtocol::CURRENT) {
+        return Err(Diagnostic::new(
+            "编译器协议不匹配，请使用配套的 lattide-ext",
+        ));
+    }
     if &built.extension != reference || built.module.len() > 256 * 1024 {
         return Err(Diagnostic::new("扩展内容或权限已改变，请重新检查并授权"));
     }
-    Ok(serde_json::json!({"module":built.module,"assets":built.assets}).to_string())
+    Ok(
+        serde_json::json!({"protocol":built.protocol,"module":built.module,"assets":built.assets})
+            .to_string(),
+    )
+}
+
+#[test]
+fn compiler_must_identify_a_matching_protocol_before_forwarding_code() {
+    use serde_json::json;
+    let reference = ExtensionRef::default();
+    let mut result = json!({"extension":reference,"module":"entry","assets":[]});
+    let check = |v: &serde_json::Value| decode(v.to_string().as_bytes(), &reference);
+    assert!(check(&result).unwrap_err().error.contains("协议"));
+    result["protocol"] = json!({"api":2,"wire":8});
+    assert!(check(&result).unwrap_err().error.contains("协议"));
+    result["protocol"] = json!(ExtensionProtocol::CURRENT);
+    let bundle: serde_json::Value = serde_json::from_str(&check(&result).unwrap()).unwrap();
+    assert_eq!(bundle["protocol"], result["protocol"]);
+    assert!(bundle.get("extension").is_none());
+    result["extension"]["id"] = json!("org.changed.widget");
+    assert!(check(&result).is_err());
 }

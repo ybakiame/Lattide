@@ -378,9 +378,8 @@ fn response(pipe: &mut impl BufRead, ready: bool) -> Reply {
         return Err(d);
     }
     if ready {
-        if serde_json::from_str::<serde_json::Value>(&raw)
-            .ok()
-            .is_some_and(|v| v["ready"] == true)
+        if serde_json::from_str::<lattide_config::HostReady>(&raw).ok()
+            == Some(lattide_config::HostReady::CURRENT)
         {
             Ok(None)
         } else {
@@ -941,6 +940,29 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn requires_a_matching_host_before_sending_events() {
+        for message in [
+            r#"{"ready":true}"#,
+            r#"{"ready":true,"protocol":{"api":1,"wire":1}}"#,
+            r#"{"ready":true,"protocol":{"api":2,"wire":2}}"#,
+            r#"{"ready":false,"protocol":{"api":2,"wire":1}}"#,
+        ] {
+            let line = format!("{message}\n");
+            assert!(
+                response(&mut line.as_bytes(), true)
+                    .unwrap_err()
+                    .error
+                    .contains("协议")
+            );
+        }
+        let line = format!(
+            "{}\n",
+            serde_json::to_string(&lattide_config::HostReady::CURRENT).unwrap()
+        );
+        assert!(response(&mut line.as_bytes(), true).unwrap().is_none());
+    }
+
     #[test]
     fn service_authority_is_scoped_to_user_input_and_live_rows() {
         use ServiceCommand::*;

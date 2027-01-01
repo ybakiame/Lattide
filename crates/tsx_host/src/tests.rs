@@ -5,6 +5,29 @@ fn request(event: &str, surface: &str, button: u16) -> Value {
     json!({"event":event,"surface":surface,"button":button,"data":{"clock":"09:41","percent":72}})
 }
 
+fn bundle(module: impl AsRef<str>) -> Value {
+    json!({"protocol":ExtensionProtocol::CURRENT,"module":module.as_ref()})
+}
+
+#[test]
+fn rejects_missing_or_mismatched_protocol_before_loading_a_module() {
+    let module = "throw Error('must not run')";
+    let mut input = json!({"module":module});
+    for protocol in [
+        None,
+        Some(json!({"api":1,"wire":1})),
+        Some(json!({"api":2,"wire":2})),
+    ] {
+        if let Some(value) = protocol {
+            input["protocol"] = value;
+        }
+        let frames = run(&[input.clone(), request("init", "bar", 0)]);
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0]["error"].as_str().unwrap().contains("协议不匹配"));
+    }
+    assert_eq!(run(&[bundle(module)]), [json!(HostReady::CURRENT)]);
+}
+
 fn run(lines: &[Value]) -> Vec<Value> {
     let input = lines.iter().map(|v| format!("{v}\n")).collect::<String>();
     let mut out = vec![];
@@ -35,11 +58,11 @@ fn panel_layout_is_bounded_and_bar_requires_a_compact_alternative() {
     ] {
         let module =
             format!("export default ({{ui,surface}})=>surface==='bar'?ui.Label({{}}):{node}");
-        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(module), request("init", "bar", 0)]);
         assert_eq!(frames[1].get("error").is_none(), valid, "{node} {frames:?}");
     }
     let bad = run(&[
-        json!({"module":"export default ({ui})=>ui.Grid({columns:1})"}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":"export default ({ui})=>ui.Grid({columns:1})"}),
         request("init", "bar", 0),
     ]);
     assert_eq!(bad[1]["file"], "bar");
@@ -66,7 +89,7 @@ fn keyed_rows_require_unique_local_keys_and_compatible_bindings() {
         let module = format!(
             "export default ({{ui,subscribe,surface}})=>{{subscribe('media.info');return surface==='bar'?ui.Label({{}}):{node}}}"
         );
-        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(module), request("init", "bar", 0)]);
         assert_eq!(frames[1].get("error").is_none(), valid, "{node} {frames:?}");
         if valid {
             assert_eq!(frames[1]["subscriptions"]["media_info"], true);
@@ -88,7 +111,7 @@ fn button_dispatch_once_then_all_views_read_committed_state() {
         }
     "#;
     let reply = run(&[
-        json!({"module":code}),
+        bundle(code),
         request("init", "bar", 0),
         request("button", "popup", 2),
         request("tick", "bar", 0),
@@ -114,7 +137,7 @@ fn fresh_realm_with_no_host_apis() {
         return ui.Label({children:[typeof process,typeof require,typeof fetch,typeof std,typeof os,count].join(',')})
     }"#;
     let reply = run(&[
-        json!({"module":code}),
+        bundle(code),
         request("init", "bar", 0),
         request("tick", "bar", 0),
     ]);
@@ -146,7 +169,7 @@ fn bounds_and_node_categories_are_enforced() {
         "while(true){}",
     ] {
         let module = format!("export default function Widget({{state,ui}}){{ {body} }}");
-        let reply = run(&[json!({"module":module}), request("tick", "popup", 0)]);
+        let reply = run(&[bundle(module), request("tick", "popup", 0)]);
         assert_eq!(reply.len(), 2, "{body}: {reply:?}");
         assert_eq!(reply[1]["file"], "popup", "{body}: {reply:?}");
         if body.starts_with("while") {
@@ -158,17 +181,17 @@ fn bounds_and_node_categories_are_enforced() {
 #[test]
 fn only_a_bounded_module_can_initialize_the_host() {
     for input in [
-        json!({"module":""}),
-        json!({"module":" ".repeat(256*1024+1)}),
-        json!({"module":" ".repeat(MAX_LINE)}),
-        json!({"module":"export default 1","extra":true}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":""}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":" ".repeat(256*1024+1)}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":" ".repeat(MAX_LINE)}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":"export default 1","extra":true}),
     ] {
         let reply = run(&[input]);
         assert_eq!(reply.len(), 1);
         assert!(reply[0].get("error").is_some());
     }
     let reply = run(&[
-        json!({"module":"export default ({ui})=>ui.Button({children:'X'})"}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":"export default ({ui})=>ui.Button({children:'X'})"}),
         request("button", "bar", 0),
         request("button", "bar", 1),
     ]);
@@ -203,14 +226,14 @@ fn settings_are_frozen_typed_and_optional() {
     "#;
     let mut update = request("render", "bar", 0);
     update["settings"] = json!({"target":12});
-    let reply = run(&[json!({"module":code}), request("init", "bar", 0), update]);
+    let reply = run(&[bundle(code), request("init", "bar", 0), update]);
     assert_eq!(reply[1]["bar"][0]["text"], "1");
     assert_eq!(reply[2]["bar"][0]["text"], "12");
     for assignment in ["ctx.settings.target = 9", "ctx.settings = {}"] {
         let code = format!(
             "export default function Widget(ctx){{ {assignment}; return ctx.ui.Row({{}}) }}"
         );
-        let reply = run(&[json!({"module":code}), request("init", "bar", 0)]);
+        let reply = run(&[bundle(code), request("init", "bar", 0)]);
         assert!(reply[1].get("error").is_some(), "{reply:?}");
     }
 }
@@ -240,9 +263,11 @@ fn extension_module_uses_shared_state_and_isolated_views() {
 #[test]
 fn extension_preview_rejects_unexpected_fields_and_never_issues_actions() {
     let module = "export default function Widget({ui, request}) { request('overview'); return ui.Label({children:'preview'}) }";
-    let invalid = run(&[json!({"module":module,"data":{"title":"private"}})]);
+    let invalid = run(&[
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":module,"data":{"title":"private"}}),
+    ]);
     assert!(invalid[0].get("error").is_some());
-    let valid = run(&[json!({"module":module}), request("init", "bar", 0)]);
+    let valid = run(&[bundle(module), request("init", "bar", 0)]);
     assert_eq!(valid[1]["bar"][0]["text"], "preview");
     assert!(valid[1].get("action").is_none());
 }
@@ -259,7 +284,7 @@ fn media_requests_require_a_gesture_and_share_the_action_budget() {
             ]});
         }"#;
     let frames = run(&[
-        json!({"module":code}),
+        bundle(code),
         request("init", "bar", 0),
         request("tick", "bar", 0),
         request("button", "popup", 1),
@@ -269,7 +294,7 @@ fn media_requests_require_a_gesture_and_share_the_action_budget() {
     assert!(frames[2].get("media_command").is_none());
     assert_eq!(frames[3]["media_command"], "toggle");
     assert!(frames[4]["error"].as_str().unwrap().contains("一次手势"));
-    let invalid = run(&[json!({"module":code}), request("button", "popup", 3)]);
+    let invalid = run(&[bundle(code), request("button", "popup", 3)]);
     assert!(
         invalid[1]["error"]
             .as_str()
@@ -286,7 +311,7 @@ fn icon_button_needs_a_known_glyph_and_a_spoken_name() {
         "icon:'unknown',children:'play'",
     ] {
         let code = format!("export default ({{ui}}) => ui.Button({{{props}}})");
-        let frames = run(&[json!({"module":code}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(code), request("init", "bar", 0)]);
         assert!(frames[1].get("error").is_some(), "{props}");
     }
 }
@@ -307,7 +332,7 @@ fn subscriptions_restore_only_valid_state_and_never_grant_actions() {
     let mut oversized = resume.clone();
     oversized["restore"]["extra"] = json!("a".repeat(4096));
     let results = run(&[
-        json!({"module":module}),
+        bundle(module),
         resume,
         request("media", "bar", 0),
         request("visibility", "bar", 0),
@@ -327,10 +352,10 @@ fn subscriptions_restore_only_valid_state_and_never_grant_actions() {
     assert_eq!(results[1]["checkpoint"], json!({"n":41}));
     assert!(results[2].get("checkpoint").is_none());
     assert!(results[4]["error"].is_string());
-    let rejected = run(&[json!({"module":module}), oversized]);
+    let rejected = run(&[bundle(module), oversized]);
     assert!(rejected[1]["error"].is_string());
     let invalid = run(&[
-        json!({"module":"export default ({subscribe})=>subscribe('other')"}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":"export default ({subscribe})=>subscribe('other')"}),
         request("init", "bar", 0),
     ]);
     assert!(invalid[1]["error"].as_str().unwrap().contains("未知订阅"));
@@ -352,7 +377,7 @@ fn named_buttons_follow_the_view_and_stale_gestures_are_inert() {
         req
     };
     let frames = run(&[
-        json!({"module":code}),
+        bundle(code),
         request("init", "bar", 0),
         click("previous"),
         click("previous"),
@@ -370,7 +395,7 @@ fn named_buttons_follow_the_view_and_stale_gestures_are_inert() {
         let code = format!(
             r#"export default ({{ui}})=>[ui.Button({{id:"{id}"}}),ui.Button({{id:"toggle"}})]"#
         );
-        let frames = run(&[json!({"module":code}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(code), request("init", "bar", 0)]);
         assert!(frames[1]["error"].is_string());
     }
 }
@@ -395,7 +420,7 @@ fn slider_commits_once_and_cannot_trigger_actions_or_retarget() {
         req
     };
     let frames = run(&[
-        json!({"module":code}),
+        bundle(code),
         request("init", "bar", 0),
         change("gone", 30),
         change("level", 100),
@@ -423,7 +448,7 @@ fn desktop_and_media_receipts_are_read_only_and_not_gestures() {
     }"#;
     let mut input = request("desktop", "bar", 0);
     input["data"] = json!({"desktop":{"active":{"rows":1},"workspaces":[{"name":"two"}]},"mediaResult":{"status":"stale","command":{"volume":14}}});
-    let out = run(&[json!({"module":code}), input]);
+    let out = run(&[bundle(code), input]);
     assert_eq!(out[1]["bar"][0]["text"], "twostale");
     assert_eq!(out[1]["subscriptions"]["desktop"], true);
     assert!(out[1].get("action").is_none() && out[1].get("media_command").is_none());
@@ -447,7 +472,7 @@ fn only_a_slider_handler_can_commit_its_own_media_value() {
             "export default ({{ui,surface,controlMedia}})=>{{controlMedia('seek',45);return surface==='bar'?ui.Label({{children:'ok'}}):ui.Slider({{id:'level',label:'level',value:0,onChange:v=>{{{body}}}}})}}"
         );
         let out = run(&[
-            json!({"module":code}),
+            bundle(code),
             request("init", "bar", 0),
             request("click", "bar", 0),
             input.clone(),
@@ -474,11 +499,11 @@ fn panel_controls_require_bounded_accessible_inputs_and_host_artwork() {
         let code = format!(
             "export default ({{ui,surface}})=>surface==='bar'?ui.Label({{children:'ok'}}):{node}"
         );
-        let frames = run(&[json!({"module":code}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(code), request("init", "bar", 0)]);
         assert_eq!(frames[1]["file"], "popup", "{node}: {frames:?}");
     }
     let frames = run(&[
-        json!({"module":"export default ({ui})=>ui.Cover({})"}),
+        json!({"protocol":ExtensionProtocol::CURRENT,"module":"export default ({ui})=>ui.Cover({})"}),
         request("init", "bar", 0),
     ]);
     assert_eq!(frames[1]["file"], "bar");
@@ -499,7 +524,7 @@ fn named_panels_resolve_in_the_current_instance_and_share_the_action_budget() {
             }})})
     }"#;
     let out = run(&[
-        json!({"module":code}),
+        bundle(code),
         request("init", "bar", 0),
         request("tick", "bar", 0),
         request("button", "bar", 1),
@@ -532,12 +557,12 @@ fn rejects_ambiguous_nested_empty_and_unknown_panels() {
         let module = format!(
             "export default ({{surface,ui}})=>{{const label=ui.Label({{children:'test'}});return surface==='bar'?label:{node}}}"
         );
-        let out = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        let out = run(&[bundle(module), request("init", "bar", 0)]);
         assert!(out[1].get("error").is_some(), "{node} {out:?}");
     }
     let module = "export default ({ui,togglePanel})=>ui.Button({children:'open',onPress:()=>togglePanel('missing')})";
     let out = run(&[
-        json!({"module":module}),
+        bundle(module),
         request("init", "bar", 0),
         request("button", "bar", 1),
     ]);
@@ -559,12 +584,7 @@ fn named_root_changes_do_not_retarget_identically_named_controls() {
     let mut change = request("slider", "popup", 0);
     change["expectedPanel"] = json!("old");
     change["slider"] = json!({"id":"volume","value":55});
-    let out = run(&[
-        json!({"module":code}),
-        request("init", "bar", 0),
-        click,
-        change,
-    ]);
+    let out = run(&[bundle(code), request("init", "bar", 0), click, change]);
     assert_eq!(out.len(), 4, "{out:?}");
     for frame in &out[2..] {
         assert_eq!(frame["bar"][0]["text"], "0");
@@ -586,7 +606,7 @@ fn service_events_are_read_only_and_controls_require_gestures() {
     let mut input = request("services", "bar", 0);
     input["data"] = json!({"services":[{"domain":"audio","items":[{"id":1}]}]});
     let reply = run(&[
-        json!({"module":code}),
+        bundle(code),
         input,
         request("button", "popup", 1),
         request("button", "popup", 2),
@@ -613,11 +633,7 @@ fn service_level_uses_the_original_gesture_only() {
         let code = format!(
             "export default ({{ui,surface,controlMedia,controlService}})=>surface==='bar'?ui.Label({{children:'ok'}}):ui.Slider({{id:'level',label:'level',value:0,onChange:v=>{{{body}}}}})"
         );
-        let out = run(&[
-            json!({"module":code}),
-            request("init", "bar", 0),
-            input.clone(),
-        ]);
+        let out = run(&[bundle(code), request("init", "bar", 0), input.clone()]);
         if expected == "error" {
             assert!(out[2]["error"].is_string(), "{out:?}");
         } else {
@@ -638,7 +654,7 @@ fn images_must_be_declared_and_have_an_accessible_name() {
             "export default ({{ui,surface}})=>surface==='bar'?ui.Label({{}}):ui.Image({{src:'{src}',alt:'{alt}'}})"
         );
         let frames = run(&[
-            json!({"module":code,"assets":["assets/a.png"]}),
+            json!({"protocol":ExtensionProtocol::CURRENT,"module":code,"assets":["assets/a.png"]}),
             request("init", "bar", 0),
         ]);
         assert_eq!(frames[1].get("error").is_none(), valid, "{frames:?}");
@@ -655,7 +671,7 @@ fn controls_reuse_button_dispatch_without_writes_on_render_or_disabled_choices()
         ]})
     }"#;
     let frames = run(&[
-        json!({"module":code}),
+        bundle(code),
         request("init", "bar", 0),
         request("button", "popup", 2),
         request("button", "popup", 1),
@@ -690,7 +706,7 @@ fn bounded_charts_keep_gaps_and_reject_invalid_samples() {
         let module = format!(
             "export default ({{ui,subscribe}})=>{{subscribe('system');return ui.Sparkline({{label:'CPU',points:{points}}})}}"
         );
-        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(module), request("init", "bar", 0)]);
         assert_eq!(
             frames[1].get("error").is_none(),
             valid,
@@ -706,7 +722,7 @@ fn closed_reveal_invalidates_handlers_without_renumbering_following_controls() {
         ui.Button({id:'next',onPress:()=>request('popup')})
     ]"#;
     let frames = run(&[
-        json!({"module":module}),
+        bundle(module),
         request("init", "bar", 0),
         request("button", "popup", 1),
         request("button", "popup", 2),
@@ -718,7 +734,7 @@ fn closed_reveal_invalidates_handlers_without_renumbering_following_controls() {
 #[test]
 fn excessive_recursion_is_a_script_error() {
     let module = "export default function run(){return 1+run()}";
-    let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+    let frames = run(&[bundle(module), request("init", "bar", 0)]);
     assert_eq!(frames[1]["file"], "bar");
     assert!(frames[1]["error"].is_string(), "{frames:?}");
 }
@@ -731,7 +747,7 @@ fn classes_are_resolved_before_widget_validation() {
             classList:{"bg-accent gap-4":true,"bg-cover-accent":false},gap:0,
             children:[ui.Label({class:"text-muted",classList:{"text-warning":true},children:"1"}),
                 ui.Label({class:"text-primary",foreground:"#112233",children:"2"})]})"##;
-    let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+    let frames = run(&[bundle(module), request("init", "bar", 0)]);
     let f = &frames[1];
     assert_eq!(f["bar"][0]["style"]["gap"], 4, "{f}");
     for view in ["popup", "sidebar"] {
@@ -766,7 +782,7 @@ fn class_inputs_cannot_extend_layout_or_bar_capabilities() {
         ("classList:{'unknown':false}", "unknown"),
     ] {
         let module = format!("export default ({{ui}})=>ui.Row({{{props}}})");
-        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(module), request("init", "bar", 0)]);
         assert!(
             frames[1]["error"]
                 .as_str()
@@ -787,7 +803,7 @@ fn later_spacing_shorthands_reset_axes_and_inline_axes_win() {
             ui.Label({class:"px-3 p-2 py-0 mx-4 my-5 m-1 text-sm"}),
         ]
     })"#;
-    let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+    let frames = run(&[bundle(module), request("init", "bar", 0)]);
     let node = &frames[1]["popup"][0];
     assert_eq!(
         node["layout"],
@@ -823,7 +839,7 @@ fn reject_out_of_range_or_unsupported_presentation_at_the_host_boundary() {
     ] {
         let module =
             format!("export default ({{ui,surface}})=>surface==='bar'?ui.Label({{}}):{node}");
-        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        let frames = run(&[bundle(module), request("init", "bar", 0)]);
         assert_eq!(frames[1]["file"], "popup", "{node} {frames:?}");
     }
 }

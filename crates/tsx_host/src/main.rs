@@ -4,7 +4,7 @@
 
 mod runtime;
 
-use lattide_config::{WidgetAction, WidgetNode};
+use lattide_config::{ExtensionProtocol, HostReady, WidgetAction, WidgetNode};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read, Write};
 
@@ -49,6 +49,7 @@ struct Diagnostic {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bundle {
+    protocol: Option<ExtensionProtocol>,
     module: String,
     #[serde(default)]
     assets: Vec<String>,
@@ -118,13 +119,16 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             serde_json::from_str::<Bundle>(&line)
                 .map_err(|_| Surface::Bar.error("无效的扩展模块"))
                 .and_then(|bundle| {
+                    if bundle.protocol != Some(ExtensionProtocol::CURRENT) {
+                        return Err(Surface::Bar.error("扩展协议不匹配，请同步更新编译器和宿主"));
+                    }
                     if bundle.module.is_empty() || bundle.module.len() > 256 * 1024 {
                         return Err(Surface::Bar.error("模块为空或过大"));
                     }
                     let mut instance = runtime::Engine::extension(bundle.module);
                     instance.assets = bundle.assets;
                     engine = Some(instance);
-                    Ok(r#"{"ready":true}"#.to_string())
+                    Ok(serde_json::to_string(&HostReady::CURRENT).unwrap())
                 })
         };
         match reply {

@@ -2,7 +2,8 @@
 //! Neither host commands nor desktop data cross this boundary.
 use anyhow::{Context, Result, ensure};
 use lattide_config::{
-    ExtensionRef, WidgetId, WidgetSetting, WidgetValues, validate_widget_settings,
+    ExtensionProtocol, ExtensionRef, HostReady, WidgetId, WidgetSetting, WidgetValues,
+    validate_widget_settings,
     widget_data::{Data, PanelNames, filtered},
 };
 use lattide_ext::project::Project;
@@ -100,10 +101,13 @@ impl Preview {
         writeln!(
             input,
             "{}",
-            json!({"module":module,"assets":project.manifest.assets})
+            json!({"protocol":ExtensionProtocol::CURRENT,"module":module,"assets":project.manifest.assets})
         )?;
         let ready = read_line(&mut output, 65536)?.context("运行宿主未响应")?;
-        ensure!(ready.trim_end() == r#"{"ready":true}"#, "{ready}");
+        ensure!(
+            serde_json::from_str::<HostReady>(&ready).ok() == Some(HostReady::CURRENT),
+            "组件宿主协议不匹配，请使用配套的 lattide-tsx · {ready}"
+        );
 
         let checkpoint = previous.and_then(|p| p.checkpoint.clone());
         let event = if checkpoint.is_some() {
