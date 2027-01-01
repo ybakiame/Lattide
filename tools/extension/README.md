@@ -9,6 +9,7 @@ cargo build --locked --workspace
 ./target/debug/lattide-ext compile .tmp/clock
 ./target/debug/lattide-ext render .tmp/clock
 ./target/debug/lattide-ext pack .tmp/clock .tmp/clock.lattide
+./target/debug/lattide-ext check .tmp/clock.lattide
 ./target/debug/lattide-ext install .tmp/clock.lattide .tmp/installed
 ```
 
@@ -28,10 +29,16 @@ code .tmp/listen/Lattide.code-workspace
 
 在 VS Code 按 Ctrl+Shift+B 运行「检查」，从「问题」面板跳转到报错文件。通过「运行任务」选择「编译」「模拟预览」「交互预览」或「监听与交互」。预览只对可信工程手动运行。交互任务可在终端逐行输入下文的 JSON 事件。任务读取已保存的文件，使用模拟数据，不授予桌面权限。编辑器类型检查由 TypeScript 提供。
 
-- `check` 显示构建摘要。`compile` 成功时标准输出为单行 JSON，含 `extension`（id、version、revision、permissions，可选 hover_popup）和编译后的 `module`。失败返回非零退出码，标准输出含 `error`、`file`、`line`、`column`。语法错误行列从 1 起，列按 UTF-16 计数。缺少定位信息时使用首行首列。
+- `check` 接受工程目录、`manifest.toml` 或 `.lattide` 包，检查依赖和编译结果，显示版本、API 和构建摘要。检查包无需解包到安装目录。`compile` 成功时标准输出为单行 JSON，含 `protocol`、`extension`（id、version、revision、permissions，可选 hover_popup）、`assets` 和编译后的 `module`。失败返回非零退出码，标准输出含 `error`、`file`、`line`、`column`。语法错误行列从 1 起，列按 UTF-16 计数。缺少定位信息时使用首行首列。
 - `render` 和 `preview` 输出顶栏、弹窗和侧栏的首帧 JSON 节点，使用模拟数据和默认参数。**只对可信源码执行。** QuickJS 独立进程使用当前用户权限，没有系统级权限沙箱。预览不会执行桌面动作。
 - 这四个命令可用 `-` 代替目录，从标准输入读取 JSON 对象，键为包内相对路径，值为文件全文。适用于未保存的编辑器缓冲区，请只传工程所用的文件。
 - `new`、`pack`、`install` 拒绝覆盖已有目标。`install` 将源码解包到指定根目录下以扩展 ID 命名的子目录，不会添加桌面实例或授权。检查和安装均不运行扩展脚本。
+
+### 发布前检查
+
+1. 在空目录执行上面的命令，使用自己的 ID 和工程。对准备分发的包运行 `check`，再用 `install` 解到空目录。核对源工程与解包目录的 `compile` 输出，`extension.revision` 应相同。
+2. 仅对可信工程运行 `render`。核对三个视图和交互，随后在工作台用独立实例验证权限变化、撤销和[版本回退](../../docs/tsx.md#更新和移除)。
+3. 清单中 `version` 是作者提供的扩展版本。`api` 是公开的扩展接口版本。`compile` 输出的 `protocol` 当前为 `{"api":2,"wire":1}`，其中 `wire` 是进程间协议。桌面先核对编译器版本和内容摘要，再等待宿主确认相同协议，确认前不发送桌面状态。协议不匹配时，请成套更新桌面、工具和宿主。扩展作者无需在清单中填写 `wire`。
 
 ### 交互预览
 
