@@ -4,27 +4,38 @@ mod compiler;
 mod editor;
 mod preview;
 mod watch;
-use lattide_ext::{archive, project};
+use lattide_ext::{archive, catalog, project};
 
 use anyhow::{Context, Result, ensure};
 use lattide_config::ExtensionProtocol;
 use project::Project;
 use std::{env, io::Read, path::Path};
 
-const USAGE: &str = "lattide-ext new <目录> <扩展ID> | vscode <工程目录> | list <目录> [--json] | check <目录或文件.lattide> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
+const USAGE: &str = "lattide-ext new <目录> <扩展ID> | vscode <工程目录> | index <目录> <新文件.toml> | list <目录> [--json] | check <目录或文件.lattide> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        [cmd, dir, output] if cmd == "index" => {
+            for issue in catalog::Index::draft(Path::new(dir), Path::new(output))? {
+                eprintln!("{issue}");
+            }
+        }
         [cmd, dir, rest @ ..] if cmd == "list" => {
             ensure!(
                 rest.is_empty() || matches!(rest,[flag] if flag=="--json"),
                 "{USAGE}"
             );
-            let catalog = lattide_ext::catalog::Catalog::scan(Path::new(dir))?;
+            let catalog = catalog::Catalog::scan(Path::new(dir))?;
             if !rest.is_empty() {
                 println!("{}", serde_json::to_string(&catalog)?);
             } else {
+                if let Some(index) = &catalog.index {
+                    println!(
+                        "本地审核索引 · {} · {} · 身份未经验证",
+                        index.maintainer, index.updated
+                    );
+                }
                 for p in &catalog.packages {
                     let r = &p.extension;
                     let permissions = r
@@ -42,6 +53,9 @@ fn main() -> Result<()> {
                         permissions,
                         p.path.display()
                     );
+                    if let Some(e) = catalog.index.as_ref().and_then(|i| i.entry(r)) {
+                        println!("  索引已审 · 作者 {} · 来源 {}", e.author, e.source);
+                    }
                 }
                 for issue in catalog.issues {
                     eprintln!("{issue}");
@@ -67,7 +81,7 @@ fn main() -> Result<()> {
             Project::create(Path::new(dir), id.to_str().context("ID 需要 UTF-8")?)?;
         }
         [cmd, archive, root] if cmd == "install" => {
-            let project = archive::open(Path::new(archive))?;
+            let project = catalog::open_package(Path::new(archive))?;
             compiler::compile(&project)?;
             let dir = Path::new(root).join(&project.manifest.id);
             project.publish(&dir)?;
@@ -91,7 +105,13 @@ fn main() -> Result<()> {
                     ensure!(input.len() <= 8 * 1024 * 1024, "工程输入超限");
                     Project::from_files(serde_json::from_slice(&input)?)?
                 } else if cmd == "check" && Path::new(dir).is_file() {
-                    Project::from_source(Path::new(dir))?
+                    // Maintainers can compile pending packages for review without installing.
+                    let path = Path::new(dir);
+                    if path.file_name().is_some_and(|n| n == "manifest.toml") {
+                        Project::from_source(path)?
+                    } else {
+                        archive::open(path)?
+                    }
                 } else {
                     Project::from_dir(Path::new(dir))?
                 };

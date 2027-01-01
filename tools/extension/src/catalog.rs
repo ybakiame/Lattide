@@ -1,9 +1,11 @@
 //! Read-only, non-recursive discovery. Retain metadata, never module bodies or grants.
+mod index;
 use crate::{
     archive,
     project::{Project, checked_meta},
 };
 use anyhow::{Result, ensure};
+pub use index::{Entry, Index, Status};
 use lattide_config::ExtensionRef;
 use semver::Version;
 use serde::Serialize;
@@ -20,6 +22,8 @@ pub struct Package {
     pub path: PathBuf,
     pub name: String,
     pub extension: ExtensionRef,
+    #[serde(skip)]
+    index_digest: Option<[u8; 32]>,
 }
 
 impl Package {
@@ -29,13 +33,29 @@ impl Package {
             project.reference() == self.extension,
             "扩展包已改变，请重新浏览目录"
         );
+        let index = Index::load(lattide_config::parent(&self.path))?;
+        ensure!(
+            index.as_ref().map(|i| i.digest) == self.index_digest,
+            "审核索引已改变，请重新浏览目录"
+        );
+        if let Some(index) = index {
+            index.check(&self.extension)?;
+        }
         Ok(project)
     }
 }
 
+pub fn open_package(path: &Path) -> Result<Project> {
+    let project = read(path)?;
+    if let Some(index) = Index::load(lattide_config::parent(path))? {
+        index.check(&project.reference())?;
+    }
+    Ok(project)
+}
+
 fn read(path: &Path) -> Result<Project> {
     ensure!(
-        checked_meta(path.parent().unwrap_or(Path::new(".")))?.is_dir(),
+        checked_meta(lattide_config::parent(path))?.is_dir(),
         "无效的包目录"
     );
     ensure!(checked_meta(path)?.is_file(), "只接受普通文件");
@@ -51,6 +71,8 @@ fn read(path: &Path) -> Result<Project> {
 
 #[derive(Debug, Serialize, Default)]
 pub struct Catalog {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<Index>,
     pub packages: Vec<Package>,
     pub issues: Vec<String>,
     pub truncated: bool,
@@ -58,8 +80,56 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn scan(root: &Path) -> Result<Self> {
+        let mut catalog = Self::scan_all(root)?;
+        if let Some(index) = &catalog.index {
+            for e in &index.entries {
+                let r = &e.extension;
+                if e.status == Status::Withdrawn {
+                    catalog.issues.push(format!(
+                        "{} {} · {} · 已撤回 · {}",
+                        r.id,
+                        r.version,
+                        &r.revision[..10],
+                        e.reason
+                    ));
+                } else if !catalog.truncated
+                    && e.status == Status::Reviewed
+                    && !catalog.packages.iter().any(|p| &p.extension == r)
+                {
+                    catalog.issues.push(format!(
+                        "{} {} · 缺少已审包 {}",
+                        r.id,
+                        r.version,
+                        &r.revision[..10]
+                    ));
+                }
+            }
+            catalog.packages.retain(|p| {
+                if let Err(error) = index.check(&p.extension) {
+                    if index
+                        .entry(&p.extension)
+                        .is_none_or(|e| e.status != Status::Withdrawn)
+                    {
+                        catalog.issues.push(format!(
+                            "{} · {error}",
+                            p.path.file_name().unwrap().to_string_lossy()
+                        ));
+                    }
+                    return false;
+                }
+                true
+            });
+            catalog.issues.sort();
+        }
+        Ok(catalog)
+    }
+
+    fn scan_all(root: &Path) -> Result<Self> {
         ensure!(checked_meta(root)?.is_dir(), "请选择扩展包目录");
-        let mut catalog = Self::default();
+        let mut catalog = Self {
+            index: Index::load(root)?,
+            ..Self::default()
+        };
         let mut valid = Vec::new();
         let mut count = 0;
         for (n, item) in fs::read_dir(root)?.enumerate() {
@@ -92,6 +162,7 @@ impl Catalog {
                     let package = Package {
                         path,
                         name: project.manifest.name,
+                        index_digest: catalog.index.as_ref().map(|i| i.digest),
                         extension,
                     };
                     valid.push((version, package));

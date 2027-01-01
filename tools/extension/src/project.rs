@@ -164,7 +164,7 @@ impl Project {
         if path.file_name().is_some_and(|n| n == MANIFEST) {
             Self::from_dir(path.parent().context("扩展目录不存在")?)
         } else {
-            crate::archive::open(path)
+            crate::catalog::open_package(path)
         }
     }
 
