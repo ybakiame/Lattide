@@ -34,15 +34,25 @@ fn utilities() -> Classes {
     };
     for half in 0..=24 {
         let step = (half as f32 / 2.).to_string();
-        for (prefix, prop) in [("p", "padding"), ("m", "margin"), ("gap", "gap")] {
+        for (prefix, prop) in [
+            ("p", "padding"),
+            ("px", "paddingX"),
+            ("py", "paddingY"),
+            ("m", "margin"),
+            ("mx", "marginX"),
+            ("my", "marginY"),
+            ("gap", "gap"),
+        ] {
             if prefix == "gap" && half > 8 {
                 continue;
             }
             let name = format!("{prefix}-{step}");
             let layout = resolve(&name).layout;
             let value = match prefix {
-                "p" => layout.padding.left.into_raw().value(),
-                "m" => layout.margin.left.into_raw().value(),
+                "p" | "px" => layout.padding.left.into_raw().value(),
+                "py" => layout.padding.top.into_raw().value(),
+                "m" | "mx" => layout.margin.left.into_raw().value(),
+                "my" => layout.margin.top.into_raw().value(),
                 _ => layout.gap.width.into_raw().value(),
             };
             result.insert(name, (prop, points(value)));
@@ -68,6 +78,16 @@ fn utilities() -> Classes {
             };
             result.insert(name, (prop, points(value)));
         }
+    }
+    for step in ["xs", "sm", "base", "lg", "xl", "2xl"] {
+        let name = format!("text-{step}");
+        let size = resolve(&name).text.font_size.expect("NSH font size");
+        result.insert(name, ("fontSize", points(size.0)));
+    }
+    for step in ["normal", "medium", "semibold", "bold"] {
+        let name = format!("font-{step}");
+        let weight = resolve(&name).text.font_weight.expect("NSH font weight");
+        result.insert(name, ("fontWeight", weight.into()));
     }
     for step in ["none", "xs", "sm", "md", "lg", "xl", "2xl"] {
         let name = format!("rounded-{step}");
@@ -97,9 +117,19 @@ fn utilities() -> Classes {
     ] {
         result.insert(name.into(), ("tone", role.into()));
     }
-    for role in ["panel", "raised", "inset", "accent"] {
-        result.insert(format!("bg-{role}"), ("fill", role.into()));
+    for role in ["panel", "raised", "inset", "accent", "cover"] {
+        let name = if role == "cover" {
+            "cover-accent"
+        } else {
+            role
+        };
+        for (prefix, prop) in [
+            ("", "fill"),
+            ("hover:", "hoverFill"),
+            ("focus-within:", "focusWithinFill"),
+        ] {
+            result.insert(format!("{prefix}bg-{name}"), (prop, role.into()));
+        }
     }
-    result.insert("bg-cover-accent".into(), ("fill", "cover".into()));
     result
 }

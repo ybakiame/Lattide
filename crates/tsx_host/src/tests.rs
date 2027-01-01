@@ -754,7 +754,7 @@ fn classes_are_resolved_before_widget_validation() {
 fn class_inputs_cannot_extend_layout_or_bar_capabilities() {
     for (props, diagnostic) in [
         ("class:'p-1'", "顶栏"),
-        ("class:'hover:bg-panel'", "hover:bg-panel"),
+        ("class:'hover:p-1'", "hover:p-1"),
         ("class:'w-[30000px]'", "w-[30000px]"),
         ("class:'__proto__'", "__proto__"),
         ("class:'gap-5'", "gap-5"),
@@ -773,5 +773,57 @@ fn class_inputs_cannot_extend_layout_or_bar_capabilities() {
                 .is_some_and(|s| s.contains(diagnostic)),
             "{props} {frames:?}"
         );
+    }
+}
+
+#[test]
+fn later_spacing_shorthands_reset_axes_and_inline_axes_win() {
+    let module = r#"export default ({ui,surface})=>surface==="bar"?ui.Label({}):ui.Row({
+        class:"px-3 p-2 py-1 mx-4 my-5 m-0 hover:bg-raised",
+        classList:{"focus-within:bg-inset":true, "mx-2":true},
+        paddingX:0, margin:5,
+        children:[
+            ui.Heading({children:"Title",class:"text-2xl font-normal",fontSize:20}),
+            ui.Label({class:"px-3 p-2 py-0 mx-4 my-5 m-1 text-sm"}),
+        ]
+    })"#;
+    let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+    let node = &frames[1]["popup"][0];
+    assert_eq!(
+        node["layout"],
+        json!({
+            "padding":8,"paddingX":0,"paddingY":4,"margin":5,
+            "hoverFill":"raised","focusWithinFill":"inset"
+        }),
+        "{frames:?}"
+    );
+    assert_eq!(
+        node["children"][0]["layout"],
+        json!({"fontSize":20,"fontWeight":400})
+    );
+    assert_eq!(
+        node["children"][1]["layout"],
+        json!({"padding":8,"paddingY":0,"margin":4,"fontSize":14})
+    );
+}
+
+#[test]
+fn reject_out_of_range_or_unsupported_presentation_at_the_host_boundary() {
+    for node in [
+        "ui.Label({paddingY:49})",
+        "ui.Column({marginX:49})",
+        "ui.Label({fontSize:11})",
+        "ui.Label({fontSize:25})",
+        "ui.Heading({fontWeight:550})",
+        "ui.Row({class:'font-bold'})",
+        "ui.Label({class:'focus-within:bg-panel'})",
+        "ui.Button({children:'B',class:'hover:bg-panel',onPress(){}})",
+        "ui.Column({class:'active:bg-panel'})",
+        "ui.Row({hoverFill:'unknown'})",
+    ] {
+        let module =
+            format!("export default ({{ui,surface}})=>surface==='bar'?ui.Label({{}}):{node}");
+        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        assert_eq!(frames[1]["file"], "popup", "{node} {frames:?}");
     }
 }

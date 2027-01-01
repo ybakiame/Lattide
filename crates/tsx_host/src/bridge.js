@@ -57,20 +57,34 @@ function styled(props) {
             if (++count > 32) throw Error("每个组件最多 32 个样式类");
             if (!lookup(utilities, name)) throw Error("不支持的样式类 " + name);
             const [key, value] = utilities[name];
-            if (enabled && inline[key] === undefined) result[key] = value;
+            if (!enabled || inline[key] !== undefined) continue;
+            // Uniform spacing resets earlier axis utilities. Explicit properties win.
+            if (key === "padding" || key === "margin") {
+                delete result[key + "X"];
+                delete result[key + "Y"];
+            }
+            result[key] = value;
         }
     }
     add(names, true);
     for (const key of Object.keys(classList)) add(key, classList[key]);
+    if (inline.padding !== undefined) {
+        delete result.paddingX;
+        delete result.paddingY;
+    }
+    if (inline.margin !== undefined) {
+        delete result.marginX;
+        delete result.marginY;
+    }
     if (inline.foreground !== undefined) delete result.tone;
     if (inline.background !== undefined) delete result.fill;
     return Object.assign(inline, result);
 }
 function make(kind, props) {
     if ("class" in props || "classList" in props) props = styled(props);
-    const {gap, radius, foreground, background, tone, fill, rowKey, keyed, bind, target, width, height, minWidth, maxWidth, padding, margin, clip, align, justify, columns, minCell, ...rest} = props;
+    const {gap, radius, foreground, background, tone, fill, rowKey, keyed, bind, target, width, height, minWidth, maxWidth, padding, margin, paddingX, paddingY, marginX, marginY, fontSize, fontWeight, hoverFill, focusWithinFill, clip, align, justify, columns, minCell, ...rest} = props;
     const node = {kind, tone, fill, rowKey, keyed, bind, target, style: {gap, radius, foreground, background}};
-    const layout = {width, height, minWidth, maxWidth, padding, margin, clip, align, justify, columns, minCell};
+    const layout = {width, height, minWidth, maxWidth, padding, margin, paddingX, paddingY, marginX, marginY, fontSize, fontWeight, hoverFill, focusWithinFill, clip, align, justify, columns, minCell};
     if (Object.values(layout).some(v => v !== undefined)) node.layout = layout;
     nodes.add(node);
     if (["row", "column", "list", "grid", "wrap", "stack", "scroll"].includes(kind)) {
