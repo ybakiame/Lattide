@@ -62,6 +62,8 @@ pub(super) fn suggest(
         ("cpu", "CPU · system"),
         ("memory", "内存 · system"),
         ("volume", "音量 · system"),
+        ("samples", "系统最近 60 个时间点 · system"),
+        ("screen", "本屏工作区、缩放、锚点和面板尺寸"),
         ("media", "媒体标题 · media"),
         ("preview", "工作台和命令行使用模拟数据"),
         ("slider", "当前滑块提交的 id 和 value，其他事件为空"),
@@ -96,6 +98,30 @@ pub(super) fn suggest(
             C::new("outcome", "执行结果，设备状态以快照为准"),
         ];
     }
+    if owner == Some("screen") {
+        return [
+            "width",
+            "height",
+            "scalePercent",
+            "anchorStart",
+            "anchorEnd",
+            "panelWidth",
+            "popupMaxHeight",
+            "sidebarHeight",
+        ]
+        .into_iter()
+        .map(|key| {
+            C::new(
+                key,
+                if key == "scalePercent" {
+                    "缩放百分比"
+                } else {
+                    "本屏逻辑尺寸"
+                },
+            )
+        })
+        .collect();
+    }
     if owner == Some("mediaResult") {
         return vec![
             C::new("command", "本次媒体指令"),
@@ -128,8 +154,39 @@ pub(super) fn suggest(
         .collect();
     }
     for key in [
-        "Row", "Column", "List", "Label", "Heading", "Progress", "Cover", "Slider", "Icon",
-        "Divider", "Button", "Panel",
+        "Row",
+        "Column",
+        "Grid",
+        "Wrap",
+        "Stack",
+        "Scroll",
+        "List",
+        "Switch",
+        "Select",
+        "Segmented",
+        "SearchField",
+        "Menu",
+        "Popover",
+        "Tooltip",
+        "Reveal",
+        "Disclosure",
+        "Label",
+        "Heading",
+        "Progress",
+        "Image",
+        "Badge",
+        "StatusDot",
+        "VirtualList",
+        "Sparkline",
+        "LineChart",
+        "BarChart",
+        "Gauge",
+        "Cover",
+        "Slider",
+        "Icon",
+        "Divider",
+        "Button",
+        "Panel",
     ] {
         member("ui", key, "从 ui 解构后用于 JSX");
     }
@@ -172,7 +229,7 @@ pub(super) fn suggest(
         ),
         (
             "subscribe",
-            "订阅 desktop、services、media、visibility 或 tick，空参数停止定时更新",
+            "订阅 system、desktop、services、media、media.info（宿主更新进度与音量）、visibility 或 tick，空参数停止定时更新",
         ),
         (
             "anchor",
@@ -214,18 +271,125 @@ pub(super) fn suggest(
     items
 }
 
-fn tags() -> [C; 12] {
+fn tags() -> [C; 35] {
     [
         C::snippet(
             "Panel",
             "<Panel id=\"${1:details}\">${2:}</Panel>$0",
             "命名弹窗或侧栏根节点",
         ),
+        C::snippet(
+            "Grid",
+            "<Grid columns={2} minCell={140} gap={8}>${1:}</Grid>$0",
+            "自适应网格",
+        ),
+        C::snippet("Wrap", "<Wrap gap={8}>${1:}</Wrap>$0", "换行排列"),
+        C::snippet("Stack", "<Stack>${1:}</Stack>$0", "叠放容器"),
+        C::snippet(
+            "Scroll",
+            "<Scroll height={180}>${1:}</Scroll>$0",
+            "限高滚动",
+        ),
+        C::snippet(
+            "Switch",
+            "<Switch id=\"toggle\" label=\"启用\" checked={!!state.enabled} onChange={v => { state.enabled = v }} />$0",
+            "受控开关",
+        ),
+        C::snippet(
+            "Select",
+            "<Select label=\"选择\" options={[{ id: \"first\", label: \"默认\" }]} onChange={id => { state.choice = id }} />$0",
+            "单选列表",
+        ),
+        C::snippet(
+            "Segmented",
+            "<Segmented label=\"视图\" options={[{ id: \"apps\", label: \"应用\" }]} onChange={id => { state.tab = id }} />$0",
+            "分段切换",
+        ),
+        C::snippet(
+            "SearchField",
+            "<SearchField label=\"搜索\"><Label rowKey=\"a\">内容</Label></SearchField>$0",
+            "本地筛选",
+        ),
+        C::snippet(
+            "Menu",
+            "<Menu label=\"操作\"><Button id=\"settings\" action=\"settings\">设置</Button></Menu>$0",
+            "菜单",
+        ),
+        C::snippet(
+            "Popover",
+            "<Popover label=\"说明\"><Label>详情</Label></Popover>$0",
+            "浮层",
+        ),
+        C::snippet(
+            "Tooltip",
+            "<Tooltip label=\"提示\"><Icon name=\"music\" /></Tooltip>$0",
+            "悬停提示",
+        ),
+        C::snippet(
+            "Reveal",
+            "<Reveal visible={true}><Label>内容</Label></Reveal>$0",
+            "按条件展开",
+        ),
+        C::snippet(
+            "Disclosure",
+            "<Disclosure label=\"详情\"><Label>内容</Label></Disclosure>$0",
+            "展开与折叠",
+        ),
+        C::snippet(
+            "VirtualList",
+            "<VirtualList model=\"audio\" label=\"查找设备和应用\" filterable height={260} />$0",
+            "可筛选的原生设备列表",
+        ),
+        C::snippet(
+            "Sparkline",
+            "<Sparkline label=\"CPU\" points={data.samples.map(s => s.cpu)} />$0",
+            "趋势线",
+        ),
+        C::snippet(
+            "LineChart",
+            "<LineChart label=\"CPU\" points={data.samples.map(s => s.cpu)} />$0",
+            "折线图",
+        ),
+        C::snippet(
+            "BarChart",
+            "<BarChart label=\"内存\" points={data.samples.map(s => s.memory)} />$0",
+            "柱图",
+        ),
+        C::snippet(
+            "Gauge",
+            "<Gauge label=\"内存\" value={data.samples.at(-1)?.memory ?? null} />$0",
+            "环形读数",
+        ),
         C::snippet("Row", "<Row gap={8}>${1:}</Row>$0", "横排容器"),
         C::snippet("Column", "<Column gap={8}>${1:}</Column>$0", "竖排容器"),
         C::snippet("List", "<List gap={6}>${1:}</List>$0", "带分隔线列表"),
+        C::snippet(
+            "MediaTime",
+            "<Label bind=\"mediaTime\">{${1:\"\"}}</Label>$0",
+            "宿主绑定 · 媒体时间",
+        ),
+        C::snippet(
+            "KeyedList",
+            "<List keyed><Row rowKey=\"${1:row-a}\">$0</Row></List>",
+            "按 rowKey 保留交互状态",
+        ),
         C::snippet("Label", "<Label>{${1:data.clock}}</Label>$0", "文字"),
         C::snippet("Heading", "<Heading>${1:标题}</Heading>$0", "标题"),
+        C::snippet(
+            "Image",
+            "<Image src=\"assets/icon.png\" alt=\"图片说明\" />$0",
+            "包内 PNG 或 JPEG",
+        ),
+        C::snippet(
+            "Badge",
+            "<Badge tone=\"primary\">状态</Badge>$0",
+            "状态标签",
+        ),
+        C::snippet(
+            "StatusDot",
+            "<StatusDot tone=\"success\">可用</StatusDot>$0",
+            "状态点与说明",
+        ),
         C::snippet("Cover", "<Cover radius={12} />$0", "面板媒体封面 · media"),
         C::snippet(
             "Slider",

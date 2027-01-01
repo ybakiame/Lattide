@@ -1,6 +1,11 @@
 //! The editor and the panel use the same tree. Only a live panel gets a dock
 //! capability and a read-only stream of already evaluated bindings.
 use super::*;
+mod controls;
+mod keyed;
+mod layout;
+pub(crate) mod records;
+pub(crate) mod visual;
 use ::ui::motion;
 use lattide_config::{CustomWidget, NodeKind, WidgetId, WidgetNode};
 use lattide_desktop_shell::widget::{Data, PanelData, PanelMode};
@@ -41,13 +46,25 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     let Some(widget) = std::fs::read_to_string(lattide_config::path())
         .ok()
         .and_then(|s| lattide_config::Config::parse(&s).ok())
-        .and_then(|c| c.custom(id).cloned())
+        .and_then(|c| {
+            c.custom(id)
+                .filter(|w| w.extension.is_none() || (c.external_enabled && w.script_enabled))
+                .cloned()
+        })
     else {
         win.close();
         return view().into_element();
     };
     let data = signal(Data::default());
     let art = signal(None::<ImageSrc>);
+    let accent = signal(None::<AdaptiveColor>);
+    provide_context(visual::Accent(accent));
+    let pictures = signal(visual::Pictures::default());
+    provide_context(pictures);
+    if let Some(p) = &widget.extension {
+        provide_context(records::Source::Live(p.permissions.clone()))
+    }
+    let mut assets = widget.extension.clone();
     let nodes = signal((None::<Vec<WidgetNode>>, 0usize, 0usize));
     let (tx, mut rx) = tokio::sync::watch::channel::<Option<PanelData>>(None);
     std::thread::spawn(move || {
@@ -90,7 +107,22 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
                     dismiss.focus();
                 }
             }
+            if assets.is_some()
+                && value
+                    .nodes
+                    .as_ref()
+                    .is_some_and(|nodes| !WidgetNode::of_kind(nodes, NodeKind::Image).is_empty())
+                && let Some(cache) = assets.take().as_ref().and_then(visual::Pictures::installed)
+            {
+                pictures.set(cache)
+            }
             if last_cover != value.cover {
+                accent.set(
+                    value
+                        .cover
+                        .as_ref()
+                        .and_then(|c| visual::representative(&c.pixels())),
+                );
                 art.set(
                     value
                         .cover
@@ -218,7 +250,12 @@ pub(super) fn panel(dock: Dock, id: WidgetId) -> AnyElement {
     } else {
         body(widget.panel, data, Some(press(0)), None, Artwork::Empty).into_element()
     };
+    let opacity = animated_value(if reduce_motion() { 1. } else { 0. });
+    if !reduce_motion() {
+        let _ = opacity.timing(1., motion::INSTANT_MS, Easing::EaseOut);
+    }
     view()
+        .bind_opacity(&opacity)
         .relative()
         .size_full()
         .bg(move || palette().background)
@@ -310,22 +347,42 @@ impl Artwork {
 #[derive(Default, PartialEq)]
 struct Values {
     labels: Vec<String>,
+    charts: Vec<Vec<Option<u8>>>,
     sliders: Vec<u8>,
     icons: Vec<String>,
+    routes: keyed::Routes,
+    choices: Vec<Option<WidgetId>>,
+    reveals: Vec<bool>,
+    switches: Vec<bool>,
 }
 
 impl Values {
     fn extract(&mut self, nodes: &mut [WidgetNode]) {
         use NodeKind::*;
         for node in nodes {
+            if matches!(node.kind, Select | Segmented) {
+                self.choices.push(node.selected.take());
+            }
+            if let Some(visible) = node.visible.as_mut() {
+                self.reveals.push(std::mem::take(visible));
+            }
+            if let Some(checked) = node.checked.as_mut() {
+                self.switches.push(std::mem::take(checked))
+            }
+            if self.routes.extract(node) {
+                continue;
+            }
             match node.kind {
-                Text | Heading | Progress => self.labels.push(std::mem::take(&mut node.text)),
+                Text | Heading | Progress | Badge | StatusDot => {
+                    self.labels.push(std::mem::take(&mut node.text))
+                }
                 Button if node.id.is_some() => {
                     self.labels.push(std::mem::take(&mut node.text));
                     if let Some(icon) = node.icon.as_mut() {
                         self.icons.push(std::mem::take(icon));
                     }
                 }
+                Chart => self.charts.push(std::mem::take(&mut node.points)),
                 Slider => self.sliders.push(node.value.take().unwrap_or_default()),
                 _ => {}
             }
@@ -362,6 +419,11 @@ struct Ordinal {
     icon: usize,
     button: u16,
     slider: u16,
+    list: usize,
+    choice: usize,
+    chart: usize,
+    reveal: usize,
+    switch: usize,
 }
 
 fn body(
@@ -398,7 +460,7 @@ fn color(value: Option<String>) -> Option<AdaptiveColor> {
 }
 
 fn render(
-    node: WidgetNode,
+    mut node: WidgetNode,
     data: Signal<Data>,
     press: Option<Press>,
     bindings: Option<Bindings>,
@@ -406,13 +468,13 @@ fn render(
     ordinal: &mut Ordinal,
 ) -> AnyElement {
     use NodeKind::*;
-    let fg = color(node.style.foreground);
-    let bg = color(node.style.background);
+    let fg = color(node.style.foreground.take());
+    let bg = color(node.style.background.take());
     let radius = f32::from(node.style.radius);
     let gap = f32::from(node.style.gap);
     let literal = bindings.is_some();
     let slot = ordinal.label;
-    let content = if matches!(node.kind, Text | Heading | Progress)
+    let content = if matches!(node.kind, Text | Heading | Progress | Badge | StatusDot)
         || (node.kind == Button && node.id.is_some())
     {
         ordinal.label += 1;
@@ -425,41 +487,190 @@ fn render(
     let value = move || {
         content
             .and_then(|s| s.with(|t| t.parse::<u8>().ok().filter(|n| *n <= 100)))
-            .or_else(|| data.with(|d| d.percent))
+            .or_else(|| {
+                if node.bind.is_some() {
+                    None
+                } else {
+                    data.with(|d| d.percent)
+                }
+            })
+    };
+    let title = if matches!(
+        node.kind,
+        Select | Segmented | Menu | Popover | Tooltip | Disclosure | List
+    ) {
+        String::new()
+    } else {
+        std::mem::take(&mut node.text)
     };
     let label = move || {
         if literal && node.kind == Progress {
             value().map_or_else(|| "—".into(), |n| format!("{n}%"))
         } else if literal {
-            content.map_or_else(|| node.text.clone(), |s| s.get())
+            content.map_or_else(|| title.clone(), |s| s.get())
         } else {
-            data.with(|d| d.format(&node.text))
+            data.with(|d| d.format(&title))
         }
     };
-    let ink = move || fg.unwrap_or_else(|| palette().text);
-    let accent = move || fg.unwrap_or_else(|| palette().primary);
+    let cover = use_context::<visual::Accent>();
+    let foreground = move || fg.or_else(|| node.tone.map(|tone| visual::ink(tone, cover)));
+    let ink = move || foreground().unwrap_or_else(|| palette().text);
+    let accent = move || foreground().unwrap_or_else(|| palette().primary);
     let mut root = view().rounded(px(radius));
+    if let Some(role) = node.fill {
+        root = root.bg(move || visual::fill(role, cover));
+    }
     if let Some(fill) = bg
         && node.kind != Button
     {
-        root = root.bg(fill).p_2();
+        root = root.bg(fill);
+        if node.layout == Default::default() {
+            root = root.p_2();
+        }
     }
+    root = layout::container(root, node.layout, node.kind, gap);
     match node.kind {
-        Row | Column | List => {
-            root = root.gap(px(gap));
-            if node.kind == Row {
-                root = root.flex_row().items_center();
-                if node.children.iter().all(|child| child.icon.is_some()) {
-                    root = root.justify_center();
-                }
+        Chart => {
+            use ::ui::data::{Chart as Plot, ChartKind};
+            use lattide_config::ChartType as Kind;
+            let kind = match node.chart.unwrap() {
+                Kind::Sparkline => ChartKind::Sparkline,
+                Kind::Line => ChartKind::Line,
+                Kind::Bars => ChartKind::Bars,
+                Kind::Ring => ChartKind::Ring,
+            };
+            let slot = ordinal.chart;
+            ordinal.chart += 1;
+            let points = computed(move || {
+                bindings
+                    .and_then(|frame| frame.with(|(_, v)| v.charts.get(slot).cloned()))
+                    .unwrap_or_else(|| node.points.clone())
+            });
+            let readout = computed(move || {
+                let level = points.with(|p| p.last().copied().flatten());
+                format!(
+                    "{} · {}",
+                    label(),
+                    level.map_or_else(|| "暂无数据".to_string(), |n| format!("{n}%"))
+                )
+            });
+            let plot = Plot::new(kind)
+                .range(0., 100.)
+                .tone(visual::tones(node.tone.or(Some(lattide_config::WidgetTone::Primary))).0);
+            root = root
+                .gap_1()
+                .child(
+                    text(move || readout.get())
+                        .test_id("widget-chart-value")
+                        .text_color(ink)
+                        .text_size(scaled_text(13.))
+                        .accessibility_elements_hidden(true),
+                )
+                .child(
+                    plot.render(
+                        palette,
+                        move || points.with(|p| p.iter().map(|v| v.map(f64::from)).collect()),
+                        move || SharedString::from(readout.get()),
+                    )
+                    .test_id("widget-chart"),
+                );
+        }
+        VirtualList => {
+            // Defer service acquisition to the mounted region. Closed disclosures
+            // must not keep a polling client alive.
+            root = root.child(dynamic(move || {
+                untracked(|| records::list(node.model.unwrap(), label(), node.filterable))
+            }))
+        }
+        Select | Segmented | Menu => {
+            root = root.child(controls::choice(node, ordinal, press, bindings))
+        }
+        Reveal => {
+            let slot = ordinal.reveal;
+            ordinal.reveal += 1;
+            let visible = move || {
+                bindings
+                    .and_then(|f| f.with(|(_, v)| v.reveals.get(slot).copied()))
+                    .or(node.visible)
+                    .unwrap_or_default()
+            };
+            let guarded = press.map(|send| {
+                Rc::new(move |n| {
+                    if untracked(visible) {
+                        send(n)
+                    }
+                }) as Press
+            });
+            let mut body = view().gap(px(gap));
+            for child in node.children {
+                body = body.child(render(child, data, guarded.clone(), bindings, art, ordinal));
+            }
+            root = root.child(::ui::chrome::reveal(visible, body));
+        }
+        Popover | Tooltip | Disclosure => {
+            let mut body = view().gap(px(gap));
+            for child in node.children {
+                body = body.child(render(child, data, press.clone(), bindings, art, ordinal));
+            }
+            root = root.child(controls::surface(node.kind, node.text, body.into_element()));
+        }
+        List if node.keyed && bindings.is_some() => {
+            let slot = ordinal.list;
+            ordinal.list += 1;
+            let filter = signal(String::new());
+            if node.filterable {
+                let query = signal(String::new());
+                root = root.child(::ui::search::field(
+                    palette,
+                    ("widget-filter", node.text),
+                    move || query.get(),
+                    || false,
+                    move |v| filter.set(v.chars().take(128).collect()),
+                    move |v| {
+                        let s: String = v.chars().take(128).collect();
+                        query.set(s.clone());
+                        filter.set(s)
+                    },
+                    move || filter.set(query.get_untracked()),
+                ));
+            }
+            let region = element_ref();
+            root = root.gap(px(gap)).element_ref(&region).child(keyed::rows(
+                region,
+                slot,
+                bindings.unwrap(),
+                data,
+                press,
+                art,
+                filter,
+            ));
+        }
+        Scroll => {
+            let mut children = view().gap(px(gap));
+            for child in node.children {
+                children =
+                    children.child(render(child, data, press.clone(), bindings, art, ordinal));
+            }
+            root = root.child(scroll().flex_1().child(children));
+        }
+        Row | Column | List | Grid | Wrap | Stack => {
+            if node.kind == Row
+                && node.layout.justify.is_none()
+                && node.children.iter().all(|child| child.icon.is_some())
+            {
+                root = root.justify_center();
             }
             let has_slider = node.children.iter().any(|child| child.kind == Slider);
             for (i, child) in node.children.into_iter().enumerate() {
-                let fixed = matches!(child.kind, Icon | Cover)
+                let fixed = child.layout.width.is_some()
+                    || node.layout.justify.is_some()
+                    || matches!(child.kind, Icon | Cover)
                     || child.icon.is_some()
                     || (has_slider && child.kind == Text && !child.truncate);
                 let item = render(child, data, press.clone(), bindings, art, ordinal);
-                if node.kind == Row && !fixed {
+                if node.kind == Stack && i > 0 {
+                    root = root.child(view().absolute().inset_0().child(item));
+                } else if node.kind == Row && !fixed {
                     root = root.child(view().flex_1().min_w(px(0.)).child(item));
                 } else {
                     if node.kind == List && i > 0 {
@@ -470,6 +681,14 @@ fn render(
             }
         }
         Progress => {
+            let region = element_ref();
+            let previous = stored(untracked(value));
+            effect(move || {
+                let current = value();
+                if previous.replace(current) != current {
+                    ::ui::arrange::animate_reorder(region);
+                }
+            });
             root = root
                 .gap_1()
                 .child(
@@ -480,6 +699,7 @@ fn render(
                 )
                 .child(
                     view()
+                        .element_ref(&region)
                         .h(px(6.))
                         .rounded(px(3.))
                         .bg(move || palette().hairline)
@@ -491,6 +711,20 @@ fn render(
                                 .w(move || relative(f32::from(value().unwrap_or(0)) / 100.)),
                         ),
                 );
+        }
+        Image => {
+            if node.layout.width.is_none() {
+                root = root.w(px(64.));
+            }
+            if node.layout.height.is_none() {
+                root = root.h(px(64.));
+            }
+            root = root
+                .overflow_hidden()
+                .child(visual::picture(node.src.unwrap_or_default(), label()));
+        }
+        Badge | StatusDot => {
+            root = root.child(visual::status(node.tone, node.kind == Badge, label))
         }
         Cover => {
             root = root
@@ -516,27 +750,61 @@ fn render(
                     .or(node.value)
                     .unwrap_or_default()
             });
-            let current = nsh_core::element::linked_signal(move || f64::from(committed.get()));
+            if node.target.is_some() {
+                return root
+                    .child(
+                        ::ui::setting::NumericField::new(
+                            "widget-service-level",
+                            name,
+                            (0., 100., 1.),
+                            "%",
+                        )
+                        .disabled(move || disabled)
+                        .render_committed(
+                            palette,
+                            move || f64::from(committed.get()),
+                            |_| {},
+                            move |v| {
+                                if let Some(f) = &press {
+                                    keyed::dispatch(
+                                        f,
+                                        bindings,
+                                        slider_input(index, v.round() as u8),
+                                    );
+                                }
+                            },
+                        ),
+                    )
+                    .into_element();
+            }
+            // External snapshots must not move a thumb during pointer capture.
+            let draft = signal(None::<f64>);
+            let current = move || draft.get().unwrap_or_else(|| f64::from(committed.get()));
             // A rejected commit may leave the published value unchanged.
             // Expire that local override without disturbing a subsequent drag.
             let serial = signal(0u64);
             let slider = ::ui::slider(
                 (0., 100., 1.),
-                move || current.get(),
+                current,
                 move || disabled,
                 move || name.clone().into(),
                 move |v| {
                     serial.set(serial.get_untracked().wrapping_add(1));
-                    current.set(v)
+                    draft.set(Some(v))
                 },
                 move |v| {
                     if !disabled && let Some(f) = &press {
-                        f(slider_input(index, v.round() as u8));
+                        keyed::dispatch(f, bindings, slider_input(index, v.round() as u8));
                         let stamp = serial.get_untracked();
+                        let sent = v.round() as u8;
                         spawn(async move {
                             nsh_core::element::timer(std::time::Duration::from_millis(800)).await;
-                            if serial.get_untracked() == stamp {
-                                current.set(f64::from(committed.get_untracked()));
+                            if serial.get_untracked() == stamp
+                                && draft
+                                    .get_untracked()
+                                    .is_some_and(|v| v.round() as u8 == sent)
+                            {
+                                draft.set(None);
                             }
                         });
                     }
@@ -544,7 +812,7 @@ fn render(
                 ::ui::SliderStyle {
                     colors: move || ::ui::slider_colors(palette()),
                     thickness: 6.,
-                    duration: || motion::FAST_MS,
+                    duration: || motion::duration(motion::FAST_MS, reduce_motion()),
                 },
             );
             root = root
@@ -559,6 +827,45 @@ fn render(
         Button => {
             ordinal.button += 1;
             let n = ordinal.button;
+            if let Some(initial) = node.checked {
+                let slot = ordinal.switch;
+                ordinal.switch += 1;
+                let spoken = label.clone();
+                return root
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(text(label).flex_1().truncate().text_color(ink))
+                    .child(
+                        ::ui::switch::switch(
+                            palette,
+                            move || spoken().into(),
+                            move || {
+                                bindings
+                                    .and_then(|frame| {
+                                        frame.with(|(_, v)| v.switches.get(slot).copied())
+                                    })
+                                    .unwrap_or(initial)
+                            },
+                            move || node.disabled,
+                            move |_| {
+                                if let Some(send) = &press {
+                                    keyed::dispatch(send, bindings, n)
+                                }
+                            },
+                        )
+                        .test_id("widget-switch"),
+                    )
+                    .into_element();
+            }
+            if node.disabled {
+                return root
+                    .child(
+                        ::ui::button::button_fn(palette, move || label().into()).disabled(|| true),
+                    )
+                    .into_element();
+            }
             let spoken = label.clone();
             let content = if let Some(name) = &node.icon {
                 // Keep the button and its accessibility identity when playback
@@ -601,7 +908,7 @@ fn render(
                     .child(content)
                     .on_press(move || {
                         if let Some(f) = &press {
-                            f(n)
+                            keyed::dispatch(f, bindings, n)
                         }
                     }),
             );
@@ -636,6 +943,18 @@ fn render(
 
 pub(crate) fn symbol(name: &str) -> icon::Icon {
     match name {
+        "wifi" => Lucide::Wifi,
+        "bluetooth" => Lucide::Bluetooth,
+        "speaker" => Lucide::Speaker,
+        "headphones" => Lucide::Headphones,
+        "mic" => Lucide::Mic,
+        "volume-x" => Lucide::VolumeX,
+        "search" => Lucide::Search,
+        "chevron-down" => Lucide::ChevronDown,
+        "chevron-right" => Lucide::ChevronRight,
+        "refresh-cw" => Lucide::RefreshCw,
+        "power" => Lucide::Power,
+        "ellipsis" => Lucide::Ellipsis,
         "clock" => Lucide::Clock,
         "calendar" => Lucide::CalendarDays,
         "cpu" => Lucide::Cpu,
@@ -662,6 +981,29 @@ pub(crate) fn symbol(name: &str) -> icon::Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[component]
+    fn HistoryChart() -> impl IntoElement {
+        nsh_core::element::desktop::window().id("history").content(||{
+            let next=signal(false);
+            project(move ||serde_json::from_value(serde_json::json!([
+              {"kind":"chart","chart":"line","text":"CPU","points":[null,70,if next.get(){Some(0)}else{None}]},
+              {"kind":"button","id":"sample","text":"采样"}
+            ])).unwrap(),None,false,move |_| next.set(true))
+        }).into_element()
+    }
+
+    #[test]
+    fn history_readout_distinguishes_missing_and_zero_without_remounting() -> Result<(), String> {
+        let cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<HistoryChart>());
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        app.wait_for("role:image[CPU · 暂无数据]")?;
+        let chart = app.screen().id("id:widget-chart")?;
+        app.press("id:widget-action-sample")?;
+        app.wait_for("role:image[CPU · 0%]")?;
+        assert_eq!(chart, app.screen().id("id:widget-chart")?);
+        Ok(())
+    }
+
     #[component]
     fn Transport() -> impl IntoElement {
         nsh_core::element::desktop::window()
@@ -701,6 +1043,52 @@ mod tests {
             app.wait_for(&format!("role:button[{label}]")).unwrap();
             assert_eq!(ids, controls.map(|id| app.screen().id(id).unwrap()));
         }
+    }
+
+    #[component]
+    fn ReorderingPanel() -> impl IntoElement {
+        nsh_core::element::desktop::window().id("main").content(||{
+            let phase=signal(0);
+            let sent=signal(0u16);
+            on_key_with("f2",KeyOptions {when:nsh_core::keymap::When::Always,..Default::default()},move |_|phase.update(|v|*v+=1));
+            project(move ||{
+                let slider=|id:&str,value|serde_json::json!({"kind":"slider","rowKey":id,"id":id,"text":"same","value":value});
+                let rows=match phase.get(){
+                    0=>vec![slider("a",32)],
+                    1=>vec![slider("b",32),slider("a",62)],
+                    _=>vec![slider("b",32)],
+                };
+                serde_json::from_value(serde_json::json!([
+                    {"kind":"list","keyed":true,"children":rows},
+                    {"kind":"text","text":format!("commit {}",sent.get())}
+                ])).unwrap()
+            },None,false,move|n|sent.set(n))
+        }).into_element()
+    }
+
+    #[test]
+    fn inserting_a_same_name_row_during_capture_keeps_the_original_target() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<ReorderingPanel>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.viewport = Size::new(px(260.), px(320.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let a = "id:widget-slider-a >> role:adjustable";
+        app.wait_for(a).unwrap();
+        let id = app.screen().id(a).unwrap();
+        app.drag_and_hold(a, Point::new(px(190.), px(0.)), Default::default())
+            .unwrap();
+        app.press_key("f2").unwrap();
+        app.wait_for("id:widget-slider-b").unwrap();
+        assert_eq!(id, app.screen().id(a).unwrap());
+        app.drop_held().unwrap();
+        let sent = format!("commit {}", slider_input(2, 100));
+        app.wait_for(&sent).unwrap();
+        app.drag_and_hold(a, Point::new(px(-190.), px(0.)), Default::default())
+            .unwrap();
+        app.press_key("f2").unwrap();
+        app.drop_held().unwrap();
+        assert_eq!(app.screen().count(a).unwrap(), 0);
+        assert_eq!(app.screen().count(&sent).unwrap(), 1);
     }
 
     #[component]
@@ -779,6 +1167,141 @@ mod tests {
                     .unwrap();
             }
             app.press_key("tab").unwrap();
+        }
+    }
+
+    #[component]
+    fn ReversiblePanel() -> impl IntoElement {
+        nsh_core::element::desktop::window().id("reversible").content(||{
+            let show=signal(false);
+            project(move ||serde_json::from_value(serde_json::json!([
+              {"kind":"button","id":"flip","text":"切换"},
+              {"kind":"reveal","visible":show.get(),"children":[{"kind":"button","id":"detail","text":"详情"}]}
+            ])).unwrap(),None,false,move |_| show.update(|v| *v = !*v))
+        }).into_element()
+    }
+
+    #[test]
+    fn reveal_reverses_without_stale_teardown_or_focus_replacement() -> Result<(), String> {
+        for reduced in [false, true] {
+            let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<ReversiblePanel>());
+            cfg.environment.reduce_motion = reduced;
+            let mut app = nsh_testing::Headless::start(cfg).unwrap();
+            let trigger = "id:widget-action-flip";
+            app.wait_for(trigger)?;
+            let id = app.screen().id(trigger)?;
+            for _ in 0..9 {
+                app.press(trigger)?;
+            }
+            app.wait_for("role:button[详情]")?;
+            assert_eq!(app.screen().id(trigger)?, id);
+            app.press(trigger)?;
+            assert!(!app.screen().matches("role:button[详情]")?);
+        }
+        Ok(())
+    }
+
+    #[component]
+    fn InteractivePanel() -> impl IntoElement {
+        nsh_core::element::desktop::window().id("interactive").content(||{
+            let last=signal(0);
+            on_key_with("escape",KeyOptions {when:nsh_core::keymap::When::Always,..Default::default()},move |_|last.set(99));
+            let body=project(move||serde_json::from_str(r#"[
+                {"kind":"segmented","text":"Pages","selected":"one","children":[
+                    {"kind":"button","id":"one","text":"One"},{"kind":"button","id":"two","text":"Two"}]},
+                {"kind":"button","id":"enabled","text":"Enable","checked":false},
+                {"kind":"menu","text":"Actions","children":[{"kind":"menu","text":"More","children":[
+                    {"kind":"button","id":"nested","text":"Nested"}]}]},
+                {"kind":"list","keyed":true,"filterable":true,"text":"Search","children":[
+                    {"kind":"button","id":"left","rowKey":"a","text":"Left"},{"kind":"button","id":"right","rowKey":"b","text":"Right"}]},
+                {"kind":"disclosure","text":"More","children":[{"kind":"text","text":"Inside"}]}
+            ]"#).unwrap(),None,false,move|v|last.set(v));
+            view().child(body).child(text(move||format!("sent {}",last.get())))
+        }).into_element()
+    }
+
+    #[test]
+    fn filter_is_local_and_menu_dismisses_one_level_at_a_time() -> Result<(), String> {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<InteractivePanel>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.reduce_motion = true;
+        cfg.environment.os = nsh_core::platform::Os::Linux;
+        cfg.viewport = Size::new(px(480.), px(650.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        app.wait_for("id:widget-filter")?;
+        app.type_text("id:widget-filter", "rig")?;
+        assert!(!app.screen().matches("id:widget-action-left")?);
+        assert!(app.screen().shows("sent 0"));
+        app.press("id:widget-action-right")?;
+        app.wait_for("sent 6")?;
+        app.press("id:widget-trigger")?;
+        app.wait_for("id:widget-submenu")?;
+        app.hover("id:widget-submenu")?;
+        app.wait_for("id:widget-menu-command")?;
+        app.press_key("escape")?;
+        assert!(!app.screen().matches("id:widget-menu-command")?);
+        assert!(app.screen().matches("id:widget-submenu")?);
+        app.press_key("escape")?;
+        assert!(!app.screen().matches("id:widget-submenu")?);
+        assert!(app.screen().shows("sent 6"));
+        app.press_key("escape")?;
+        app.wait_for("sent 99")?;
+        app.press("id:widget-switch")?;
+        app.wait_for("sent 3")?;
+        app.press("id:widget-disclosure")?;
+        app.wait_for("Inside")?;
+        Ok(())
+    }
+
+    #[component]
+    fn ResponsivePanel() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("main")
+            .content(|| {
+                let nodes: Vec<WidgetNode> = serde_json::from_str(
+                    r#"[{"kind":"scroll","layout":{"height":180},"children":[
+                {"kind":"grid","layout":{"columns":2,"minCell":140},"style":{"gap":8},"children":[
+                    {"kind":"text","text":"grid A"},
+                    {"kind":"text","text":"grid B"}
+                ]},
+                {"kind":"stack","layout":{"clip":true,"height":32},"children":[
+                    {"kind":"text","text":"base"},
+                    {"kind":"text","text":"overlay"}
+                ]},
+                {"kind":"wrap","children":[
+                    {"kind":"text","layout":{"width":150},"text":"wide A"},
+                    {"kind":"text","layout":{"width":150},"text":"wide B"}
+                ]}
+            ]}]"#,
+                )
+                .unwrap();
+                project(move || nodes.clone(), None, false, |_| {})
+            })
+            .into_element()
+    }
+
+    #[test]
+    fn grid_wrap_and_overlay_use_the_measured_panel_width_at_mixed_dpi() {
+        for (width, ratio, narrow) in [(240., 3., true), (380., 1., false)] {
+            let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<ResponsivePanel>());
+            cfg.environment.pixel_ratio = ratio;
+            cfg.environment.os = nsh_core::platform::Os::Windows;
+            cfg.viewport = Size::new(px(width), px(260.));
+            let mut app = nsh_testing::Headless::start(cfg).unwrap();
+            app.wait_for("wide B").unwrap();
+            let y = |name: &str| {
+                app.screen()
+                    .layout(name)
+                    .unwrap()
+                    .unwrap()
+                    .bounds
+                    .origin
+                    .y
+                    .0
+            };
+            assert_eq!(y("grid A") < y("grid B"), narrow);
+            assert_eq!(y("base"), y("overlay"));
+            assert_eq!(y("wide A") < y("wide B"), narrow);
         }
     }
 

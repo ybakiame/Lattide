@@ -419,6 +419,18 @@ pub fn widget_icon_item(name: &str) -> nsh_base::SelectItem {
         "播放",
         "暂停",
         "下一曲",
+        "无线网络",
+        "蓝牙",
+        "扬声器",
+        "耳机",
+        "麦克风",
+        "静音",
+        "搜索",
+        "向下",
+        "向右",
+        "刷新",
+        "电源",
+        "更多",
     ];
     let title = WIDGET_ICONS
         .iter()

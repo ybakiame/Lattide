@@ -206,6 +206,19 @@ impl Document {
             ))
             .child(dynamic(move || {
                 let path = self.file.get();
+                if lattide_ext::assets::is_image(&path) {
+                    let image_src = self
+                        .files
+                        .with(|files| crate::popup::custom::visual::source(files, &path));
+                    return match image_src {
+                        Some(data) => view()
+                            .items_center()
+                            .child(image(data).size(px(192.)))
+                            .child(hint("包内图片 · 只读"))
+                            .into_element(),
+                        None => hint("图片无效或超过大小限制").into_element(),
+                    };
+                }
                 let current = if path == README {
                     mode.get()
                 } else {

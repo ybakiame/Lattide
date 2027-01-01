@@ -1,6 +1,8 @@
 //! A disposable instance with sample data only. Editing never dispatches actions.
 use super::*;
+use crate::popup::custom::visual::Pictures;
 use lattide_config::WidgetValues;
+use lattide_desktop_shell::widget::tsx::Draft;
 use lattide_desktop_shell::widget::{
     Data,
     tsx::{Diagnostic, Frame, Runtime, filtered},
@@ -18,6 +20,7 @@ pub(crate) struct Preview {
     pub surface: Signal<usize>,
     pub restart: Signal<usize>,
     sample: Stored<Data>,
+    pictures: Signal<Pictures>,
     pub validated: Signal<Option<ExtensionRef>>,
 }
 impl Preview {
@@ -37,7 +40,9 @@ impl Preview {
         // A draft can change without changing the source. Keep the live VM and
         // its state while the runtime refreshes views with new sample settings.
         let project = computed(project);
+        let next_pictures = stored(None::<Pictures>);
         let this = Self {
+            pictures: signal(Pictures::default()),
             validated: signal(None),
             runtime: stored(Runtime::default()),
             sample: stored(Data::sample(&name)),
@@ -73,6 +78,7 @@ impl Preview {
             if !run {
                 this.runtime.replace(Runtime::default());
                 this.frame.set(None);
+                this.pictures.set(Pictures::default());
             }
             this.error.set(None);
             this.busy.set(true);
@@ -96,24 +102,27 @@ impl Preview {
                     Some(f) => f.with_untracked(reference).and_then(|r| r.validate()),
                     None => p.validate(),
                 };
-                if let Err(error) = valid {
-                    let diagnostic = Diagnostic {
-                        error,
-                        file: "manifest.toml".into(),
-                        line: 1,
-                        column: 1,
-                    };
-                    this.runtime.with(|r| {
-                        *r = Runtime::default();
-                        r.error = Some(diagnostic.clone());
-                        r.frame = this.frame.get_untracked();
-                    });
-                    this.error.set(Some(diagnostic));
-                    this.busy.set(false);
-                    return;
-                }
-                let draft =
-                    files.map(|f| f.with_untracked(|files| serde_json::to_string(files).unwrap()));
+                let prepared = valid.and_then(|_| prepare(files, &p, run));
+                let (draft, pictures) = match prepared {
+                    Ok(pair) => pair,
+                    Err(error) => {
+                        let diagnostic = Diagnostic {
+                            error,
+                            file: "manifest.toml".into(),
+                            line: 1,
+                            column: 1,
+                        };
+                        this.runtime.with(|r| {
+                            *r = Runtime::default();
+                            r.error = Some(diagnostic.clone());
+                            r.frame = this.frame.get_untracked();
+                        });
+                        this.error.set(Some(diagnostic));
+                        this.busy.set(false);
+                        return;
+                    }
+                };
+                next_pictures.replace(pictures);
                 this.runtime
                     .with(|r| r.load_draft(&p, &this.sample.get(), !run, draft));
                 this.log.set(
@@ -131,6 +140,9 @@ impl Preview {
                     this.busy.set(false);
                     if r.error.is_none() {
                         this.validated.set(Some(project.get_untracked()));
+                        if let Some(cache) = next_pictures.replace(None) {
+                            this.pictures.set(cache)
+                        }
                     }
                     this.log.set(
                         if r.error.is_some() {
@@ -300,6 +312,7 @@ impl Preview {
                     .bg(move || palette().panel)
                     .child(dynamic(move || {
                         if let Some(surface) = selected.get() {
+                            provide_context(self.pictures);
                             let nodes = move || {
                                 self.frame.with(|frame| {
                                     frame
@@ -314,6 +327,9 @@ impl Preview {
                             };
                             let sample = filtered(&p(), &self.sample.get());
                             let percent = sample.percent;
+                            provide_context(crate::popup::custom::records::Source::Sample(
+                                sample.services.clone(),
+                            ));
                             return untracked(|| {
                                 crate::popup::custom::project(
                                     nodes,
@@ -362,4 +378,34 @@ impl Preview {
                 },
             ))
     }
+}
+
+fn prepare(
+    files: Option<Signal<Files>>,
+    p: &ExtensionRef,
+    run: bool,
+) -> Result<(Option<Draft>, Option<Pictures>), String> {
+    let Some(files) = files else {
+        return Ok((
+            None,
+            run.then(|| Pictures::installed(p).unwrap_or_default()),
+        ));
+    };
+    let has_images =
+        files.with_untracked(|files| files.keys().any(|k| lattide_ext::assets::is_image(k)));
+    if !has_images {
+        return Ok((
+            Some(Draft::Sources(files.with_untracked(|files| {
+                serde_json::to_string(files).unwrap()
+            }))),
+            Some(Pictures::default()),
+        ));
+    }
+    let project = Project::from_files(files.get_untracked()).map_err(|e| format!("{e:#}"))?;
+    let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+    project.write_to(folder.path()).map_err(|e| e.to_string())?;
+    Ok((
+        Some(Draft::Folder(folder)),
+        run.then(|| Pictures::from_project(&project)),
+    ))
 }
