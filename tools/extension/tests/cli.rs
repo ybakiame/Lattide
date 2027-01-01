@@ -509,10 +509,17 @@ fn center_pages_share_selection_and_preview_is_read_only() {
             match page {
                 "apps" => {
                     assert_eq!(nodes[3]["selected"], "out-1");
-                    assert_eq!(
-                        nodes[5]["children"][0]["children"][0]["children"][2]["checked"],
-                        false
-                    );
+                    let volume = &nodes[5]["children"][0];
+                    assert_eq!(volume["layout"]["paddingX"], 8);
+                    assert_eq!(volume["layout"]["paddingY"], 6);
+                    assert_eq!(volume["layout"]["hoverFill"], "inset");
+                    assert_eq!(volume["layout"]["focusWithinFill"], "accent");
+                    let header = volume["children"][0]["children"].as_array().unwrap();
+                    assert_eq!(header.len(), 2, "only the slider shows the percentage");
+                    assert_eq!(header[0]["layout"]["fontWeight"], 500);
+                    assert_eq!(header[0]["layout"]["fontSize"], 14);
+                    assert_eq!(header[1]["checked"], false);
+                    assert_eq!(volume["children"][1]["kind"], "slider");
                 }
                 "devices" => assert_eq!(nodes[4]["model"], "bluetooth"),
                 _ => assert_eq!(nodes[3]["kind"], "grid"),
