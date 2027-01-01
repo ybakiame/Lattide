@@ -751,6 +751,22 @@ fn render(
                     .unwrap_or_default()
             });
             if node.target.is_some() {
+                if !disabled
+                    && node.volume_wheel == node.target
+                    && let Some(f) = press.clone()
+                {
+                    root = root.on_wheel(super::volume::wheel_handler(
+                        || true,
+                        || global::<super::volume::WheelStep>().get_untracked().0,
+                        move |step| {
+                            let current = committed.get_untracked();
+                            let next = (i16::from(current) + step).clamp(0, 100) as u8;
+                            if next != current {
+                                keyed::dispatch(&f, bindings, slider_input(index, next));
+                            }
+                        },
+                    ));
+                }
                 return root
                     .child(
                         ::ui::setting::NumericField::new(
@@ -1100,6 +1116,34 @@ mod tests {
             app.wait_for(&format!("role:button[{label}]")).unwrap();
             assert_eq!(ids, controls.map(|id| app.screen().id(id).unwrap()));
         }
+    }
+
+    #[component]
+    fn OutputWheelPanel() -> impl IntoElement {
+        nsh_core::element::desktop::window().id("wheel").content(||{
+            let sent=signal(0u16);
+            project(move ||serde_json::from_value(serde_json::json!([
+                {"kind":"slider","target":1,"volumeWheel":1,"id":"master","text":"speaker","value":50},
+                {"kind":"text","text":format!("commit {}",sent.get())}
+            ])).unwrap(),None,false,move|n|sent.set(n))
+        }).into_element()
+    }
+
+    #[test]
+    fn service_wheel_steps_use_the_bound_slider() {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<OutputWheelPanel>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.viewport = Size::new(px(480.), px(300.));
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let id = "id:widget-service-level >> role:adjustable";
+        app.wait_for(id).unwrap();
+        let step = 16. * lattide_desktop_shell::audio::wheel_lines();
+        app.wheel(id, Point::new(px(step), px(0.))).unwrap();
+        app.wait_for("commit 0").unwrap();
+        app.wheel(id, Point::new(px(0.), px(-step))).unwrap();
+        app.wait_for(&format!("commit {}", slider_input(1, 55)))
+            .unwrap();
     }
 
     #[component]

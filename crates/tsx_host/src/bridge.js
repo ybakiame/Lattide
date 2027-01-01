@@ -82,8 +82,8 @@ function styled(props) {
 }
 function make(kind, props) {
     if ("class" in props || "classList" in props) props = styled(props);
-    const {gap, radius, foreground, background, tone, fill, rowKey, keyed, bind, target, width, height, minWidth, maxWidth, padding, margin, paddingX, paddingY, marginX, marginY, fontSize, fontWeight, hoverFill, focusWithinFill, clip, align, justify, columns, minCell, ...rest} = props;
-    const node = {kind, tone, fill, rowKey, keyed, bind, target, style: {gap, radius, foreground, background}};
+    const {gap, radius, foreground, background, tone, fill, rowKey, keyed, bind, target, volumeWheel, width, height, minWidth, maxWidth, padding, margin, paddingX, paddingY, marginX, marginY, fontSize, fontWeight, hoverFill, focusWithinFill, clip, align, justify, columns, minCell, ...rest} = props;
+    const node = {kind, tone, fill, rowKey, keyed, bind, target, volumeWheel, style: {gap, radius, foreground, background}};
     const layout = {width, height, minWidth, maxWidth, padding, margin, paddingX, paddingY, marginX, marginY, fontSize, fontWeight, hoverFill, focusWithinFill, clip, align, justify, columns, minCell};
     if (Object.values(layout).some(v => v !== undefined)) node.layout = layout;
     nodes.add(node);

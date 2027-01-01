@@ -309,6 +309,10 @@ export default function Widget({ ui, surface, togglePanel, data }: WidgetContext
 
 [主配置](configuration.md)只引用本机快照，位于配置旁的 `extensions/<id>/<revision>/`。内容标识覆盖文件名和原始内容，包括 README。每次加载都会核对编译结果，版本号相同也不能沿用被修改文件的授权。不同版本分别存储。
 
+### 滚轮调节扬声器
+
+控制中心示例在顶栏根节点 `<Row volumeWheel={primary.id}>` 声明当前默认输出。只有真实滚轮手势、启用的实例、有效的默认输出、`audio` 和 `audio_control` 授权同时满足才调音。已有的滚轮动作优先。每格沿用内置音量步长，连续滚动按设备最新读数累加，默认输出变化后丢弃原设备的排队请求。面板可在输出滑块上同时声明 `target={primary.id} volumeWheel={primary.id}`，滚动按滑块路径提交，模拟预览不写设备。仅在音量可用时提供设备 ID。
+
 ### 更新和移除
 
 1. 保存设置和工作台草稿。打开要更新的实例，选择「属性 → 从扩展包或目录更新」，选取 `.lattide` 文件或工程的 `manifest.toml`。新工程必须与当前实例具有相同的扩展 ID。

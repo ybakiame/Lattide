@@ -378,6 +378,22 @@ impl Bar {
                 } else {
                     gesture.binding(w)?
                 };
+                if a == WidgetAction::None
+                    && matches!(gesture, Gesture::ScrollUp | Gesture::ScrollDown)
+                    && let Some(output) = instance.tsx.wheel_output(&instance.input)
+                    && let Some(client) = &mut instance.services
+                {
+                    let step = builtin::volume_step(config);
+                    client.step_output(
+                        output,
+                        if gesture == Gesture::ScrollUp {
+                            step
+                        } else {
+                            -step
+                        },
+                    );
+                    return None;
+                }
                 instance.tsx.event(
                     &instance.input,
                     gesture.name(),

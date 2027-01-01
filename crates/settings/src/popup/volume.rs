@@ -11,6 +11,23 @@ fn units(delta: WheelDelta, lines: f32) -> i16 {
     (-p.y.0 * 120. / (16. * lines)).round() as i16
 }
 
+pub(super) fn wheel_handler(
+    ready: impl Fn() -> bool + 'static,
+    step: impl Fn() -> i16 + 'static,
+    adjust: impl Fn(i16) + 'static,
+) -> impl Fn(&WheelEvent) {
+    let wheel = stored(VolumeWheel::default());
+    move |event: &WheelEvent| {
+        if event.modifiers.ctrl || event.modifiers.shift || !ready() {
+            return;
+        }
+        let delta = wheel.with(|w| w.push(units(event.delta, wheel_lines()), step()));
+        if delta != 0 {
+            adjust(delta);
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct WheelStep(pub i16);
 impl Default for WheelStep {
@@ -372,7 +389,6 @@ fn body(
         on_key("up", move |_| update(value() + 2.));
         on_key("down", move |_| update(value() - 2.));
     }
-    let wheel = stored(VolumeWheel::default());
     let handle = component_ref();
     let slider = ::ui::slider(
         (0., 100., 1.),
@@ -396,15 +412,7 @@ fn body(
         },
     );
     view()
-        .on_wheel(move |event: &WheelEvent| {
-            if event.modifiers.ctrl || event.modifiers.shift || !ready() {
-                return;
-            }
-            let delta = wheel.with(|w| w.push(units(event.delta, wheel_lines()), step()));
-            if delta != 0 {
-                adjust(delta)
-            }
-        })
+        .on_wheel(wheel_handler(ready, step, adjust))
         .px_5()
         .pt(if keys { px(16.) } else { px(4.) })
         .pb_4()

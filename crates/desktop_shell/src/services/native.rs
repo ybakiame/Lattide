@@ -30,10 +30,9 @@ impl Scan<'_> {
     }
     fn apply(&self, job: &Job) -> Outcome {
         use Outcome::*;
-        let cmd = job.cmd;
-        if !job.valid() || !self.data.supports(cmd) {
+        let Some(cmd) = job.resolve(&self.data) else {
             return Stale;
-        }
+        };
         if let Some(id) = cmd.target() {
             let Some((_, target)) = self.targets.iter().find(|(k, _)| *k == id) else {
                 return Stale;
@@ -177,6 +176,7 @@ pub(crate) fn probe_private(key: &str) -> Result<()> {
     let cmd = Command::Level(id, 42);
     let job = Job {
         cmd,
+        output_step: None,
         scope: Arc::downgrade(&scope),
         reply: Arc::new(Mutex::new(Receipt {
             command: cmd,

@@ -269,6 +269,12 @@ pub struct WidgetNode {
     pub bind: Option<WidgetBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "volumeWheel"
+    )]
+    pub volume_wheel: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<WidgetId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -549,6 +555,13 @@ fn validate_nodes(
         n.validate_controls()?;
         if n.keyed && n.kind != NodeKind::List {
             return Err("只有 List 可以指定 keyed");
+        }
+        if let Some(id) = n.volume_wheel
+            && (id == 0
+                || !(n.kind == NodeKind::Row
+                    || (n.kind == NodeKind::Slider && n.target == Some(id))))
+        {
+            return Err("volumeWheel 需要顶栏 Row 或同一输出的音量滑块");
         }
         if n.target.is_some()
             && (n.kind != NodeKind::Slider || n.bind.is_some() || n.target == Some(0))

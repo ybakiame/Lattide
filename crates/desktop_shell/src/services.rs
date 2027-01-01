@@ -21,6 +21,8 @@ struct Shared {
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 struct Job {
     cmd: Command,
+    // Only native wheel gestures can enqueue a relative change.
+    output_step: Option<i16>,
     expires: Instant,
     reply: Arc<Mutex<Receipt>>,
     scope: Weak<()>,
@@ -29,6 +31,18 @@ struct Job {
 impl Job {
     fn valid(&self) -> bool {
         self.scope.strong_count() != 0 && Instant::now() < self.expires
+    }
+    fn resolve(&self, snapshot: &Snapshot) -> Option<Command> {
+        if !self.valid() || !snapshot.supports(self.cmd) {
+            return None;
+        }
+        if let Some(step) = self.output_step {
+            let cmd = output_change(snapshot, self.cmd.target()?, step)?;
+            self.reply.lock().unwrap().command = cmd;
+            Some(cmd)
+        } else {
+            Some(self.cmd)
+        }
     }
     fn finish(&self, outcome: Outcome) {
         self.reply.lock().unwrap().outcome = outcome;
@@ -72,6 +86,19 @@ fn worker(domain: Domain) -> Arc<Shared> {
         latest.lock().unwrap().1.status = Status::Unavailable;
     }
     shared
+}
+
+#[cfg(any(windows, test))]
+fn output_change(s: &Snapshot, id: u32, step: i16) -> Option<Command> {
+    if !s.supports(Command::Level(id, 0)) {
+        return None;
+    }
+    let device = s
+        .items
+        .iter()
+        .find(|r| r.id == id && r.kind == Kind::Output && r.primary)?;
+    let level = i16::from(device.level?).saturating_add(step).clamp(0, 100);
+    Some(Command::Level(id, level as u8))
 }
 
 pub struct Client {
@@ -119,7 +146,21 @@ impl Client {
         };
         (at.elapsed() < Duration::from_secs(lifetime)).then_some(r)
     }
+    #[cfg(any(windows, test))]
+    pub(crate) fn step_output(&mut self, id: u32, step: i16) {
+        let Some(cmd) = self
+            .workers
+            .iter()
+            .find_map(|w| output_change(&w.latest.lock().unwrap().1, id, step))
+        else {
+            return;
+        };
+        self.enqueue(cmd, Some(step))
+    }
     pub fn request(&mut self, cmd: Command) {
+        self.enqueue(cmd, None)
+    }
+    fn enqueue(&mut self, cmd: Command, output_step: Option<i16>) {
         let now = Instant::now();
         let ticket = Arc::new(Mutex::new(Receipt {
             command: cmd,
@@ -131,6 +172,7 @@ impl Client {
         });
         let job = Job {
             cmd,
+            output_step,
             expires: now + Duration::from_secs(2),
             scope: Arc::downgrade(&self.scope),
             reply: ticket.clone(),
@@ -217,6 +259,34 @@ mod tests {
         assert_eq!(second.id(&first, "session/1/a".into()), id);
         assert_ne!(second.id(&first, "session/2/a".into()), id);
         assert_ne!(second.id(&Keys::default(), "session/1/a".into()), id);
+    }
+    #[test]
+    fn wheel_steps_are_relative_to_the_latest_primary_output() {
+        let (tx, rx) = mpsc::sync_channel(4);
+        let mut state = lattide_config::services::sample().remove(0);
+        let mut client = Client::new([]);
+        client.workers.push(Arc::new(Shared {
+            tx,
+            latest: Arc::new(Mutex::new((Instant::now(), state.clone()))),
+        }));
+        client.step_output(3, 5);
+        client.step_output(2, 5);
+        assert!(rx.try_recv().is_err());
+        client.step_output(1, 5);
+        client.step_output(1, 5);
+        let one = rx.try_recv().unwrap();
+        let two = rx.try_recv().unwrap();
+        assert_eq!(one.resolve(&state), Some(Command::Level(1, 55)));
+        state.items[0].level = Some(55);
+        assert_eq!(two.resolve(&state), Some(Command::Level(1, 60)));
+        state.items[0].level = Some(98);
+        assert_eq!(two.resolve(&state), Some(Command::Level(1, 100)));
+        assert_eq!(output_change(&state, 1, -100), Some(Command::Level(1, 0)));
+        state.items[0].primary = false;
+        assert_eq!(two.resolve(&state), None);
+        state.items[0].primary = true;
+        drop(client);
+        assert_eq!(two.resolve(&state), None);
     }
     #[test]
     fn private_receipts_expiry_and_last_owner_release() {

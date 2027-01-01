@@ -60,6 +60,25 @@ pub struct Frame {
 }
 
 impl Frame {
+    #[cfg(any(windows, test))]
+    fn wheel_output(&self, data: &Data, project: &ExtensionRef) -> Option<u32> {
+        let [root] = self.bar.as_slice() else {
+            return None;
+        };
+        let id = root.volume_wheel?;
+        let cmd = ServiceCommand::Level(id, 0);
+        (!data.preview
+            && cmd.allowed(&project.permissions)
+            && self.service_keys == service_keys(data)
+            && self.service_keys.contains(&id)
+            && data.services.iter().any(|s| {
+                s.supports(cmd)
+                    && s.items.iter().any(|r| {
+                        r.id == id && r.primary && r.kind == lattide_config::services::Kind::Output
+                    })
+            }))
+        .then_some(id)
+    }
     pub fn panel(&self, pinned: bool) -> &[WidgetNode] {
         if pinned && !self.sidebar.is_empty() {
             &self.sidebar
@@ -135,7 +154,14 @@ impl Frame {
             }
         }
         for node in WidgetNode::of_kind(self.panel(pinned), lattide_config::NodeKind::Slider) {
-            (node.id, node.disabled, node.target, node.bind).hash(&mut hash);
+            (
+                node.id,
+                node.disabled,
+                node.target,
+                node.bind,
+                node.volume_wheel,
+            )
+                .hash(&mut hash);
         }
         hash.finish() as usize & (usize::MAX >> 16)
     }
@@ -701,6 +727,16 @@ impl Runtime {
             Err(e) => self.error = Some(e),
         }
     }
+    /// Only a live, reviewed bar frame may opt into the native output wheel.
+    #[cfg(windows)]
+    pub(crate) fn wheel_output(&self, data: &Data) -> Option<u32> {
+        if self.pending() || self.live.is_none() || self.live_project != self.project {
+            return None;
+        }
+        self.frame
+            .as_ref()?
+            .wheel_output(data, self.project.as_ref()?)
+    }
     pub fn event(&self, data: &Data, event: &str, surface: &str, button: u16, allow: bool) {
         if let (Some(worker), Some(p)) = (&self.live, &self.project) {
             if allow && (self.live_project.as_ref() != Some(p) || self.pending()) {
@@ -961,6 +997,38 @@ mod tests {
             serde_json::to_string(&lattide_config::HostReady::CURRENT).unwrap()
         );
         assert!(response(&mut line.as_bytes(), true).unwrap().is_none());
+    }
+
+    #[test]
+    fn volume_wheel_requires_live_primary_output_and_matching_grant() {
+        let mut data = Data::sample("test");
+        data.preview = false;
+        data.services = lattide_config::services::sample();
+        let mut project = ExtensionRef {
+            permissions: vec![Permission::Audio],
+            ..Default::default()
+        };
+        let mut f = Frame {
+            bar: serde_json::from_str(r#"[{"kind":"row","volumeWheel":1}]"#).unwrap(),
+            service_keys: service_keys(&data),
+            ..Default::default()
+        };
+        assert_eq!(f.wheel_output(&data, &project), None);
+        project.permissions.push(Permission::AudioControl);
+        assert_eq!(f.wheel_output(&data, &project), Some(1));
+        for id in [None, Some(2), Some(3), Some(0)] {
+            f.bar[0].volume_wheel = id;
+            assert_eq!(f.wheel_output(&data, &project), None);
+        }
+        f.bar[0].volume_wheel = Some(1);
+        data.preview = true;
+        assert_eq!(f.wheel_output(&data, &project), None);
+        data.preview = false;
+        data.services[0].items[0].primary = false;
+        assert_eq!(f.wheel_output(&data, &project), None);
+        data.services[0].items[0].primary = true;
+        f.service_keys.clear();
+        assert_eq!(f.wheel_output(&data, &project), None);
     }
 
     #[test]

@@ -251,7 +251,8 @@ interface WidgetUI {
     SearchField(props: WidgetLabeledGroup):JSX.Element;
     /** Only at the root of popup or sidebar. Sidebar supports start and end. */
     Panel(props: { id: string; anchor?: "start" | "center" | "end"; children?: WidgetChild }): JSX.Element;
-    Row(props: WidgetGroupProps): JSX.Element;
+    /** Bind a bar root row to the current default output ID. Requires audio_control. */
+    Row(props: WidgetGroupProps & { volumeWheel?: number }): JSX.Element;
     Column(props: WidgetGroupProps): JSX.Element;
     Grid(props: WidgetLayoutProps & { columns: number; minCell?: number }): JSX.Element;
     Wrap(props: WidgetGroupProps): JSX.Element;
@@ -269,7 +270,7 @@ interface WidgetUI {
     /** Panel only. Uses the current media artwork or a fallback icon. */
     Cover(props: WidgetStyle): JSX.Element;
     /** Panel only. Integer 0–100. Commits once at the end of the gesture. */
-    Slider(props: WidgetStyle & { id: string; label: string; value: number } & ({ bind?: "mediaProgress" | "mediaVolume"; target?: never } | { target: number; bind?: never }) & (
+    Slider(props: WidgetStyle & { id: string; label: string; value: number } & ({ bind?: "mediaProgress" | "mediaVolume"; target?: never } | { target: number; bind?: never; volumeWheel?: number }) & (
         { disabled?: boolean; onChange: (value: number) => void } |
         { disabled: true; onChange?: never }
     )): JSX.Element;
