@@ -11,11 +11,46 @@ use lattide_config::ExtensionProtocol;
 use project::Project;
 use std::{env, io::Read, path::Path};
 
-const USAGE: &str = "lattide-ext new <目录> <扩展ID> | vscode <工程目录> | check <目录或文件.lattide> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
+const USAGE: &str = "lattide-ext new <目录> <扩展ID> | vscode <工程目录> | list <目录> [--json] | check <目录或文件.lattide> | pack <目录> <文件.lattide> | install <文件.lattide> <安装根目录> | prune <配置文件> [--apply] | compile <目录> | render <可信目录> [--events] | preview <可信目录> | watch <可信目录> [--events]";
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        [cmd, dir, rest @ ..] if cmd == "list" => {
+            ensure!(
+                rest.is_empty() || matches!(rest,[flag] if flag=="--json"),
+                "{USAGE}"
+            );
+            let catalog = lattide_ext::catalog::Catalog::scan(Path::new(dir))?;
+            if !rest.is_empty() {
+                println!("{}", serde_json::to_string(&catalog)?);
+            } else {
+                for p in &catalog.packages {
+                    let r = &p.extension;
+                    let permissions = r
+                        .permissions
+                        .iter()
+                        .map(|p| p.key())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    println!(
+                        "{} {} · {} · {} · {} · {}",
+                        r.id,
+                        r.version,
+                        p.name,
+                        r.revision,
+                        permissions,
+                        p.path.display()
+                    );
+                }
+                for issue in catalog.issues {
+                    eprintln!("{issue}");
+                }
+                if catalog.truncated {
+                    eprintln!("只显示部分结果，请缩小目录范围");
+                }
+            }
+        }
         [cmd, dir] if cmd == "vscode" => editor::setup(Path::new(dir))?,
         [cmd, path, rest @ ..] if cmd == "prune" => {
             let apply = matches!(rest,[flag] if flag=="--apply");
