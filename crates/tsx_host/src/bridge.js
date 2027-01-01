@@ -40,12 +40,46 @@ function children(value) {
     return result;
 }
 function make(kind, props) {
-    const {gap, radius, foreground, background, ...rest} = props;
-    const node = {kind, style: {gap, radius, foreground, background}};
+    const {gap, radius, foreground, background, tone, fill, rowKey, keyed, bind, target, width, height, minWidth, maxWidth, padding, margin, clip, align, justify, columns, minCell, ...rest} = props;
+    const node = {kind, tone, fill, rowKey, keyed, bind, target, style: {gap, radius, foreground, background}};
+    const layout = {width, height, minWidth, maxWidth, padding, margin, clip, align, justify, columns, minCell};
+    if (Object.values(layout).some(v => v !== undefined)) node.layout = layout;
     nodes.add(node);
-    if (["row", "column", "list"].includes(kind)) {
+    if (["row", "column", "list", "grid", "wrap", "stack", "scroll"].includes(kind)) {
         node.children = children(rest.children);
         delete rest.children;
+    } else if (kind === "reveal") {
+        node.children = children(rest.children);
+        node.visible = rest.visible;
+        delete rest.children;
+        delete rest.visible;
+    } else if (["select","segmented","menu","disclosure","popover","tooltip"].includes(kind)) {
+        node.children = children(rest.children);
+        node.text = rest.label;
+        node.selected = rest.selected;
+        node.filterable = rest.filterable;
+        for (const key of ["children","label","selected","filterable"]) delete rest[key];
+    } else if (kind === "chart") {
+        const {points, chart, label} = rest;
+        if (!Array.isArray(points) || points.length > 60 || Array.from(points).some(p =>
+            p !== null && (!Number.isInteger(p) || p < 0 || p > 100)))
+            throw Error("图表数据应为 0–100 的整数或 null，最多 60 个");
+        node.chart = chart;
+        node.points = points;
+        node.text = label;
+        for (const key of ["chart","points","label"]) delete rest[key];
+    } else if (kind === "virtuallist") {
+        node.model = rest.model;
+        node.text = rest.label;
+        node.filterable = rest.filterable;
+        delete rest.model;
+        delete rest.label;
+        delete rest.filterable;
+    } else if (kind === "image") {
+        node.src = rest.src;
+        node.text = rest.alt;
+        delete rest.src;
+        delete rest.alt;
     } else if (kind === "cover") {
         // The native panel supplies the only permitted image source.
     } else if (kind === "slider") {
@@ -86,7 +120,11 @@ function make(kind, props) {
             delete rest.truncate;
         }
         if (kind === "button") {
-            const {id, action, onPress, icon} = rest;
+            const {id, action, onPress, icon, checked, disabled} = rest;
+            node.checked = checked;
+            node.disabled = disabled;
+            delete rest.checked;
+            delete rest.disabled;
             if (id !== undefined) {
                 if (typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,23}$/.test(id))
                     throw Error("按钮 id 应为 1–24 个小写字母、数字、短横线或下划线，以字母开头");
@@ -113,10 +151,11 @@ function make(kind, props) {
 }
 
 // Match the native hit test order, even if child nodes were created out of order.
-function controls(list, kind, out = []) {
+function controls(list, kind, out = [], hidden = false) {
     for (const node of list) {
-        if (node.kind === kind) out.push(node);
-        if (node.children) controls(node.children, kind, out);
+        // Keep ordinals stable as a Reveal closes, but invalidate pending input.
+        if (node.kind === kind) out.push(hidden ? {id:node.id, disabled:true} : node);
+        if (node.children) controls(node.children, kind, out, hidden || node.visible === false);
     }
     return out;
 }
@@ -141,7 +180,11 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
     function subscribe(...events) {
         subscriptions ??= { tick: false, media: false, visibility: false, desktop: false };
         for (const name of events) {
-            if (name !== "services" && name !== "tick" && name !== "media" && name !== "visibility" && name !== "desktop")
+            if (name === "media.info") {
+                subscriptions.media_info = true;
+                continue;
+            }
+            if (name !== "system" && name !== "services" && name !== "tick" && name !== "media" && name !== "visibility" && name !== "desktop")
                 throw Error("未知订阅事件");
             subscriptions[name] = true;
         }
@@ -199,6 +242,8 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
         freeze(cmd);
         freeze(data.serviceResult);
     }
+    if (data.samples) { for (const sample of data.samples) freeze(sample); freeze(data.samples); }
+    if (data.screen) freeze(data.screen);
     if (data.player) freeze(data.player);
     if (data.desktop) {
         for (const space of data.desktop.workspaces) freeze(space);
@@ -214,7 +259,7 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
     const slider = event === "slider" ? freeze(change) : null;
     const snapshot = freeze({...data, event, button, buttonId, slider});
     freeze(setPrototypeOf(settings, null));
-    const ui = freeze({Panel, Row, Column, List, Label, Heading, Button, Divider, Icon, Progress, Cover, Slider});
+    const ui = freeze({Panel, Row, Column, Grid, Wrap, Stack, Scroll, List, VirtualList, Sparkline, LineChart, BarChart, Gauge, Image, Badge, StatusDot, Switch, Select, Segmented, Menu, Popover, Tooltip, Disclosure, Reveal, SearchField, Label, Heading, Button, Divider, Icon, Progress, Cover, Slider});
     const root = read(Widget(freeze({ui, data: snapshot, settings, state, event, button, buttonId, slider, surface, subscribe, request, togglePanel, controlMedia, controlService})));
     const declaration = panels.get(root);
     if (declaration && surface === "bar") throw Error("Panel 只能作为弹窗或侧栏的根节点");
@@ -235,6 +280,7 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
         const node = buttonId === null ? list[button - 1] : list.find(n => n.id === buttonId);
         if (!node && buttonId !== null) return { nodes: tree, skipped: true };
         if (!node) throw Error("未找到指定按钮");
+        if (node.disabled) return {nodes:tree, skipped:true};
         if (node.action !== undefined) request(node.action);
         const handler = handlers.get(node);
         if (handler && handler()?.then) throw Error("onPress 仅支持同步函数");
@@ -243,6 +289,41 @@ export function render(Widget, {data, settings, buttonId: target, expectedPanel,
 }
 export const Row = props => make("row", props);
 export const Column = props => make("column", props);
+export function Switch({id,label,checked,disabled=false,onChange,...style}) {
+    if (typeof checked !== "boolean" || typeof onChange !== "function")
+        throw Error("Switch 需要 checked 和 onChange");
+    return make("button",{...style,id,checked,disabled,children:label,onPress:()=>onChange(!checked)});
+}
+function choice(kind,{label,options,selected,onChange,filterable,...style}) {
+    if (!Array.isArray(options) || typeof onChange !== "function") throw Error("选择器需要选项和 onChange");
+    const children = options.map(({id,label,disabled})=>make("button",{id,disabled,children:label,onPress:()=>onChange(id)}));
+    return make(kind,{...style,label,selected,filterable,children});
+}
+export const Select = props=>choice("select",props);
+export const Segmented = props=>choice("segmented",props);
+export const Menu = props=>make("menu",props);
+export const Popover = props=>make("popover",props);
+export const Tooltip = props=>make("tooltip",props);
+export const Reveal = props => make("reveal", props);
+export const Disclosure = props=>make("disclosure",props);
+export function SearchField({label,...props}) {
+    const list = make("list",{...props,keyed:true});
+    list.filterable = true;
+    list.text = label;
+    return list;
+}
+export const Sparkline = props => make("chart", {...props, chart:"sparkline"});
+export const LineChart = props => make("chart", {...props, chart:"line"});
+export const BarChart = props => make("chart", {...props, chart:"bars"});
+export const Gauge = ({value,...props}) => make("chart", {...props, chart:"ring", points:[value]});
+export const VirtualList = props => make("virtuallist", props);
+export const Image = props => make("image", props);
+export const Badge = props => make("badge", props);
+export const StatusDot = props => make("statusdot", props);
+export const Grid = props => make("grid", props);
+export const Wrap = props => make("wrap", props);
+export const Stack = props => make("stack", props);
+export const Scroll = props => make("scroll", props);
 export const List = props => make("list", props);
 export const Label = props => make("text", props);
 export const Heading = props => make("heading", props);

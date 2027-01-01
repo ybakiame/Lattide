@@ -2187,6 +2187,8 @@ name = "lattide-ext"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
+ "image",
  "lattide-config",
  "nsh-bundler",
  "oxc",

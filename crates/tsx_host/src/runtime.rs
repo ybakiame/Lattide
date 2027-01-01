@@ -5,8 +5,11 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 const MAX_STATE: usize = 4096;
+// JS component helpers can nest much deeper than the emitted six-level tree.
+const MAX_TSX_STACK: usize = 512 * 1024;
 
 pub struct Engine {
+    pub(super) assets: Vec<String>,
     module: String,
     state: String,
     buttons: [Vec<Option<lattide_config::WidgetId>>; 3],
@@ -31,6 +34,7 @@ impl Engine {
     pub fn extension(module: String) -> Self {
         Self {
             module,
+            assets: Vec::new(),
             state: "{}".into(),
             buttons: Default::default(),
             sliders: Default::default(),
@@ -70,8 +74,8 @@ impl Engine {
         let interactive = match req.event.as_str() {
             "button" if req.button > 0 => true,
             "click" | "right" | "middle" | "scroll_up" | "scroll_down" if req.button == 0 => true,
-            "init" | "tick" | "render" | "services" | "media" | "desktop" | "visibility"
-            | "slider" | "resume"
+            "init" | "tick" | "render" | "system" | "services" | "media" | "desktop"
+            | "visibility" | "slider" | "resume"
                 if req.button == 0 =>
             {
                 false
@@ -87,7 +91,7 @@ impl Engine {
             let button = if dispatch { req.button } else { 0 };
             let runtime = Runtime::new().map_err(|_| file.error("无法创建脚本环境"))?;
             runtime.set_memory_limit(4 * 1024 * 1024);
-            runtime.set_max_stack_size(256 * 1024);
+            runtime.set_max_stack_size(MAX_TSX_STACK);
             runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
             let context = Context::full(&runtime).map_err(|_| file.error("无法创建脚本上下文"))?;
             let result = context.with(|ctx| {
@@ -144,12 +148,17 @@ impl Engine {
             let view: View =
                 serde_json::from_str(&json).map_err(|_| file.error("节点、样式或动作无效"))?;
             validate_widget_nodes(&view.nodes).map_err(|err| file.error(err))?;
-            if file == Surface::Bar
-                && [NodeKind::Slider, NodeKind::Cover]
-                    .into_iter()
-                    .any(|kind| !WidgetNode::of_kind(&view.nodes, kind).is_empty())
-            {
-                return Err(file.error("Slider 和 Cover 仅用于弹窗和侧栏"));
+            for node in WidgetNode::of_kind(&view.nodes, NodeKind::Image) {
+                if node
+                    .src
+                    .as_ref()
+                    .is_none_or(|name| !self.assets.contains(name))
+                {
+                    return Err(file.error("Image 只能引用 manifest.toml 的 assets 声明"));
+                }
+            }
+            if file == Surface::Bar && WidgetNode::panel_only(&view.nodes) {
+                return Err(file.error("顶栏仅支持紧凑单行组件。请将面板布局、字段绑定、Slider、Cover 和 keyed 列表放在弹窗或侧栏"));
             }
             Ok((view, next))
         };

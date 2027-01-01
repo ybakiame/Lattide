@@ -199,3 +199,49 @@ fn limits_dependency_count_and_total_source_bytes() {
     let err = Project::from_dir(&dir).err().unwrap();
     assert!(err.to_string().contains("1 MiB"));
 }
+
+#[test]
+fn images_are_validated_preserved_and_part_of_the_reviewed_revision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("src");
+    Project::create(&dir, "org.test.visual").unwrap();
+    fs::create_dir(dir.join("assets")).unwrap();
+    let name = "assets/sample.png";
+    let asset = dir.join(name);
+    let manifest = dir.join("manifest.toml");
+    let raw = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("{raw}\nassets = ['{name}']\n")).unwrap();
+    let paint = |width: u32| image::RgbaImage::new(width, 8).save(&asset).unwrap();
+    paint(8);
+    let project = Project::from_dir(&dir).unwrap();
+    assert!(project.unchanged(&dir));
+    let package = tmp.path().join("asset.lattide");
+    archive::pack(&project, &package).unwrap();
+    let copy = archive::open(&package).unwrap();
+    assert_eq!(project.reference(), copy.reference());
+    let install = tmp.path().join("installed");
+    copy.publish(&install).unwrap();
+    assert_eq!(
+        fs::read(&asset).unwrap(),
+        fs::read(install.join(name)).unwrap()
+    );
+    paint(16);
+    assert!(!project.unchanged(&dir));
+    assert_ne!(
+        project.reference(),
+        Project::from_dir(&dir).unwrap().reference()
+    );
+    paint(1025);
+    assert!(Project::from_dir(&dir).is_err());
+    fs::write(&asset, b"not png").unwrap();
+    assert!(Project::from_dir(&dir).is_err());
+    for invalid in [
+        "../sample.png",
+        "assets/../sample.png",
+        "assets/sample.svg",
+        "assets/sample.png','assets/sample.png",
+    ] {
+        fs::write(&manifest, format!("{raw}\nassets = ['{invalid}']\n")).unwrap();
+        assert!(Project::from_dir(&dir).is_err());
+    }
+}

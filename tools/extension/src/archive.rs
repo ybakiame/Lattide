@@ -1,4 +1,4 @@
-use crate::project::{Files, MAX_FILES, MAX_TOTAL, Project, read_text};
+use crate::project::{Files, MAX_FILES, MAX_TOTAL, Project};
 use anyhow::{Result, ensure};
 use std::{
     fs::File,
@@ -19,7 +19,7 @@ pub fn pack(project: &Project, path: &Path) -> Result<()> {
             name,
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
         )?;
-        zip.write_all(text.as_bytes())?;
+        zip.write_all(&crate::assets::bytes(name, text)?)?;
     }
     zip.finish()?;
     temp.persist_noclobber(path)?;
@@ -47,10 +47,11 @@ pub fn open(path: &Path) -> Result<Project> {
         ensure!(name.is_ascii() && file.name()? == name, "文件名编码无效");
         crate::project::check_path(&name)?;
         let size = file.size();
-        let text = read_text(file)?;
-        total += text.len();
+        let text = crate::assets::read(&name, file)?;
+        let actual = crate::assets::bytes(&name, &text)?.len();
+        total += actual;
         ensure!(
-            text.len() as u64 == size && total <= MAX_TOTAL,
+            actual as u64 == size && total <= MAX_TOTAL,
             "解压长度不匹配或超过 1 MiB"
         );
         ensure!(files.insert(name, text).is_none(), "压缩包内有重名文件");

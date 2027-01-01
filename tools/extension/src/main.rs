@@ -83,7 +83,7 @@ fn main() -> Result<()> {
             if cmd == "compile" {
                 println!(
                     "{}",
-                    serde_json::json!({"extension":project.reference(),"module":module})
+                    serde_json::json!({"extension":project.reference(),"module":module,"assets":project.manifest.assets})
                 );
             } else if cmd == "check" {
                 println!(

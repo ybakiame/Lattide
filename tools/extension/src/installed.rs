@@ -188,6 +188,39 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn panel_examples_require_explicit_grants_and_release_the_last_snapshot() {
+        for name in ["now-playing", "control-center", "system-monitor"] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("private.toml");
+            let source = lattide_config::open(&path).unwrap();
+            let mut config = Config::parse(&source).unwrap();
+            let project = Project::from_dir(
+                &Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("examples")
+                    .join(name),
+            )
+            .unwrap();
+            let reference = project.store(&path).unwrap();
+            let dir = reference.directory(&path).unwrap();
+            let id = config
+                .add_extension(reference, project.manifest.name, project.manifest.settings)
+                .unwrap();
+            assert!(!config.custom(id).unwrap().script_enabled);
+            let mut source = save(&path, &source, &config).unwrap();
+            for granted in [true, false] {
+                config.custom_mut(id).unwrap().script_enabled = granted;
+                source = save(&path, &source, &config).unwrap();
+                config = Config::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+                assert_eq!(config.custom(id).unwrap().script_enabled, granted);
+                assert!(dir.exists());
+            }
+            assert!(config.remove_custom(id));
+            save(&path, &source, &config).unwrap();
+            assert!(!dir.exists());
+        }
+    }
+
+    #[test]
     fn upgrade_then_remove_only_retires_unreferenced_versions_after_commit() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("private.toml");

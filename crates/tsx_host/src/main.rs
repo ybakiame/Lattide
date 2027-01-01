@@ -50,6 +50,8 @@ struct Diagnostic {
 #[serde(deny_unknown_fields)]
 struct Bundle {
     module: String,
+    #[serde(default)]
+    assets: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -119,7 +121,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     if bundle.module.is_empty() || bundle.module.len() > 256 * 1024 {
                         return Err(Surface::Bar.error("模块为空或过大"));
                     }
-                    engine = Some(runtime::Engine::extension(bundle.module));
+                    let mut instance = runtime::Engine::extension(bundle.module);
+                    instance.assets = bundle.assets;
+                    engine = Some(instance);
                     Ok(r#"{"ready":true}"#.to_string())
                 })
         };

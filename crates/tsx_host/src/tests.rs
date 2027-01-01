@@ -17,6 +17,64 @@ fn run(lines: &[Value]) -> Vec<Value> {
 }
 
 #[test]
+fn panel_layout_is_bounded_and_bar_requires_a_compact_alternative() {
+    for (node, valid) in [
+        (
+            "ui.Grid({columns:3,minCell:96,children:ui.Wrap({gap:4})})",
+            true,
+        ),
+        ("ui.Grid({columns:13})", false),
+        ("ui.Grid({})", false),
+        (
+            "ui.Stack({clip:true,padding:8,children:ui.Scroll({height:135})})",
+            true,
+        ),
+        ("ui.Scroll({})", false),
+        ("ui.Column({maxWidth:100,minWidth:150})", false),
+        ("ui.Label({align:'start'})", false),
+    ] {
+        let module =
+            format!("export default ({{ui,surface}})=>surface==='bar'?ui.Label({{}}):{node}");
+        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        assert_eq!(frames[1].get("error").is_none(), valid, "{node} {frames:?}");
+    }
+    let bad = run(&[
+        json!({"module":"export default ({ui})=>ui.Grid({columns:1})"}),
+        request("init", "bar", 0),
+    ]);
+    assert_eq!(bad[1]["file"], "bar");
+    assert!(bad[1]["error"].as_str().unwrap().contains("顶栏"));
+}
+
+#[test]
+fn keyed_rows_require_unique_local_keys_and_compatible_bindings() {
+    for (node, valid) in [
+        (
+            "ui.List({keyed:true,children:[ui.Label({rowKey:'a'}),ui.Label({rowKey:'b'})]})",
+            true,
+        ),
+        (
+            "ui.List({keyed:true,children:[ui.Label({rowKey:'a'}),ui.Label({rowKey:'a'})]})",
+            false,
+        ),
+        ("ui.List({keyed:true,children:ui.Label({})})", false),
+        ("ui.Label({rowKey:'a'})", false),
+        ("ui.Label({bind:'mediaProgress'})", false),
+        ("ui.Label({bind:'mediaTime'})", true),
+        ("ui.Label({bind:'unknown'})", false),
+    ] {
+        let module = format!(
+            "export default ({{ui,subscribe,surface}})=>{{subscribe('media.info');return surface==='bar'?ui.Label({{}}):{node}}}"
+        );
+        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        assert_eq!(frames[1].get("error").is_none(), valid, "{node} {frames:?}");
+        if valid {
+            assert_eq!(frames[1]["subscriptions"]["media_info"], true);
+        }
+    }
+}
+
+#[test]
 fn button_dispatch_once_then_all_views_read_committed_state() {
     let code = r#"
         export default function Widget({ui, event,button,surface,request,state}) {
@@ -566,4 +624,101 @@ fn service_level_uses_the_original_gesture_only() {
             assert_eq!(out[2]["service_command"], expected, "{out:?}");
         }
     }
+}
+
+#[test]
+fn images_must_be_declared_and_have_an_accessible_name() {
+    for (src, alt, valid) in [
+        ("assets/a.png", "logo", true),
+        ("assets/a.png", "", false),
+        ("assets/b.png", "logo", false),
+        ("../a.png", "logo", false),
+    ] {
+        let code = format!(
+            "export default ({{ui,surface}})=>surface==='bar'?ui.Label({{}}):ui.Image({{src:'{src}',alt:'{alt}'}})"
+        );
+        let frames = run(&[
+            json!({"module":code,"assets":["assets/a.png"]}),
+            request("init", "bar", 0),
+        ]);
+        assert_eq!(frames[1].get("error").is_none(), valid, "{frames:?}");
+    }
+}
+
+#[test]
+fn controls_reuse_button_dispatch_without_writes_on_render_or_disabled_choices() {
+    let code = r#"export default ({surface,ui,state,request})=>{
+        if(surface==='bar')return ui.Label({children:(state.id??'-')+String(state.on??false)});
+        return ui.Column({children:[
+          ui.Select({label:'Device',selected:state.id,options:[{id:'a',label:'App'},{id:'b',label:'App',disabled:true}],onChange:id=>{state.id=id;request('center')}}),
+          ui.Switch({id:'toggle',label:'On',checked:!!state.on,onChange:v=>{state.on=v}})
+        ]})
+    }"#;
+    let frames = run(&[
+        json!({"module":code}),
+        request("init", "bar", 0),
+        request("button", "popup", 2),
+        request("button", "popup", 1),
+        request("button", "popup", 3),
+        request("render", "bar", 0),
+    ]);
+    assert_eq!(frames.len(), 6, "{frames:?}");
+    for (i, label) in ["-false", "-false", "afalse", "atrue", "atrue"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(frames[i + 1]["bar"][0]["text"], label);
+        assert_eq!(
+            frames[i + 1]["action"].as_str(),
+            (i == 2).then_some("center")
+        );
+    }
+}
+
+#[test]
+fn bounded_charts_keep_gaps_and_reject_invalid_samples() {
+    for (points, valid) in [
+        ("[]", true),
+        ("[null,0,0,100,null]", true),
+        ("[1]", true),
+        ("[101]", false),
+        ("[NaN]", false),
+        ("[-1]", false),
+        ("[1.5]", false),
+        ("Array(61).fill(1)", false),
+    ] {
+        let module = format!(
+            "export default ({{ui,subscribe}})=>{{subscribe('system');return ui.Sparkline({{label:'CPU',points:{points}}})}}"
+        );
+        let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+        assert_eq!(
+            frames[1].get("error").is_none(),
+            valid,
+            "{points} {frames:?}"
+        );
+    }
+}
+
+#[test]
+fn closed_reveal_invalidates_handlers_without_renumbering_following_controls() {
+    let module = r#"export default ({ui,surface,request})=>surface==='bar'?ui.Label({}):[
+        ui.Reveal({visible:false,children:ui.Button({id:'hidden',onPress:()=>request('center')})}),
+        ui.Button({id:'next',onPress:()=>request('popup')})
+    ]"#;
+    let frames = run(&[
+        json!({"module":module}),
+        request("init", "bar", 0),
+        request("button", "popup", 1),
+        request("button", "popup", 2),
+    ]);
+    assert!(frames[2].get("action").is_none(), "{frames:?}");
+    assert_eq!(frames[3]["action"], "popup", "{frames:?}");
+}
+
+#[test]
+fn excessive_recursion_is_a_script_error() {
+    let module = "export default function run(){return 1+run()}";
+    let frames = run(&[json!({"module":module}), request("init", "bar", 0)]);
+    assert_eq!(frames[1]["file"], "bar");
+    assert!(frames[1]["error"].is_string(), "{frames:?}");
 }

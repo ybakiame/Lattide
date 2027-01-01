@@ -13,7 +13,7 @@ const MANIFEST: &str = "manifest.toml";
 const README: &str = "README.md";
 pub const MAX_FILES: usize = 128;
 pub const MAX_TOTAL: usize = 1024 * 1024;
-const MAX_FILE: usize = 128 * 1024;
+pub(crate) const MAX_FILE: usize = 128 * 1024;
 pub type Files = BTreeMap<String, String>;
 
 #[derive(Deserialize)]
@@ -30,6 +30,8 @@ pub struct Manifest {
     pub hover_popup: bool,
     #[serde(default)]
     pub settings: Vec<WidgetSetting>,
+    #[serde(default)]
+    pub assets: Vec<String>,
 }
 
 fn check_segment(part: &str) -> Result<()> {
@@ -191,12 +193,15 @@ impl Project {
                 Ok(meta) => ensure!(meta.is_file(), "只支持普通文件"),
             }
         }
-        Ok(Some(read_text(fs::File::open(path)?)?))
+        Ok(Some(crate::assets::read(name, fs::File::open(path)?)?))
     }
 
     pub fn from_files(mut files: Files) -> Result<Self> {
         ensure!(
-            files.len() <= MAX_FILES && files.values().all(|v| v.len() <= MAX_FILE),
+            files.len() <= MAX_FILES
+                && files
+                    .iter()
+                    .all(|(k, v)| crate::assets::bytes(k, v).is_ok_and(|b| b.len() <= MAX_FILE)),
             "文件数量或大小超限"
         );
         let project = Self::load(|name| Ok(files.remove(name)))?;
@@ -215,6 +220,7 @@ impl Project {
         }
         let mut total: usize = files.values().map(String::len).sum();
         let mut pending = BTreeSet::from([ENTRY.to_owned()]);
+        pending.extend(manifest.assets.iter().cloned());
         let mut names = BTreeMap::new();
         while let Some(name) = pending.pop_first() {
             if files.contains_key(&name) {
@@ -232,11 +238,16 @@ impl Project {
             let src = read(&name)
                 .with_context(|| name.clone())?
                 .with_context(|| format!("缺少 {name}"))?;
-            total += src.len();
+            total += crate::assets::bytes(&name, &src)?.len();
             ensure!(
                 files.len() < MAX_FILES && total <= MAX_TOTAL,
                 "项目超过 128 个文件或 1 MiB"
             );
+            if crate::assets::is_image(&name) {
+                crate::assets::decode(&name, &src).with_context(|| name.clone())?;
+                files.insert(name, src);
+                continue;
+            }
             let deps = crate::imports::imports(&name, &src).with_context(|| name.clone())?;
             files.insert(name, src);
             pending.extend(deps.into_iter().filter(|dep| !files.contains_key(dep)));
@@ -252,7 +263,10 @@ impl Project {
         for (name, text) in &self.files {
             let file = dir.join(name);
             fs::create_dir_all(file.parent().unwrap())?;
-            std::io::Write::write_all(&mut fs::File::create_new(file)?, text.as_bytes())?;
+            std::io::Write::write_all(
+                &mut fs::File::create_new(file)?,
+                &crate::assets::bytes(name, text)?,
+            )?;
         }
         Ok(())
     }
@@ -272,6 +286,12 @@ impl Manifest {
     pub fn parse(raw: &str) -> Result<Self> {
         let manifest: Manifest = toml::from_str(raw).context("manifest.toml 无效")?;
         check_id(&manifest.id)?;
+        let mut assets = BTreeSet::new();
+        ensure!(manifest.assets.len() <= 8, "最多声明 8 个包内图片资源");
+        for name in &manifest.assets {
+            crate::assets::check_name(name)?;
+            ensure!(assets.insert(name.to_ascii_lowercase()), "资源路径重复");
+        }
         ensure!(
             manifest.api == 2 && manifest.entry == ENTRY,
             "要求 api = 2 和 index.tsx 入口"

@@ -97,7 +97,11 @@ impl Preview {
         );
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
-        writeln!(input, "{}", json!({"module":module}))?;
+        writeln!(
+            input,
+            "{}",
+            json!({"module":module,"assets":project.manifest.assets})
+        )?;
         let ready = read_line(&mut output, 65536)?.context("运行宿主未响应")?;
         ensure!(ready.trim_end() == r#"{"ready":true}"#, "{ready}");
 
