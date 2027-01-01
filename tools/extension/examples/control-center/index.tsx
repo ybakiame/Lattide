@@ -14,7 +14,7 @@ export default function ControlCenter({ ui, state, surface, data, subscribe, con
     const primary = outputs.find(r => r.primary)
     const choices = primary && outputs.indexOf(primary) >= 16
         ? [...outputs.slice(0, 15), primary] : outputs.slice(0, 16)
-    if (surface === "bar") return <Row gap={4}>
+    if (surface === "bar") return <Row gap={4} volumeWheel={primary?.level == null ? undefined : primary.id}>
         <Icon name={primary?.muted ? "volume-x" : "volume"} />
         <Label>{percent(primary?.level)}</Label>
     </Row>

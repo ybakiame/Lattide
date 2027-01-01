@@ -87,10 +87,17 @@ fn preview_roundtrip() {
     assert_eq!(built["extension"]["revision"].as_str().unwrap().len(), 64);
     assert!(!built["module"].as_str().unwrap().is_empty());
     assert_eq!(frame["bar"][0]["children"][1]["text"], "50%");
+    assert_eq!(frame["bar"][0]["volumeWheel"], 1);
     for view in ["popup", "sidebar"] {
         let nodes = &frame[view][0]["children"];
         assert_eq!(nodes[1]["selected"], "apps");
         assert_eq!(nodes[3]["selected"], "out-1");
+        assert_eq!(nodes[4]["children"][1]["volumeWheel"], 1);
+        assert!(
+            nodes[5]["children"][0]["children"][1]
+                .get("volumeWheel")
+                .is_none()
+        );
         assert_eq!(nodes[5]["children"][0]["rowKey"], "app-3");
     }
     run(root, &["pack", source, "test.lattide"], true);

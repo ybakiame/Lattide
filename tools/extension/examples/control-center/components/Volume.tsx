@@ -16,7 +16,7 @@ export function Volume({ ui, item, control, rowKey, locked }: VolumeProps) {
             {muted !== null && <Switch id={"mute-" + id} checked={muted} disabled={locked}
                 label="静音" onChange={v => control("mute", id, v)} />}
         </Row>
-        {level !== null && <Slider id={"level-" + id} target={id} label={name + "音量"}
+        {level !== null && <Slider id={"level-" + id} target={id} volumeWheel={item.primary ? id : undefined} label={name + "音量"}
             value={level} disabled={locked} onChange={v => control("level", id, v)} />}
     </Column>
 }
