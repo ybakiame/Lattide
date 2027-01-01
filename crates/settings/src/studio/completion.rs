@@ -451,6 +451,9 @@ fn complete_the_current_utility_after_other_classes() {
         ("<Label class = 'text-pr", 1),
         ("<Label class=\"text-no-such", 0),
         ("<Row class=\"items-", 4),
+        ("<Row class=\"px-2 hover:bg-", 5),
+        ("<Column class=\"focus-within:bg-ac", 1),
+        ("<Label class=\"text-xs font-", 4),
     ] {
         let ctx = CompletionContext {
             document: "index.tsx",

@@ -569,6 +569,55 @@ pub(crate) fn motion_switch(
 mod tests {
     use super::*;
     #[component]
+    fn ContrastGroup() -> impl IntoElement {
+        nsh_core::element::desktop::window()
+            .id("contrast")
+            .content(|| {
+                let colors = nsh_ui_palette::operator::ThemeId::default().colors(&Default::default(), true, true);
+                global::<ActiveTheme>().set(ActiveTheme(DesktopAppearance::default(), operator_palette(&colors)));
+                crate::popup::custom::project(
+                    || serde_json::from_value(serde_json::json!([
+                        {"kind":"column","fill":"panel","layout":{"focusWithinFill":"accent","hoverFill":"inset"},"children":[
+                            {"kind":"text","text":"对比度","tone":"muted"},
+                            {"kind":"button","id":"pick","text":"选择"}
+                        ]},
+                        {"kind":"button","id":"leave","text":"退出"}
+                    ])).unwrap(),
+                    None, false, |_| panic!("focus must not submit a command"),
+                )
+            })
+            .into_element()
+    }
+
+    #[test]
+    fn high_contrast_group_preserves_text_on_hover_and_focus() -> Result<(), String> {
+        let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<ContrastGroup>());
+        cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        cfg.environment.os = nsh_core::platform::Os::Windows;
+        cfg.environment.reduce_motion = true;
+        let mut app = nsh_testing::Headless::start(cfg).unwrap();
+        let group = "id:widget-interactive-group";
+        app.wait_for(group)?;
+        let bg = |a: &nsh_testing::Headless| -> Result<_, String> {
+            Ok(a.screen().view_style(group)?.unwrap().background_color)
+        };
+        let base = bg(&app)?;
+        let ink = app.screen().span_style("text:对比度")?.color;
+        assert_eq!(ink, rgb(0xffffff).to_packed());
+        assert_eq!(base, Some(0x000000ff));
+        app.hover("id:widget-action-pick")?;
+        assert_eq!(base, bg(&app)?);
+        assert_eq!(ink, app.screen().span_style("text:对比度")?.color);
+        app.hover("id:widget-action-leave")?;
+        app.press_key("tab")?;
+        assert_ne!(base, bg(&app)?);
+        assert_eq!(ink, app.screen().span_style("text:对比度")?.color);
+        app.press_key("tab")?;
+        assert_eq!(base, bg(&app)?);
+        Ok(())
+    }
+
+    #[component]
     fn ScriptEditor() -> impl IntoElement {
         nsh_core::element::desktop::window()
             .id("script-editor")

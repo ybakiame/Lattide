@@ -925,14 +925,21 @@ fn render(
         }
         Text | Heading => {
             let heading = node.kind == Heading;
+            let size =
+                node.layout
+                    .font_size
+                    .map(f32::from)
+                    .unwrap_or(if heading { 17. } else { 14. });
             let mut value = text(label)
                 .test_id("widget-text")
                 .text_color(ink)
-                .text_size(scaled_text(if heading { 17. } else { 14. }));
+                .text_size(scaled_text(size));
             if node.truncate {
                 value = value.truncate();
             }
-            if heading {
+            if let Some(weight) = node.layout.font_weight {
+                value = value.font_weight(FontWeight(weight));
+            } else if heading {
                 value = value.font_weight(FontWeight::SEMIBOLD);
             }
             root = root.child(value);
@@ -981,6 +988,56 @@ pub(crate) fn symbol(name: &str) -> icon::Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[component]
+    fn StyledPanel() -> impl IntoElement {
+        nsh_core::element::desktop::window().id("styled").content(||{
+            global::<::ui::TextScale>().set(::ui::TextScale(1.25));
+            project(||serde_json::from_value(serde_json::json!([
+                {"kind":"column","fill":"panel","layout":{"paddingX":12,"paddingY":4,"hoverFill":"inset","focusWithinFill":"accent"},"children":[
+                    {"kind":"heading","text":"设备","layout":{"fontSize":16,"fontWeight":500}},
+                    {"kind":"button","text":"选择","id":"pick"}
+                ]},
+                {"kind":"button","text":"退出","id":"leave"}
+            ])).unwrap(),None,false, |_| panic!("visual state must not submit a command"))
+        }).into_element()
+    }
+
+    #[test]
+    fn native_group_states_do_not_move_or_activate_the_action() -> Result<(), String> {
+        for reduced in [true, false] {
+            let mut cfg = nsh_engine::EngineConfig::new(nsh_engine::Root::of::<StyledPanel>());
+            cfg.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            cfg.environment.os = nsh_core::platform::Os::Windows;
+            cfg.environment.reduce_motion = reduced;
+            let mut app = nsh_testing::Headless::start(cfg).unwrap();
+            let group = "id:widget-interactive-group";
+            let button = "id:widget-action-pick";
+            app.wait_for(button)?;
+            let style = app.screen().span_style("text:设备")?;
+            assert_eq!(style.font_size, px(20.));
+            assert_eq!(style.font_weight, 500);
+            let rect = app.screen().layout(group)?.unwrap().bounds;
+            let label = app.screen().layout("id:widget-text")?.unwrap().bounds;
+            assert_eq!(label.origin.x - rect.origin.x, px(12.));
+            assert_eq!(label.origin.y - rect.origin.y, px(4.));
+            let bg = |a: &nsh_testing::Headless| -> Result<_, String> {
+                Ok(a.screen().view_style(group)?.unwrap().background_color)
+            };
+            let before = bg(&app)?;
+            let bounds = app.screen().layout(button)?.unwrap().bounds;
+            app.hover(button)?;
+            assert_ne!(before, bg(&app)?, "group hover");
+            app.hover("id:widget-action-leave")?;
+            assert_eq!(before, bg(&app)?);
+            app.press_key("tab")?;
+            assert_ne!(before, bg(&app)?, "group focus");
+            assert_eq!(bounds, app.screen().layout(button)?.unwrap().bounds);
+            app.press_key("tab")?;
+            assert_eq!(before, bg(&app)?);
+        }
+        Ok(())
+    }
+
     #[component]
     fn HistoryChart() -> impl IntoElement {
         nsh_core::element::desktop::window().id("history").content(||{
