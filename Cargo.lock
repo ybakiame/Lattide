@@ -2222,6 +2222,7 @@ dependencies = [
  "nsh-testing",
  "nsh-ui-components",
  "nsh-ui-palette",
+ "semver",
  "serde_json",
  "tempfile",
  "tokio",

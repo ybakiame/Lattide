@@ -83,7 +83,7 @@ fn hint(value: impl IntoReactive<SharedString>) -> impl IntoElement {
         .text_size(scaled_text(13.5))
         .text_color(move || palette().muted)
 }
-fn heading(value: &'static str) -> impl IntoElement {
+fn heading(value: impl IntoReactive<SharedString>) -> impl IntoElement {
     text(value)
         .text_size(scaled_text(15.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -553,7 +553,7 @@ impl Document {
 fn api_reference() -> impl IntoElement {
     view()
         .gap_3()
-        .child(heading("扩展 API · v2"))
+        .child(heading(format!("扩展 API · v{}", lattide_config::ExtensionProtocol::CURRENT.api)))
         .child(hint(
             "data 读取数据，state 保存共享状态。输入 settings. 查看当前实例的只读参数。",
         ))

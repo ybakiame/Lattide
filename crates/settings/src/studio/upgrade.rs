@@ -2,6 +2,39 @@
 //! running until the user has previewed and saved the replacement.
 use super::*;
 
+fn update_summary(old: &ExtensionRef, next: &ExtensionRef) -> String {
+    if old.id != next.id {
+        return "请检查清单和扩展 ID".into();
+    }
+    let (Ok(from), Ok(to)) = (
+        semver::Version::parse(&old.version),
+        semver::Version::parse(&next.version),
+    ) else {
+        return "请检查清单中的扩展版本".into();
+    };
+    let kind = match to.cmp_precedence(&from) {
+        std::cmp::Ordering::Greater => "升级",
+        std::cmp::Ordering::Less => "降级",
+        std::cmp::Ordering::Equal => "同版替换",
+    };
+    let mut lines = vec![format!("{kind} {from} → {to} · 请重新预览并核对权限")];
+    for (label, source, other) in [("新增", next, old), ("移除", old, next)] {
+        let delta = source
+            .permissions
+            .iter()
+            .filter(|p| !other.permissions.contains(p))
+            .map(|p| permission(*p))
+            .collect::<Vec<_>>();
+        if !delta.is_empty() {
+            lines.push(format!("{label} · {}", delta.join("、")));
+        }
+    }
+    if lines.len() == 1 {
+        lines.push(format!("权限不变 · {}", requested(next)));
+    }
+    lines.join("\n")
+}
+
 fn check_candidate(
     previous: &ExtensionRef,
     draft: &Files,
@@ -34,12 +67,7 @@ impl Document {
                     let Some(old) = self.baseline.get() else {
                         return String::new();
                     };
-                    format!(
-                        "{} → {} · 请重新预览并核对权限\n{}",
-                        old.version,
-                        next.version,
-                        requested(&next)
-                    )
+                    update_summary(&old, &next)
                 } else {
                     "仅更新当前实例，保存前继续运行原版。".into()
                 }
@@ -100,7 +128,8 @@ impl Document {
         self.upgrading.set(true);
         self.file.set(ENTRY.to_owned());
         self.files.set(project.files);
-        self.message.set("新版已载入草稿 · 请预览并重新授权".into());
+        self.message
+            .set("所选版本已载入草稿 · 请预览并重新授权".into());
         Ok(())
     }
 }
@@ -120,4 +149,34 @@ fn updates_need_a_clean_draft_and_the_same_package_id() {
     assert!(check_candidate(&r, &next, &candidate).is_err());
     assert!(check_candidate(&r, &p.files, &r).is_err());
     assert!(check_candidate(&r, &p.files, &example().unwrap().reference()).is_err());
+}
+
+#[test]
+fn update_review_uses_semver_precedence_and_lists_permission_changes() {
+    let old = ExtensionRef {
+        id: "org.test.review".into(),
+        version: "1.10.0".into(),
+        permissions: vec![WidgetPermission::Media, WidgetPermission::MediaControl],
+        ..Default::default()
+    };
+    let mut next = old.clone();
+    for (version, label) in [
+        ("1.9.0", "降级"),
+        ("1.10.0-rc.1", "降级"),
+        ("1.10.0+local", "同版替换"),
+        ("1.10.0", "同版替换"),
+        ("1.11.0", "升级"),
+    ] {
+        next.version = version.into();
+        let summary = update_summary(&old, &next);
+        assert!(summary.starts_with(label) && summary.contains("权限不变"));
+    }
+    next.permissions = vec![WidgetPermission::Media, WidgetPermission::Audio];
+    let summary = update_summary(&old, &next);
+    assert!(summary.contains(&format!("新增 · {}", permission(WidgetPermission::Audio))));
+    assert!(summary.contains(&format!(
+        "移除 · {}",
+        permission(WidgetPermission::MediaControl)
+    )));
+    assert!(!summary.contains(permission(WidgetPermission::Media)));
 }
