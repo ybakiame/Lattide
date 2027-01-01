@@ -11,6 +11,7 @@ description = "Windows native scrollable tiling window manager and composable de
 readme = "README.md"
 
 [workspace.dependencies]
+find-msvc-tools = "0.1"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 lattide-visual-effects = { path = "crates/visual_effects" }

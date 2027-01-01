@@ -2128,6 +2128,7 @@ dependencies = [
 name = "lattide"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "lattide-config",
  "lattide-control",
  "lattide-desktop-shell",
@@ -2188,6 +2189,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "find-msvc-tools",
  "image",
  "lattide-config",
  "nsh-bundler",
@@ -2206,6 +2208,7 @@ name = "lattide-settings"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "find-msvc-tools",
  "lattide-config",
  "lattide-control",
  "lattide-desktop-shell",
@@ -2227,6 +2230,7 @@ dependencies = [
 name = "lattide-tsx"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "lattide-config",
  "rquickjs",
  "serde",
@@ -2261,6 +2265,7 @@ dependencies = [
 name = "lattidectl"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "lattide-control",
  "serde_json",
 ]

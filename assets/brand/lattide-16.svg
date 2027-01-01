@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="astem" gradientUnits="userSpaceOnUse" x1="39" y1="25" x2="98" y2="192">
+      <stop offset="0%" stop-color="#a1bdca"/>
+      <stop offset="24%" stop-color="#789fb7"/>
+      <stop offset="58%" stop-color="#4b7596"/>
+      <stop offset="86%" stop-color="#2e4f6f"/>
+      <stop offset="100%" stop-color="#233b56"/>
+    </linearGradient>
+    <linearGradient id="afold" gradientUnits="userSpaceOnUse" x1="44" y1="238" x2="201" y2="116">
+      <stop offset="0%" stop-color="#345573"/>
+      <stop offset="30%" stop-color="#49789b"/>
+      <stop offset="65%" stop-color="#75a1b7"/>
+      <stop offset="100%" stop-color="#a2c7ca"/>
+    </linearGradient>
+    <linearGradient id="mid" gradientUnits="userSpaceOnUse" x1="114" y1="24" x2="142" y2="146">
+      <stop offset="0" stop-color="#aac9cd"/>
+      <stop offset="0.5" stop-color="#83afbc"/>
+      <stop offset="1" stop-color="#5584a0"/>
+    </linearGradient>
+    <linearGradient id="tip" gradientUnits="userSpaceOnUse" x1="183" y1="38" x2="211" y2="118">
+      <stop offset="0" stop-color="#83a9be"/>
+      <stop offset="0.5" stop-color="#5f87a5"/>
+      <stop offset="1" stop-color="#426783"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#astem)" d="M32 79Q32 69 40 66L73 47Q80 43 80 51V205L48 229Q32 229 32 200Z"/>
+  <path fill="url(#mid)" d="M96 39Q96 32 101 31Q128 19 160 16V117Q128 123 96 148Z"/>
+  <path fill="url(#tip)" d="M176 53Q205 51 224 38V114Q202 111 176 114Z"/>
+  <path fill="url(#afold)" d="M32 201C32 221 47 219 66 202C116 159 142 127 218 134Q228 135 227 146L217 196Q216 206 206 205C149 202 128 238 80 238H64Q32 238 32 201Z"/>
+</svg>

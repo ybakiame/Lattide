@@ -1,4 +1,5 @@
 [package]
+build = "../../tools/windows-icon.rs"
 name = "lattide-ext"
 version = "0.1.0"
 edition = "2024"
@@ -19,3 +20,6 @@ tempfile = "3"
 toml = "1"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "0.10"
+
+[target.'cfg(windows)'.build-dependencies]
+find-msvc-tools.workspace = true

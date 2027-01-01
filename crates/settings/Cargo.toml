@@ -1,4 +1,5 @@
 [package]
+build = "../../tools/windows-icon.rs"
 name = "lattide-settings"
 edition.workspace = true
 version.workspace = true
@@ -25,3 +26,6 @@ nsh-platform-windows = { version = "=0.11.0", default-features = false, features
 [dev-dependencies]
 nsh-testing = { version = "=0.11.0", default-features = false }
 nsh-engine = { version = "=0.11.0", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+find-msvc-tools.workspace = true
