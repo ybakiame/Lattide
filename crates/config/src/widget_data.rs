@@ -83,6 +83,10 @@ impl PanelNames {
 pub struct Subscriptions {
     pub tick: bool,
     pub media: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub media_info: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system: bool,
     pub visibility: bool,
     #[serde(default)]
     pub desktop: bool,
@@ -183,9 +187,47 @@ impl PlayerSnapshot {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemSample {
+    pub time_ms: u64,
+    pub cpu: Option<u8>,
+    pub memory: Option<u8>,
+}
+
+/// Local logical coordinates only. No device identity or desktop origin.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenInfo {
+    pub width: u32,
+    pub height: u32,
+    pub scale_percent: u32,
+    pub anchor_start: u32,
+    pub anchor_end: u32,
+    pub panel_width: u32,
+    pub popup_max_height: u32,
+    pub sidebar_height: u32,
+}
+impl Default for ScreenInfo {
+    fn default() -> Self {
+        Self {
+            width: 1440,
+            height: 900,
+            scale_percent: 100,
+            anchor_start: 1200,
+            anchor_end: 1320,
+            panel_width: 420,
+            popup_max_height: 484,
+            sidebar_height: 848,
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Data {
+    pub samples: Vec<SystemSample>,
+    pub screen: ScreenInfo,
     #[serde(skip_serializing_if = "WidgetValues::is_empty")]
     pub settings: WidgetValues,
     pub name: String,
@@ -229,6 +271,13 @@ impl Data {
         Self {
             name: name.into(),
             preview: true,
+            samples: (0..60)
+                .map(|n| SystemSample {
+                    time_ms: 1700000000000 + n * 1000,
+                    cpu: (n != 25).then_some((12 + (n * 13) % 32) as u8),
+                    memory: (n != 25).then_some((40 + n / 5) as u8),
+                })
+                .collect(),
             services: crate::services::sample(),
             value: "运行中".into(),
             detail: "最近一次同步成功".into(),
@@ -350,6 +399,7 @@ impl Data {
 pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
     use Permission::*;
     let mut d = Data {
+        screen: input.screen,
         name: input.name.clone(),
         preview: input.preview,
         panel: input.panel.clone(),
@@ -363,7 +413,7 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
         .services
         .iter()
         .filter(|s| project.permissions.contains(&s.domain.permission()))
-        .cloned()
+        .map(crate::services::Snapshot::for_script)
         .collect();
     d.service_result = input
         .service_result
@@ -375,6 +425,7 @@ pub fn filtered(project: &ExtensionRef, input: &Data) -> Data {
         d.desktop.clone_from(&input.desktop);
     }
     if project.permissions.contains(&System) {
+        d.samples = input.samples[input.samples.len().saturating_sub(60)..].to_vec();
         d.cpu.clone_from(&input.cpu);
         d.memory.clone_from(&input.memory);
         d.volume.clone_from(&input.volume);

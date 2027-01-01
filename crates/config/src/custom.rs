@@ -3,11 +3,13 @@ use super::{BuildSource, Config, Widget, WidgetSetting, WidgetStyle, WidgetValue
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::collections::BTreeSet;
 
+mod layout;
+pub use layout::{Align, Justify, WidgetLayout};
 mod project;
 pub use project::{ExtensionRef, MAX_WIDGET_SCRIPT_BYTES, WidgetPermission};
 
 pub const MAX_WIDGET_SOURCES: usize = 16;
-pub const WIDGET_ICONS: [&str; 20] = [
+pub const WIDGET_ICONS: [&str; 32] = [
     "clock",
     "calendar",
     "cpu",
@@ -28,6 +30,18 @@ pub const WIDGET_ICONS: [&str; 20] = [
     "play",
     "pause",
     "skip-forward",
+    "wifi",
+    "bluetooth",
+    "speaker",
+    "headphones",
+    "mic",
+    "volume-x",
+    "search",
+    "chevron-down",
+    "chevron-right",
+    "refresh-cw",
+    "power",
+    "ellipsis",
 ];
 pub const MAX_WIDGETS: usize = 32;
 const MAX_NODES: usize = 128;
@@ -154,11 +168,66 @@ pub enum NodeKind {
     Divider,
     Progress,
     Cover,
+    Image,
+    Badge,
+    Chart,
+    VirtualList,
+    StatusDot,
+    Select,
+    Segmented,
+    Menu,
+    Disclosure,
+    Reveal,
+    Popover,
+    Tooltip,
     Slider,
     Row,
     Column,
+    Grid,
+    Wrap,
+    Stack,
+    Scroll,
     List,
     Icon,
+}
+
+/// Read directly from the permission-filtered snapshot while a panel is mounted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WidgetBinding {
+    MediaProgress,
+    MediaTime,
+    MediaVolume,
+    MediaVolumeText,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WidgetTone {
+    Text,
+    Muted,
+    Primary,
+    Success,
+    Warning,
+    Danger,
+    Cover,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WidgetFill {
+    Panel,
+    Raised,
+    Inset,
+    Accent,
+    Cover,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartType {
+    Sparkline,
+    Line,
+    Bars,
+    Ring,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -168,6 +237,36 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WidgetNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<ChartType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<Option<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::services::Domain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<WidgetId>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub filterable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<WidgetTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<WidgetFill>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub layout: WidgetLayout,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "rowKey")]
+    pub row_key: Option<WidgetId>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub keyed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind: Option<WidgetBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<WidgetId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -190,6 +289,111 @@ pub struct WidgetNode {
 }
 
 impl WidgetNode {
+    fn validate_controls(&self) -> Result<(), &'static str> {
+        use NodeKind::*;
+        if (self.kind == Reveal) != self.visible.is_some() {
+            return Err("Reveal 需要布尔值 visible");
+        }
+        if (self.kind == Chart) != self.chart.is_some()
+            || self.kind != Chart && !self.points.is_empty()
+            || self.kind == Chart
+                && (self.text.trim().is_empty()
+                    || self.points.len() > 60
+                    || self.points.iter().flatten().any(|n| *n > 100)
+                    || self.chart == Some(ChartType::Ring) && self.points.len() != 1)
+        {
+            return Err("图表需要 label 和最多 60 个 0–100 的整数或 null，环形图只接受单个读数");
+        }
+        let choice = matches!(self.kind, Select | Segmented);
+        if self.checked.is_some()
+            && (self.kind != Button || self.id.is_none() || self.icon.is_some())
+        {
+            return Err("Switch 需要唯一 id");
+        }
+        if (self.kind == VirtualList) != self.model.is_some()
+            || self.kind == VirtualList
+                && (self.text.trim().is_empty() || !matches!(self.layout.height, Some(120..=960)))
+        {
+            return Err("VirtualList 需要系统服务 model、label 和 120–960 的 height");
+        }
+        if self.filterable
+            && self.kind != VirtualList
+            && self.kind != Select
+            && !(self.kind == List && self.keyed)
+        {
+            return Err("筛选只用于 Select 和 keyed 列表");
+        }
+        if (self.checked.is_some()
+            || self.filterable
+            || matches!(
+                self.kind,
+                Select | Segmented | Menu | Disclosure | Popover | Tooltip
+            ))
+            && self.text.trim().is_empty()
+        {
+            return Err("交互控件需要可访问的名称");
+        }
+        if !choice && self.selected.is_some() {
+            return Err("只有选择控件可以声明选中项");
+        }
+        if choice || self.kind == Menu {
+            if self.children.iter().any(|c| {
+                if c.kind == Menu && self.kind == Menu {
+                    return false;
+                }
+                c.kind != Button
+                    || c.id.is_none()
+                    || c.checked.is_some()
+                    || c.text.trim().is_empty()
+                    || c.icon.is_some()
+            }) {
+                return Err("菜单和选项需要带 id 的文字按钮，菜单内可嵌套子菜单");
+            }
+            if self.selected.is_some() && !self.children.iter().any(|c| c.id == self.selected) {
+                return Err("选中项不在列表中");
+            }
+        }
+        Ok(())
+    }
+    /// Native panels can mount interactive controls and live bindings.
+    pub fn panel_only(nodes: &[Self]) -> bool {
+        nodes.iter().any(|n| {
+            n.bind.is_some()
+                || n.model.is_some()
+                || n.chart.is_some_and(|kind| kind != ChartType::Sparkline)
+                || n.checked.is_some()
+                || n.disabled
+                || matches!(
+                    n.kind,
+                    NodeKind::Select
+                        | NodeKind::Segmented
+                        | NodeKind::Menu
+                        | NodeKind::Reveal
+                        | NodeKind::Disclosure
+                        | NodeKind::Popover
+                        | NodeKind::Tooltip
+                )
+                || n.tone.is_some()
+                || n.fill.is_some()
+                || matches!(
+                    n.kind,
+                    NodeKind::Image | NodeKind::Badge | NodeKind::StatusDot
+                )
+                || n.keyed
+                || n.layout != WidgetLayout::default()
+                || matches!(
+                    n.kind,
+                    NodeKind::Cover
+                        | NodeKind::Slider
+                        | NodeKind::Grid
+                        | NodeKind::Wrap
+                        | NodeKind::Stack
+                        | NodeKind::Scroll
+                )
+                || Self::panel_only(&n.children)
+        })
+    }
+
     /// Same depth-first order as native panel dispatch.
     pub fn buttons(nodes: &[Self]) -> Vec<&Self> {
         Self::of_kind(nodes, NodeKind::Button)
@@ -319,6 +523,7 @@ pub fn validate_widget_nodes(nodes: &[WidgetNode]) -> Result<(), &'static str> {
         nodes,
         1,
         &mut remaining,
+        false,
         &mut std::collections::BTreeSet::new(),
     )
 }
@@ -327,17 +532,71 @@ fn validate_nodes(
     nodes: &[WidgetNode],
     depth: usize,
     remaining: &mut usize,
+    keyed_parent: bool,
     ids: &mut std::collections::BTreeSet<WidgetId>,
 ) -> Result<(), &'static str> {
     if depth > 6 || nodes.len() > *remaining {
         return Err("组件面板最多 6 层、128 个节点");
     }
     *remaining -= nodes.len();
+    let mut keys = BTreeSet::new();
     for n in nodes {
+        if n.row_key.is_some() != keyed_parent || n.row_key.is_some_and(|key| !keys.insert(key)) {
+            return Err("keyed 列表的每个直接子节点均需唯一 rowKey，其他位置不能使用");
+        }
+        n.validate_controls()?;
+        if n.keyed && n.kind != NodeKind::List {
+            return Err("只有 List 可以指定 keyed");
+        }
+        if n.target.is_some()
+            && (n.kind != NodeKind::Slider || n.bind.is_some() || n.target == Some(0))
+        {
+            return Err("target 仅支持绑定有效服务目标的滑块");
+        }
+        if let Some(bind) = n.bind {
+            use WidgetBinding::*;
+            if !match bind {
+                MediaProgress => matches!(n.kind, NodeKind::Slider | NodeKind::Progress),
+                MediaVolume => n.kind == NodeKind::Slider,
+                MediaTime | MediaVolumeText => matches!(n.kind, NodeKind::Text | NodeKind::Heading),
+            } {
+                return Err("绑定字段与控件类型不符");
+            }
+        }
         if let Some(id) = n.id
             && (!matches!(n.kind, NodeKind::Button | NodeKind::Slider) || !ids.insert(id))
         {
             return Err("按钮与滑块的 id 应在当前视图内唯一");
+        }
+        if (n.tone.is_some() && n.style.foreground.is_some())
+            || (n.fill.is_some() && n.style.background.is_some())
+        {
+            return Err("语义角色和手动颜色只能选择一种");
+        }
+        if n.kind == NodeKind::Image {
+            if n.text.trim().is_empty()
+                || n.src.as_deref().is_none_or(|name| {
+                    !name.starts_with("assets/")
+                        || name.len() > 180
+                        || name.split('/').any(|s| {
+                            s.is_empty()
+                                || s.starts_with('.')
+                                || !s
+                                    .bytes()
+                                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                        })
+                        || ![".png", ".jpg", ".jpeg"]
+                            .iter()
+                            .any(|ext| name.ends_with(ext))
+                })
+            {
+                return Err("Image 需要包内 assets/ 图片和替代文本");
+            }
+        } else if n.src.is_some() {
+            return Err("只有 Image 支持 src");
+        }
+        if matches!(n.kind, NodeKind::StatusDot | NodeKind::Badge) && n.text.trim().is_empty() {
+            return Err("状态标记需要文本说明");
         }
         if n.kind == NodeKind::Slider {
             if n.id.is_none()
@@ -348,8 +607,8 @@ fn validate_nodes(
             {
                 return Err("滑块需要 id、名称和 0–100 的整数值");
             }
-        } else if n.value.is_some() || n.disabled {
-            return Err("只有滑块可指定数值和禁用状态");
+        } else if n.value.is_some() || n.disabled && n.kind != NodeKind::Button {
+            return Err("数值用于滑块，禁用状态用于滑块或按钮");
         }
         if n.truncate && !matches!(n.kind, NodeKind::Heading | NodeKind::Text) {
             return Err("只有标题和标签支持单行截断");
@@ -370,11 +629,28 @@ fn validate_nodes(
         }
         n.action.validate()?;
         n.style.validate()?;
+        n.layout.validate(n.kind)?;
         if !n.children.is_empty() {
-            if !matches!(n.kind, NodeKind::Row | NodeKind::Column | NodeKind::List) {
-                return Err("只有行、列和列表可以包含子节点");
+            if !matches!(
+                n.kind,
+                NodeKind::Row
+                    | NodeKind::Column
+                    | NodeKind::List
+                    | NodeKind::Grid
+                    | NodeKind::Wrap
+                    | NodeKind::Stack
+                    | NodeKind::Scroll
+                    | NodeKind::Select
+                    | NodeKind::Segmented
+                    | NodeKind::Menu
+                    | NodeKind::Reveal
+                    | NodeKind::Disclosure
+                    | NodeKind::Popover
+                    | NodeKind::Tooltip
+            ) {
+                return Err("只有容器可以包含子节点");
             }
-            validate_nodes(&n.children, depth + 1, remaining, ids)?;
+            validate_nodes(&n.children, depth + 1, remaining, n.keyed, ids)?;
         }
     }
     Ok(())

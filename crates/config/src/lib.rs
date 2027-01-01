@@ -12,9 +12,10 @@ mod build_source;
 pub use build_source::BuildSource;
 mod custom;
 pub use custom::{
-    CustomWidget, ExtensionRef, MAX_SHARE_BYTES, MAX_WIDGET_SCRIPT_BYTES, MAX_WIDGET_SOURCES,
-    MAX_WIDGETS, NodeKind, WIDGET_ICONS, WidgetAction, WidgetId, WidgetNode, WidgetPermission,
-    validate_widget_nodes,
+    Align as WidgetAlign, ChartType, CustomWidget, ExtensionRef, Justify as WidgetJustify,
+    MAX_SHARE_BYTES, MAX_WIDGET_SCRIPT_BYTES, MAX_WIDGET_SOURCES, MAX_WIDGETS, NodeKind,
+    WIDGET_ICONS, WidgetAction, WidgetBinding, WidgetFill, WidgetId, WidgetLayout, WidgetNode,
+    WidgetPermission, WidgetTone, validate_widget_nodes,
 };
 mod window_groups;
 pub use bar::{TitleAction, Widget, WidgetStyle, Zone};

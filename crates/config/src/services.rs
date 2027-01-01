@@ -86,7 +86,23 @@ pub struct Snapshot {
     pub status: Status,
     pub items: Vec<Device>,
 }
+/// Keep the script snapshot bounded. A native list uses a separate, local
+/// client and need not materialize its model in the script transport.
+pub const SCRIPT_ROWS: usize = 64;
 impl Snapshot {
+    pub fn for_script(&self) -> Self {
+        let truncated = self.items.len() > SCRIPT_ROWS;
+        Self {
+            domain: self.domain,
+            status: if truncated && self.status == Status::Ready {
+                Status::Partial
+            } else {
+                self.status
+            },
+            items: self.items.iter().take(SCRIPT_ROWS).cloned().collect(),
+        }
+    }
+
     pub fn empty(domain: Domain, status: Status) -> Self {
         Self {
             domain,
