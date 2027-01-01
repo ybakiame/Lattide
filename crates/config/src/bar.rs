@@ -32,7 +32,7 @@ impl<'de> Deserialize<'de> for Widget {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TitleAction {
     #[default]
@@ -79,6 +79,13 @@ pub enum Zone {
 }
 impl Zone {
     pub const ALL: [Self; 3] = [Self::Left, Self::Middle, Self::Right];
+}
+
+pub(super) fn validate_shape(margin: u8, radius: u8) -> Result<(), String> {
+    if !(2..=32).contains(&margin) || !(2..=18).contains(&radius) {
+        return Err("状态栏外边距需为 2–32，圆角需为 2–18".into());
+    }
+    Ok(())
 }
 
 pub(super) fn left() -> Vec<Widget> {

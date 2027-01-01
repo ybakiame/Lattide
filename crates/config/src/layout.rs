@@ -43,6 +43,17 @@ pub enum WorkspaceLayout {
     Adaptive,
 }
 
+pub(super) fn workspace_layout_names(
+    modes: &[Option<WorkspaceLayout>],
+) -> impl Iterator<Item = &'static str> + '_ {
+    modes.iter().map(|mode| match mode {
+        None => "inherit",
+        Some(WorkspaceLayout::Scroll) => "scroll",
+        Some(WorkspaceLayout::Paged) => "paged",
+        Some(WorkspaceLayout::Adaptive) => "adaptive",
+    })
+}
+
 pub(super) fn workspace_layouts<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<Option<WorkspaceLayout>>, D::Error> {
@@ -243,17 +254,8 @@ impl Config {
             );
         }
         if self.workspace_layouts != old.workspace_layouts {
-            d["workspace_layouts"] = value(
-                self.workspace_layouts
-                    .iter()
-                    .map(|mode| match mode {
-                        None => "inherit",
-                        Some(WorkspaceLayout::Scroll) => "scroll",
-                        Some(WorkspaceLayout::Paged) => "paged",
-                        Some(WorkspaceLayout::Adaptive) => "adaptive",
-                    })
-                    .collect::<Array>(),
-            );
+            d["workspace_layouts"] =
+                value(workspace_layout_names(&self.workspace_layouts).collect::<Array>());
         }
         if self.workspace_names != old.workspace_names {
             d["workspace_names"] = value(

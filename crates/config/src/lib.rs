@@ -23,6 +23,8 @@ pub use window_groups::{WindowGroup, validate as validate_window_groups};
 mod layout;
 pub use layout::{Center, Placement, ResolvedWindow, WorkspaceLayout, validate_workspace_name};
 mod panels;
+mod preset;
+pub use preset::{DesktopPreset, PresetPreview};
 pub mod shortcuts;
 pub use panels::{PanelSettings, PanelWidth};
 mod tabs;
@@ -287,21 +289,24 @@ impl Config {
         c.border_overrides = ["active_border", "inactive_border"]
             .map(|key| effects_table.is_some_and(|t| t.contains_key(key)));
         c.set_appearance(c.appearance());
-        if !(0..=64).contains(&c.gap) || !(20..=100).contains(&c.column_width) {
+        c.validate()?;
+        Ok(c)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if !(0..=64).contains(&self.gap) || !(20..=100).contains(&self.column_width) {
             return Err("间距需为 0–64，列宽为 20–100".into());
         }
-        if !(2..=32).contains(&c.bar_margin) || !(2..=18).contains(&c.bar_radius) {
-            return Err("状态栏外边距需为 2–32，圆角需为 2–18".into());
-        }
-        c.validate_layout()?;
-        window_groups::validate(&c.window_groups)?;
-        c.effects.validate()?;
-        c.tabs.validate()?;
-        c.panels.validate()?;
-        c.interface.validate()?;
-        shortcuts::resolve(&c.shortcuts)?;
-        c.validate_rules()?;
-        Ok(c)
+        bar::validate_shape(self.bar_margin, self.bar_radius)?;
+        self.validate_layout()?;
+        window_groups::validate(&self.window_groups)?;
+        self.effects.validate()?;
+        self.tabs.validate()?;
+        self.panels.validate()?;
+        self.interface.validate()?;
+        shortcuts::resolve(&self.shortcuts)?;
+        self.validate_rules()?;
+        Ok(())
     }
     pub fn validate_rules(&self) -> Result<(), String> {
         let mut names = std::collections::HashSet::new();

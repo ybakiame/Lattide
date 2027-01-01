@@ -111,10 +111,10 @@ pub struct ExtensionRef {
 }
 
 impl ExtensionRef {
-    pub fn validate(&self) -> Result<(), String> {
-        if self.id.len() > 80
-            || !self.id.contains('.')
-            || !self.id.split('.').all(|part| {
+    pub(crate) fn validate_identity(id: &str, revision: &str) -> Result<(), String> {
+        if id.len() > 80
+            || !id.contains('.')
+            || !id.split('.').all(|part| {
                 part.starts_with(|c: char| c.is_ascii_lowercase())
                     && part
                         .bytes()
@@ -123,14 +123,17 @@ impl ExtensionRef {
         {
             return Err("扩展 ID 无效".into());
         }
-        if self.revision.len() != 64
-            || !self
-                .revision
+        if revision.len() != 64
+            || !revision
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         {
             return Err("扩展内容标识无效".into());
         }
+        Ok(())
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        Self::validate_identity(&self.id, &self.revision)?;
         if self.version.is_empty()
             || self.version.len() > 128
             || self.version.contains(char::is_control)
