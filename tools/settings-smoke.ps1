@@ -236,6 +236,10 @@ try{
         (Get-WidgetControl 'launcher-icons').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
         Start-Sleep -Milliseconds 500
         Save-SettingView 'desktop-launcher'
+        Invoke-WidgetControl 'desktop-presets'
+        Get-WidgetControl 'preset-export' Button | Out-Null
+        Get-WidgetControl 'preset-open' Button | Out-Null
+        Save-SettingView 'desktop-presets'
         Invoke-WidgetControl 'nav-bar'
         Save-SettingView 'bar-layout'
         if(Find-WidgetControl $root 'widget-gap'){throw 'Unexpected inline editor'}

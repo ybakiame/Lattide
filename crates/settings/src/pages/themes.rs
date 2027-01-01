@@ -168,7 +168,7 @@ fn interface(state: Editor) -> impl IntoElement {
         )
 }
 
-fn changes(old: Appearance, new: Appearance) -> String {
+pub(super) fn changes(old: Appearance, new: Appearance) -> String {
     let mut diff = vec![];
     if old.preset != new.preset {
         diff.push(format!("{} → {}", name(old.preset), name(new.preset)));

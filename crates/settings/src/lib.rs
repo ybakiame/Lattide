@@ -79,6 +79,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
     // Reload also invalidates undo history when the disk snapshot did not change.
     let saved = signal_with(draft.get(), SignalEquals::Never);
     let undo_theme = signal(None);
+    let presets = pages::presets::Editor::new(draft, saved, undo_theme);
     let status = signal(SharedString::from(""));
     let path = stored(path);
     provide_context(SettingsPath(path));
@@ -301,7 +302,7 @@ pub fn editor(path: PathBuf) -> impl IntoElement {
                 pages::Page::Windows => window_page::effects_page(draft).into_element(),
                 pages::Page::Rules => rules::page(draft).into_element(),
                 pages::Page::Desktop => {
-                    pages::desktop(draft, saved, undo_theme, desktop).into_element()
+                    pages::desktop(draft, saved, undo_theme, desktop, presets).into_element()
                 }
                 pages::Page::Bar => pages::bar(draft, open_panels).into_element(),
             };
@@ -482,7 +483,12 @@ mod tests {
                 ),
                 (
                     "nav-desktop",
-                    &["desktop-theme", "desktop-panels", "desktop-launcher"][..],
+                    &[
+                        "desktop-theme",
+                        "desktop-panels",
+                        "desktop-launcher",
+                        "desktop-presets",
+                    ][..],
                 ),
             ] {
                 let link = if width < 688. {

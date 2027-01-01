@@ -1,7 +1,9 @@
 mod bar_editor;
 mod custom;
 mod panels;
+pub(crate) mod presets;
 mod themes;
+mod transfer;
 mod widget_preview;
 use crate::ui::*;
 use ::ui::{icon, scaled_text};
@@ -124,6 +126,7 @@ impl Page {
 #[derive(Clone, Copy, PartialEq)]
 pub enum DesktopTab {
     Theme,
+    Presets,
     Panels,
     Launcher,
 }
@@ -133,6 +136,7 @@ pub fn desktop(
     saved: Signal<Config>,
     undo: Signal<Option<lattide_config::Appearance>>,
     active: Signal<DesktopTab>,
+    presets: presets::Editor,
 ) -> impl IntoElement {
     use DesktopTab::*;
     settings_page(
@@ -142,9 +146,11 @@ pub fn desktop(
             (Theme, "desktop-theme", "主题"),
             (Panels, "desktop-panels", "面板"),
             (Launcher, "desktop-launcher", "启动器"),
+            (Presets, "desktop-presets", "预设"),
         ],
         move |tab| match tab {
             Theme => themes::page(draft, saved, undo).into_element(),
+            Presets => presets::page(presets).into_element(),
             Panels => panels::editor(draft).into_element(),
             Launcher => launcher(draft).into_element(),
         },

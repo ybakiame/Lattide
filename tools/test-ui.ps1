@@ -57,7 +57,7 @@ function Invoke-SettingsControl([string]$id) {
     Start-Sleep -Milliseconds 240
 }
 function Test-SettingsTab([string]$id) {
-    $id -match '^(rule-(match|effects)|layout-(tiling|widths|workspaces|tabs)|window-(material|frame|animation)|rules-(apps|groups|auto)|bar-(layout|library|appearance|permissions)|desktop-(theme|panels|launcher))$'
+    $id -match '^(rule-(match|effects)|layout-(tiling|widths|workspaces|tabs)|window-(material|frame|animation)|rules-(apps|groups|auto)|bar-(layout|library|appearance|permissions)|desktop-(theme|panels|launcher|presets))$'
 }
 function Invoke-ControlId([string]$id){
     if (Test-SettingsTab $id) { Invoke-SettingsControl $id; return }
