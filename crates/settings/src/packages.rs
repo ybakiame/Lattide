@@ -113,6 +113,34 @@ fn dialog(
             .text_size(scaled_text(13.))
             .text_color(move || palette().muted),
     );
+    if let Some(index) = &dir.catalog.index {
+        let header = if index.maintainer.is_empty() || index.updated.is_empty() {
+            "本地审核索引 · 尚未发布审核信息".to_owned()
+        } else {
+            format!(
+                "本地审核索引 · {} · {}\n作者与来源由维护者声明，身份未经验证。",
+                index.maintainer, index.updated
+            )
+        };
+        body = body.child(
+            text(header)
+                .test_id("packages-maintainer")
+                .text_size(scaled_text(13.))
+                .text_color(move || palette().muted),
+        );
+        if let Some(current) = dir.current.as_ref().and_then(|r| index.entry(r))
+            && current.status == lattide_ext::catalog::Status::Withdrawn
+        {
+            body = body.child(
+                text(format!(
+                    "当前版本已撤回 · {}\n已安装实例仍保留，请检查后决定是否停用或更换版本。",
+                    current.reason
+                ))
+                .test_id("packages-withdrawn")
+                .text_color(move || palette().error),
+            );
+        }
+    }
     let mut footer = view()
         .flex_row()
         .items_center()
@@ -220,6 +248,17 @@ fn dialog(
                         p.extension.version,
                         ExtensionProtocol::CURRENT.api
                     );
+                    if let Some(entry) = d
+                        .catalog
+                        .index
+                        .as_ref()
+                        .and_then(|index| index.entry(&p.extension))
+                    {
+                        details.push_str(&format!(
+                            "\n索引已审 · 作者 {}\n来源 · {}",
+                            entry.author, entry.source
+                        ));
+                    }
                     if d.current
                         .as_ref()
                         .is_none_or(|old| old.permissions != p.extension.permissions)
@@ -308,7 +347,7 @@ fn dialog(
         let issues = &dir.catalog.issues;
         body = body.child(
             text(format!(
-                "跳过 {} 项\n{}",
+                "目录提示 · {} 项\n{}",
                 issues.len(),
                 issues
                     .iter()
