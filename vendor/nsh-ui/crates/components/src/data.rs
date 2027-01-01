@@ -1,10 +1,12 @@
 //! Small metric grids and decorative progress indicators.
+mod chart;
 use crate::{
     Palette, feedback,
     list::list_surface,
     scale::Type,
     status::{StatusTone, status_dot},
 };
+pub use chart::{Chart, ChartKind};
 use nsh_core::{
     element::{Text, View},
     prelude::*,

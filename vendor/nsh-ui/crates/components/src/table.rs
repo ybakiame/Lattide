@@ -320,22 +320,4 @@ pub fn row_menu(
         })
 }
 
-/// A localized command in a row menu. The caller owns eligibility and scope.
-pub fn command(
-    p: impl Palette,
-    label: impl IntoReactive<SharedString>,
-    action: impl Fn() + 'static,
-) -> nsh_base::MenuItemElement {
-    nsh_base::menu_item()
-        .min_h(|| ControlSize::Regular.height())
-        .px(|| px(ControlSize::Regular.padding()))
-        .justify_center()
-        .rounded(|| ControlSize::Compact.radius())
-        .text_color(move || p().text)
-        .focus(move |s| s.bg(move || p().tinted(p().primary)))
-        .hover(move |s| s.bg(move || p().tinted(p().primary)))
-        .active(move |s| s.bg(move || p().press(p().raised)))
-        .disabled_style(|s| s.opacity(scale::DISABLED))
-        .on_select(action)
-        .child(Type::Body.apply(label))
-}
+pub use crate::popup::command;

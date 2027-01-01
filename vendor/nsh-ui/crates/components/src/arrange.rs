@@ -313,3 +313,15 @@ fn drop_across_empty_lane_and_reorder() {
     assert_eq!(at(100., 170.), None);
     assert_eq!(at(150., 0.), None);
 }
+
+/// Call just before a keyed insertion, removal or reorder. Scope the
+/// transition to the affected layout and honor the effective motion setting.
+pub fn animate_reorder(region: ElementRef) {
+    use nsh_core::{LayoutCurve, LayoutTransition};
+    if !reduce_motion() {
+        region.animate_layout(LayoutTransition::new(
+            LayoutCurve::EaseOut,
+            crate::motion::FAST_MS,
+        ));
+    }
+}

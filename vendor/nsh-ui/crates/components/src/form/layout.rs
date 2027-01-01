@@ -152,5 +152,5 @@ pub fn disclosure(
         .pt(scale::gap)
         .gap(scale::gap)
         .child(trigger)
-        .child(when(move || expanded.get(), body))
+        .child(chrome::reveal(move || expanded.get(), dynamic(body)))
 }

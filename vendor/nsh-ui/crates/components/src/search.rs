@@ -137,3 +137,65 @@ pub fn detail(
             }
         })
 }
+
+/// A submitted search. Editing keeps a local query across external updates.
+/// Enter submits the draft once. Escape, blur or disabling discard it.
+/// For incremental filtering without a submit step use `input::input`.
+pub fn field(
+    p: impl Palette,
+    (id, label): (&'static str, impl IntoReactive<SharedString>),
+    value: impl Fn() -> String + Copy + 'static,
+    disabled: impl Fn() -> bool + 'static,
+    preview: impl Fn(&str) + 'static,
+    commit: impl Fn(&str) + 'static,
+    cancel: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    let label = label.into_reactive();
+    let draft = signal(None::<String>);
+    let editing = computed(move || draft.with(Option::is_some));
+    let blocked = computed(disabled);
+    let input = element_ref();
+    let discard = move || {
+        if draft.get_untracked().is_some() {
+            draft.set(None);
+            cancel();
+        }
+    };
+    input.on_focus_out(discard);
+    effect(move || {
+        if blocked.get() {
+            untracked(discard);
+        } else if editing.get() {
+            on_key_with(
+                "escape",
+                KeyOptions {
+                    when: nsh_core::keymap::When::Always,
+                    for_focus: true,
+                    ..Default::default()
+                },
+                move |_| discard(),
+            );
+        }
+    });
+    crate::input::input(p, label.clone())
+        .test_id(id)
+        .focus_ref(input)
+        .auto_correct(false)
+        .placeholder(label)
+        .disabled(move || blocked.get())
+        .value(move || draft.get().unwrap_or_else(value))
+        .on_change(move |query| {
+            if !blocked.get() {
+                draft.set(Some(query.to_owned()));
+                preview(query);
+            }
+        })
+        .on_submit(move |query| {
+            if draft.get_untracked().is_some() {
+                draft.set(None);
+                commit(query);
+            }
+        })
+        .build()
+        .submit_behavior(nsh_core::SubmitBehavior::Submit)
+}

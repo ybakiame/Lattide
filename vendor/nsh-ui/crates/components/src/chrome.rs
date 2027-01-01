@@ -651,3 +651,13 @@ fn task_dialog(
                 ),
         )
 }
+
+/// A native, interruptible layout reveal. Closing disables hit testing and
+/// hides the subtree from accessibility immediately. Reduced motion skips
+/// the spring. Keep persistent data outside the transient content.
+pub fn reveal(visible: impl Fn() -> bool + 'static, content: impl IntoElement) -> impl IntoElement {
+    nsh_base::collapsible()
+        .open(visible)
+        .reveal(true)
+        .content(content)
+}

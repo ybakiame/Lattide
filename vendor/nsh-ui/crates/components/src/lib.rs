@@ -124,6 +124,7 @@ pub mod markdown;
 pub mod nav;
 mod palette_bridge;
 pub mod picker;
+pub mod popup;
 pub mod scale;
 pub mod search;
 pub mod setting;

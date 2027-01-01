@@ -312,15 +312,7 @@ pub fn sidebar_menu(
         .active(move |s| s.bg(move || p().press(p().background)))
         .focus_visible(move |s| chrome::focus_ring(s, p))
         .child(glyph(SIDEBAR_ICON, ControlSize::Regular.icon()));
-    nsh_base::menu()
-        .trigger(trigger)
-        .offset(px(space::XS))
-        .margin(px(space::SM))
-        .popup_style(move |s| {
-            chrome::popup_surface(s.min_w(px(scale::MENU_MIN)).p(px(space::XS)), p, || {
-                ControlSize::Regular.radius()
-            })
-        })
+    crate::popup::Anchor::default().menu(p).trigger(trigger)
 }
 
 fn menu<K: Copy + Eq + 'static, D: Copy + Eq + 'static>(

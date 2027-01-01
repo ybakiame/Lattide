@@ -308,6 +308,8 @@ pub struct NumericField {
     range: (f64, f64, f64),
     unit: &'static str,
     disabled: Box<dyn Fn() -> bool>,
+    revision: Box<dyn Fn() -> u64>,
+    cancel: Box<dyn Fn()>,
 }
 
 impl NumericField {
@@ -323,6 +325,8 @@ impl NumericField {
             range,
             unit,
             disabled: Box::new(|| false),
+            revision: Box::new(|| 0),
+            cancel: Box::new(|| {}),
         }
     }
 
@@ -332,11 +336,37 @@ impl NumericField {
         self
     }
 
+    /// Change this token when the owner is revoked or replaced. Ordinary
+    /// value updates must leave it alone.
+    pub fn reset_on(mut self, revision: impl Fn() -> u64 + 'static) -> Self {
+        self.revision = Box::new(revision);
+        self
+    }
+
+    /// Discard local preview effects on Escape, disable or owner reset.
+    pub fn on_cancel(mut self, cancel: impl Fn() + 'static) -> Self {
+        self.cancel = Box::new(cancel);
+        self
+    }
+
+    /// Continuous editing, e.g. a local settings draft.
     pub fn render(
         self,
         palette: impl Palette,
         value: impl Fn() -> f64 + Copy + 'static,
         change: impl Fn(f64) + Copy + 'static,
+    ) -> View {
+        self.render_committed(palette, value, change, |_| {})
+    }
+
+    /// The readout follows the gesture. Only the end of a changed gesture
+    /// requests a write. The host owns the accepted value, including rejection.
+    pub fn render_committed(
+        self,
+        palette: impl Palette,
+        value: impl Fn() -> f64 + Copy + 'static,
+        preview: impl Fn(f64) + 'static,
+        commit: impl Fn(f64) + 'static,
     ) -> View {
         let Self {
             id,
@@ -344,15 +374,66 @@ impl NumericField {
             range,
             unit,
             disabled,
+            revision,
+            cancel,
         } = self;
         let disabled = computed(disabled);
+        let revision = computed(revision);
+        let owner = signal(revision.get_untracked());
+        let draft = signal(None::<f64>);
+        let shown = move || draft.get().unwrap_or_else(value);
+        // Suspend the native responder as well so a later move/release
+        // cannot revive a cancelled gesture.
+        let resetting = signal(false);
+        let blocked = move || disabled.get() || resetting.get() || owner.get() != revision.get();
+        let cancel = std::rc::Rc::new(move || {
+            resetting.set(true);
+            after_answer(move || resetting.set(false));
+            if draft.get_untracked().is_some() {
+                draft.set(None);
+                cancel();
+            }
+        });
+        let invalidate = cancel.clone();
+        effect(move || {
+            let token = revision.get();
+            if disabled.get() || token != owner.get_untracked() {
+                untracked(|| invalidate());
+                owner.set(token);
+            }
+        });
+        let editing = computed(move || draft.with(Option::is_some));
+        effect(move || {
+            if editing.get() {
+                let cancel = cancel.clone();
+                on_key_with(
+                    "escape",
+                    KeyOptions {
+                        when: nsh_core::keymap::When::Always,
+                        for_focus: true,
+                        ..Default::default()
+                    },
+                    move |_| cancel(),
+                );
+            }
+        });
         let track = crate::slider(
             range,
-            value,
-            move || disabled.get(),
+            shown,
+            blocked,
             move || spoken.clone(),
-            change,
-            change,
+            move |v| {
+                if !blocked() {
+                    draft.set(Some(v));
+                    preview(v);
+                }
+            },
+            move |v| {
+                if !blocked() && draft.get_untracked().is_some() {
+                    draft.set(None);
+                    commit(v);
+                }
+            },
             crate::SliderStyle {
                 colors: move || crate::slider_colors(palette()),
                 thickness: 6.,
@@ -367,7 +448,7 @@ impl NumericField {
             .min_w(crate::scaled_text(scale::READOUT))
             .child(
                 Type::Data
-                    .apply(move || value().to_string())
+                    .apply(move || shown().to_string())
                     .text_color(move || {
                         if disabled.get() {
                             palette().muted
@@ -390,7 +471,7 @@ impl NumericField {
         view()
             .role(AccessibilityRole::Group)
             .test_id(&id)
-            .accessibility_description(move || format!("{}{unit}", value()))
+            .accessibility_description(move || format!("{}{unit}", shown()))
             .flex_row()
             .items_center()
             .gap(scale::gap)

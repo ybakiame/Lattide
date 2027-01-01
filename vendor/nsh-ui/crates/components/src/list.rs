@@ -1,4 +1,6 @@
-//! Bounded lists and page sections. Use the native virtual list for large collections.
+//! Lists and page sections, including keyed virtual rows for large collections.
+mod virtual_rows;
+pub use virtual_rows::{ScrollAnchor, VirtualRows};
 mod result;
 pub use result::{ResultRow, detail, result_row};
 
