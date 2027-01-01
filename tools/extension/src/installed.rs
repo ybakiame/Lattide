@@ -138,8 +138,71 @@ pub fn prune(config: &Path, apply: bool) -> Result<Vec<std::path::PathBuf>> {
 }
 
 pub fn save(path: &Path, src: &str, next: &Config) -> Result<String, String> {
+    save_with_packages(path, src, next, &[])
+}
+
+/// Install only packages still referenced by the draft. Re-open the exact
+/// selection including its index, then commit the configuration under one lock.
+pub fn save_with_packages(
+    path: &Path,
+    src: &str,
+    next: &Config,
+    packages: &[crate::catalog::Package],
+) -> Result<String, String> {
     let before = Config::parse(src)?;
     let lock = lattide_config::lock_directory(path)?;
+    if !packages.is_empty() && fs::read_to_string(path).map_err(|e| e.to_string())? != src {
+        return Err("文件已更改，请重新加载".into());
+    }
+    let mut created = Vec::new();
+    let result = (|| {
+        for package in packages {
+            if !next.custom_widgets.iter().any(|w| {
+                w.extension.as_ref() == Some(&package.extension)
+                    && before.custom(w.id).and_then(|old| old.extension.as_ref())
+                        != w.extension.as_ref()
+            }) {
+                continue;
+            }
+            if next.custom_widgets.iter().any(|w| {
+                w.extension.as_ref() == Some(&package.extension)
+                    && w.script_enabled
+                    && !before
+                        .custom(w.id)
+                        .is_some_and(|old| old.extension == w.extension && old.script_enabled)
+            }) {
+                return Err("请先保存新实例，再单独预览和授权。".into());
+            }
+            let project = package
+                .open()
+                .map_err(|e| format!("无法补齐 {} · {e:#}", package.name))?;
+            let (r, new) = project
+                .store_locked(path)
+                .map_err(|e| format!("无法安装 {} · {e:#}", package.name))?;
+            if new {
+                created.push(r);
+            }
+        }
+        validate_snapshots(path, &before, next)?;
+        lock.save(src, next)
+    })();
+    if result.is_err()
+        && !created.is_empty()
+        && let Ok(text) = fs::read_to_string(path)
+        && let Ok(current) = Config::parse(&text)
+    {
+        cleanup(path, &current, created.iter());
+    }
+    let saved = result?;
+    cleanup(
+        path,
+        next,
+        refs(&before).filter(|r| !refs(next).any(|n| same(r, n))),
+    );
+    Ok(saved)
+}
+
+fn validate_snapshots(path: &Path, before: &Config, next: &Config) -> Result<(), String> {
     for w in &next.custom_widgets {
         let Some(r) = &w.extension else { continue };
         let prev = before.custom(w.id);
@@ -155,11 +218,12 @@ pub fn save(path: &Path, src: &str, next: &Config) -> Result<String, String> {
             return Err(format!("扩展 {} 已被修改，请重新导入", r.id));
         }
     }
-    let saved = lock.save(src, next)?;
-    // Cleanup must never turn a committed save into a reported failure.
-    let mut retired = refs(&before)
-        .filter(|r| !refs(next).any(|n| same(r, n)))
-        .peekable();
+    Ok(())
+}
+
+// Cleanup must never turn a committed save into a reported failure.
+fn cleanup<'a>(path: &Path, next: &Config, retired: impl Iterator<Item = &'a ExtensionRef>) {
+    let mut retired = retired.peekable();
     if retired.peek().is_some()
         && let Ok(live) = protected(path, next)
     {
@@ -176,7 +240,6 @@ pub fn save(path: &Path, src: &str, next: &Config) -> Result<String, String> {
             }
         }
     }
-    Ok(saved)
 }
 
 #[cfg(test)]

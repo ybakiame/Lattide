@@ -341,10 +341,19 @@ impl Project {
     }
 
     pub fn store(&self, config: &Path) -> Result<lattide_config::ExtensionRef> {
-        let reference = self.reference();
-        let dir = reference.directory(config).map_err(anyhow::Error::msg)?;
         fs::create_dir_all(lattide_config::parent(config))?;
         let _lock = lattide_config::lock_directory(config).map_err(anyhow::Error::msg)?;
+        self.store_locked(config).map(|(r, _)| r)
+    }
+
+    /// Caller holds the shared configuration lock. Report ownership of newly
+    /// created snapshots so a failed batch never removes a pre-existing copy.
+    pub(crate) fn store_locked(
+        &self,
+        config: &Path,
+    ) -> Result<(lattide_config::ExtensionRef, bool)> {
+        let reference = self.reference();
+        let dir = reference.directory(config).map_err(anyhow::Error::msg)?;
         let parent = dir.parent().unwrap();
         for folder in [parent.parent().unwrap(), parent] {
             if !folder.try_exists()? {
@@ -352,7 +361,8 @@ impl Project {
             }
             ensure!(checked_meta(folder)?.is_dir(), "无效的扩展存储路径");
         }
-        if dir.try_exists()? {
+        let exists = dir.try_exists()?;
+        if exists {
             ensure!(
                 Self::from_dir(&dir)?.files == self.files,
                 "扩展目录已被外部修改"
@@ -366,6 +376,6 @@ impl Project {
             )?;
             fs::rename(temp.path(), &dir)?;
         }
-        Ok(reference)
+        Ok((reference, !exists))
     }
 }
