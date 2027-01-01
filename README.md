@@ -1,4 +1,4 @@
-# Lattide
+# <img src="assets/brand/lattide.svg" width="36" height="36" alt=""> Lattide
 
 **Lattide 是 Windows 原生滚动平铺引擎，默认采用海盐蓝配色、柔和视觉风格和紧凑界面密度。**
 
@@ -100,7 +100,7 @@ if ($other) { .\lattidectl.exe focus-display $other.display --result }
 
 在「桌面设置 → 布局 → 列宽」中添加、编辑或调整档位顺序，保存后控制中心和 **Ctrl+Alt+R** 共用这份列表。控制中心高亮当前列宽，点选百分比即可连续试调。
 
-点击顶栏的 LT 打开启动器，点击工作区编号切换，右键打开设置。点击时钟查看日历。控制中心显示当前工作区和窗口数，可切换工作区、点选平铺列宽或为本次运行暂停全部工作区的窗口效果。要调节系统默认输出音量，可在「设置 → 状态栏」中把「音量」放到顶栏。鼠标悬停在音量组件或面板的音量调节区时，滚轮默认每格调节 5 个百分点，可在「编排 → 音量」修改。
+点击顶栏的三帆图标打开启动器，点击工作区编号切换，右键打开设置。点击时钟查看日历。控制中心显示当前工作区和窗口数，可切换工作区、点选平铺列宽或为本次运行暂停全部工作区的窗口效果。要调节系统默认输出音量，可在「设置 → 状态栏」中把「音量」放到顶栏。鼠标悬停在音量组件或面板的音量调节区时，滚轮默认每格调节 5 个百分点，可在「编排 → 音量」修改。
 
 点击顶栏的窗口标题，按 ↑ ↓ 在当前工作区选窗，按 Enter 切换。开启「弹窗标题栏」后，点击「左」或「右」将列表固定在对应侧边，切换工作区时列表跟随更新。点击「中」改为居中弹窗。按 **Ctrl+Alt+O** 打开跨屏、跨工作区概览。多个屏幕同时在线时，可以搜索「主屏」或「屏幕 2」。顶栏窗口列表和固定侧栏只跟随所属屏幕。「设置 → 状态栏 → 编排 → 窗口标题 → 点击窗口标题」可以更改标题的默认操作。
 
@@ -188,7 +188,7 @@ Start-Process .\lattide.exe -ArgumentList recover -NoNewWindow -Wait -PassThru
 
 ## 从源码构建
 
-设置程序使用 `nsh 0.11.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin`。
+设置程序使用 `nsh 0.11.0` 与仓库内置快照 `vendor/nsh-ui`，无需额外拉取同级目录。使用支持本仓库锁文件和依赖的 Rust stable、Windows MSVC 工具链及 SDK，或在 WSL 使用 `cargo-xwin` 和 `llvm-rc`。五个可执行文件共用[三列扬帆图标](assets/brand/)，图标随构建嵌入。
 
 Git 将源码和嵌入程序的 TOML 检出为 LF，将 Windows 脚本检出为 CRLF。已有工作目录可用 `git ls-files --eol -- lattide.toml tools/settings-smoke.ps1` 检查，预期分别为 `w/lf` 和 `w/crlf`。若旧副本仍沿用本机换行设置，可在拉取更新后用 `git worktree add --detach ../lattide-check HEAD` 建立干净副本，原目录的改动会保留。
 
