@@ -456,6 +456,10 @@ fn system_monitor_preserves_missing_samples_in_packaged_views() {
     assert!(series[25].is_null());
     for view in ["popup", "sidebar"] {
         let nodes = &frame[view][0]["children"];
+        assert_eq!(frame[view][0]["style"]["gap"], 12);
+        assert_eq!(nodes[1]["style"]["gap"], 8);
+        assert_eq!(nodes[1]["children"][1]["tone"], "success");
+        assert_eq!(nodes[2]["tone"], "muted");
         assert_eq!(nodes[1]["children"][0]["chart"], "ring");
         assert_eq!(&nodes[3]["points"], series);
         assert_eq!(nodes[4]["chart"], "bars");

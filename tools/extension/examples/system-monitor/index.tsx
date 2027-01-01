@@ -5,13 +5,13 @@ export default function SystemMonitor({ data, ui, surface, subscribe }: WidgetCo
     const memory = data.samples.map(s => s.memory)
     if (surface === "bar") return <Sparkline label="CPU" points={cpu} />
     return <Panel id={surface === "popup" ? "load" : "load-side"} anchor="end">
-        <Column gap={12}>
+        <Column class="gap-3">
             <Heading>系统负载</Heading>
-            <Grid columns={2} minCell={130} gap={8}>
+            <Grid columns={2} minCell={130} class="gap-2">
                 <Gauge label="处理器" value={cpu.at(-1) ?? null} tone="primary" />
-                <Gauge label="物理内存" value={memory.at(-1) ?? null} tone="success" />
+                <Gauge label="物理内存" value={memory.at(-1) ?? null} class="text-success" />
             </Grid>
-            <Label tone="muted">最近 {cpu.length} 个采样点 · 缺测处留空</Label>
+            <Label class="text-muted" classList={{ "text-warning": !cpu.length }}>最近 {cpu.length} 个采样点 · 缺测处留空</Label>
             <LineChart label="CPU 使用率" points={cpu} />
             <BarChart label="内存使用率" points={memory} tone="success" />
         </Column>
