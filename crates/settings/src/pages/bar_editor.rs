@@ -77,6 +77,22 @@ pub(super) fn name(c: &Config, w: Widget) -> SharedString {
     .into()
 }
 
+/// A TSX view requires an explicit preview. Identify its local instance in
+/// static layouts instead of expanding the template label of a plain widget.
+pub(super) fn preview_name(c: &Config, widget: Widget) -> String {
+    let label = name(c, widget);
+    if let Custom(id) = widget
+        && c.custom_widgets
+            .iter()
+            .filter(|w| w.name == label.as_str())
+            .nth(1)
+            .is_some()
+    {
+        return format!("{label} · {}", id.as_str());
+    }
+    label.to_string()
+}
+
 fn lanes(c: &Config) -> [Vec<Widget>; 4] {
     let zones = c.bar_zones();
     let hidden = Widget::ALL
@@ -196,8 +212,12 @@ pub(super) fn sample(
                     Custom(id) => c
                         .custom(id)
                         .map(|item| {
-                            lattide_desktop_shell::widget::Data::sample_for(item)
-                                .format(&item.label)
+                            if item.extension.is_some() {
+                                preview_name(c, Custom(id))
+                            } else {
+                                lattide_desktop_shell::widget::Data::sample_for(item)
+                                    .format(&item.label)
+                            }
                         })
                         .unwrap_or_default(),
                     w => lattide_desktop_shell::widget::builtin_sample(c, w),
